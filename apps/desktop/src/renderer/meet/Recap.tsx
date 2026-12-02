@@ -16,6 +16,7 @@ import { RecordingPlayer, hms } from './Recordings.tsx';
 import { MinutesView, TranscriptView } from './Minutes.tsx';
 import { HeardCard, useHeard } from './Heard.tsx';
 import { DecisionCard, DraftCard, openRegister, useDecisions } from './Decisions.tsx';
+import { FollowUpPanel } from './FollowUp.tsx';
 import './recap.css';
 import { formatTime } from '../time.ts';
 
@@ -227,8 +228,14 @@ export default function RecapSheet({ occurrenceId, users, meId, onClose, jump }:
                 <RecapChat r={r} users={users} meId={meId} jump={jump} />
               </Section>
 
+              {o.state === 'ended' && (r.viewer.organiser) && (
+                <Section no="11" title="Follow-up meeting">
+                  <FollowUpPanel occurrenceId={o.id} users={users} meId={meId} />
+                </Section>
+              )}
+
               {r.transcript && (
-                <Section no="11" title="Transcript" meta={r.transcript.total === 1 ? '1 line' : `${r.transcript.total} lines`}>
+                <Section no="12" title="Transcript" meta={r.transcript.total === 1 ? '1 line' : `${r.transcript.total} lines`}>
                   <TranscriptView r={r} meId={meId} keeper={r.viewer.organiser || o.noteTakerId === meId} onDeleted={() => { toast('Deleted. The minutes are being written again.'); setTimeout(load, 800); }} />
                 </Section>
               )}

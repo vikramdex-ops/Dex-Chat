@@ -34,3 +34,13 @@
 @keyframes dna-in { from { opacity: 0; transform: scale(.96); filter: blur(3px); } to { opacity: 1; transform: none; filter: none; } }
 @media (max-width: 640px) { .dna-row { grid-template-columns: 1fr; } .dna-link-row { grid-template-columns: auto 1fr; } }
 @media (prefers-reduced-motion: reduce) { .dna-draft { animation: none; } }
+/* the follow-up meeting, planned from the recap */
+.fu { display: grid; gap: 10px; font-size: 13.5px; }
+.fu-why { margin: 0; }
+.fu-open { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.fu-open li { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; padding: 4px 0; border-bottom: 1px solid var(--stroke); }
+.fu-form { display: grid; gap: 8px; }
+.fu-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
+.fu-free.warn { color: #b3472f; }
+.fu-agenda { display: grid; grid-template-columns: 1fr 70px auto; gap: 6px; align-items: center; }
+.fu-done p { margin: 0 0 6px; display: flex; align-items: center; gap: 6px; }

@@ -74,6 +74,12 @@ export function RecapHost({ users, meId, jump }: { users: Map<string, PublicUser
     const on = (e: Event) => setOpen(String((e as CustomEvent).detail));
     window.addEventListener('dex-recap', on);
     const off = window.dex.onHubEvent((name, data) => {
+      if (name === 'meet.followup') {
+        const f = data as import('@dex/core').FollowUp;
+        toast(`${f.previous.title}: a follow-up looks needed (${f.reasons.join(', ')}). Plan it in the meeting's recap.`);
+        window.dex.notify('Follow-up suggested', `${f.previous.title}: ${f.reasons.join(', ')}`);
+        return;
+      }
       if (name !== 'ap.assigned') return;
       const d = data as { action: ActionPoint; by: string; title: string };
       const by = users.get(d.by)?.displayName ?? 'Someone';

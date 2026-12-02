@@ -29,3 +29,4 @@ export * from './vocab.ts';
 export * from './decisions.ts';
 export * from './ai-minutes.ts';
 export * from './dictation.ts';
+export * from './followup.ts';

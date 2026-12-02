@@ -55,6 +55,7 @@ import { MeetThreads, ThreadError } from './meet-threads.ts';
 import { MeetTranscripts, linesForAi } from './meet-transcript.ts';
 import { DEFAULT_LLM, LLM_MODELS, Llm } from './llm.ts';
 import { MeetAi } from './meet-ai.ts';
+import { FollowUpError, FollowUps } from './meet-followup.ts';
 import { DecisionError as DnaError, Decisions as DecisionDna } from './decision-dna.ts';
 import { findPerson as findNibPerson } from '@dex/core';
 import { Recordings, RecordingError } from './recordings.ts';
@@ -258,6 +259,7 @@ export class Hub {
   readonly llm: Llm;
   readonly meetAi: MeetAi;
   readonly dna: DecisionDna;
+  readonly followUps: FollowUps;
   /** The notice board: the issuing desks' register of notices (notices.ts, docs/ANNOUNCEMENTS.md). */
   readonly notices: NoticeBoard;
   /** The office's floor plan and who sits where (seating.ts, docs/SEATING.md). */
@@ -710,8 +712,26 @@ export class Hub {
       lines: (occId) => linesForAi(this.transcripts, this.store.db, this.meetThreads, occId),
       people: (occId) => this.transcripts.people(occId),
       ruleMinutes: (occId) => this.transcripts.minutesOf(null, this.meetThreads.occurrence(occId)!),
-      written: async (occ, m, lines, source) => { await this.dna.fromMinutes(occ, m, lines.map((l) => ({ at: l.at, speaker: l.speaker, text: l.text, id: l.id })), source); },
+      written: async (occ, m, lines, source) => {
+        if (!m.empty) await this.dna.fromMinutes(occ, m, lines.map((l) => ({ at: l.at, speaker: l.speaker, text: l.text, id: l.id })), source);
+        try { this.followUps.written(occ.id); } catch (err) { this.log('warn', 'follow-up not planned', { error: (err as Error).message }); }
+      },
       log: (level, msg, extra) => this.log(level, msg, extra),
+    });
+    this.followUps = new FollowUps({
+      db: this.store.db,
+      occurrence: (id) => this.meetThreads.occurrence(id),
+      userById: (id) => this.store.userById(id),
+      minutes: (occId) => { const o = this.meetThreads.occurrence(occId); return this.meetAi.minutes(occId) ?? (o ? this.transcripts.minutesOf(null, o) : null); },
+      recap: (me, occId) => { const r = this.meetThreads.recap(me, occId); return { actions: r.actions, agenda: r.agenda, attendance: r.attendance }; },
+      nextSlot: (me, occ) => { if (!occ.eventId) return null; try { const n = this.meetThreads.threadInfo(me, { eventId: occ.eventId }, (id) => this.meetings.get(id)).next; return n ? { startAt: n.slotStart, endAt: n.slotEnd } : null; } catch { return null; } },
+      busy: (me, userIds, from, to) => this.calendar.handle('cal.busy', me, { userIds, from, to }) as Array<{ id: string; startAt: number; endAt: number }>,
+      workday: () => { const h = this.nib.workingDay(); return { start: h.start, end: h.end, isWorkday: h.isWorkday ?? ((d: string) => h.workdays.includes(new Date(`${d}T12:00:00`).getDay())) }; },
+      createEvent: (me, input) => this.calendar.handle('cal.create', me, input) as import('@dex/core').CalEvent,
+      setAgenda: (me, convId, items) => { this.meetThreads.agenda(me, 'agenda.set', { convId, items }); },
+      coHost: (occ, uid) => !!occ.meetingId && !!this.meetings.get(occ.meetingId)?.coHosts.includes(uid),
+      deliver: (userIds, name, data) => this.deliver(userIds, name, () => data),
+      audit: (actor, action, target, meta) => this.store.audit(actor, action, target, meta ?? {}),
     });
     this.meetThreads.onEnded = (occId) => this.meetAi.queue(occId);
     this.transcripts.onLinesDeleted = (occId) => { if (this.meetThreads.occurrence(occId)?.state === 'ended') this.meetAi.queue(occId); };
@@ -2045,7 +2065,7 @@ export class Hub {
             throw err;
           }
         }
-        if (typeof op === 'string' && /^(meet\.(thread|recap|recapChat|recapFor|transcript|transcript\.delete|minutes|minutes\.redo|suggestions|suggestion\.answer)$|speech\.vocabulary$|dec\.(drafts|record|dismiss|list|get|update)$|ap\.(create|update|list|history)$|agenda\.(get|set|tick)$)/.test(op)) {
+        if (typeof op === 'string' && /^(meet\.(thread|recap|recapChat|recapFor|transcript|transcript\.delete|minutes|minutes\.redo|followup|followup\.create|followup\.dismiss|suggestions|suggestion\.answer)$|speech\.vocabulary$|dec\.(drafts|record|dismiss|list|get|update)$|ap\.(create|update|list|history)$|agenda\.(get|set|tick)$)/.test(op)) {
           const me = this.store.userById(conn.userId!)!;
           try {
             switch (op) {
@@ -2060,6 +2080,9 @@ export class Hub {
               case 'meet.transcript': return this.transcripts.page(me, d);
               case 'meet.transcript.delete': return { deleted: this.transcripts.deleteLines(me, d) };
               case 'meet.minutes': { const ai = this.meetThreads.canRead(me, String(d.occurrenceId ?? '')) ? this.meetAi.minutes(String(d.occurrenceId)) : null; return ai ?? this.transcripts.minutes(me, d.occurrenceId); }
+              case 'meet.followup': try { return this.followUps.plan(me, d.occurrenceId); } catch (err) { if (err instanceof FollowUpError) throw new OpError(err.message); throw err; }
+              case 'meet.followup.create': try { return this.followUps.create(me, d); } catch (err) { if (err instanceof FollowUpError) throw new OpError(err.message); throw err; }
+              case 'meet.followup.dismiss': try { return this.followUps.dismiss(me, d.occurrenceId); } catch (err) { if (err instanceof FollowUpError) throw new OpError(err.message); throw err; }
               case 'meet.minutes.redo': try { return this.meetAi.redo(me, String(d.occurrenceId ?? '')); } catch (err) { throw new OpError((err as Error).message); }
               case 'dec.drafts': return this.dna.drafts(me, d.occurrenceId);
               case 'dec.record': return this.dna.record(me, d);

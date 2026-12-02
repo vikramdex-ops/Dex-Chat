@@ -75,9 +75,14 @@ export class MeetAi {
     const rules = this.d.ruleMinutes(occId);
     const fallback = async (why: string) => {
       this.d.db.prepare(`UPDATE meet_ai_minutes SET state = ?, error = ?, done_at = ? WHERE occ_id = ?`).run(why === 'off' ? 'off' : 'failed', why === 'off' ? null : why, this.now(), occId);
-      if (!rules.empty) await this.d.written(occ, rules, lines, 'speech');
+      await this.d.written(occ, rules, lines, 'speech');
     };
-    if (!lines.length) { this.d.db.prepare(`UPDATE meet_ai_minutes SET state = 'off', done_at = ? WHERE occ_id = ?`).run(this.now(), occId); return; }
+    if (!lines.length) {
+      this.d.db.prepare(`UPDATE meet_ai_minutes SET state = 'off', done_at = ? WHERE occ_id = ?`).run(this.now(), occId);
+      // nothing was said aloud: the follow-up still looks at the register and the agenda
+      await this.d.written(occ, rules, lines, 'speech');
+      return;
+    }
     if (!this.d.enabled() || !this.d.llm.available()) { await fallback('off'); return; }
     this.d.db.prepare(`UPDATE meet_ai_minutes SET state = 'running', started_at = ?, model = ?, lines = ? WHERE occ_id = ?`).run(this.now(), this.d.modelId(), lines.length, occId);
     try {
