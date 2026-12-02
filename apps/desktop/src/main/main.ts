@@ -25,6 +25,7 @@ import { dropIndexKey, indexKey } from './localindex.ts';
 import { openTempCopy, pruneTempCopies, saveBytes } from './viewer.ts';
 import { mailtoOk, openMailDraft, pruneMailDrafts } from './maildraft.ts';
 import { fetchLikeBrowser, zohoSignIn } from './zoho.ts';
+import { wireSpeech } from './speech.ts';
 
 const APP_ID = 'in.co.dexteritydesign.connect';
 const PROTOCOL = 'dexconnect';
@@ -495,6 +496,8 @@ void app.whenReady().then(async () => {
     if (Date.now() - last > 30 * 60 * 1000) void updater?.check(false);
   });
   wireIpc(controller);
+  // speech to text on this PC (meeting transcripts, voice notes, dictation)
+  wireSpeech();
   // what happened on this PC, for "Send diagnostics" (no message content is ever logged)
   appLog.info('main', 'app started', { version, platform: process.platform, packaged: app.isPackaged });
   let lastPhase = '';

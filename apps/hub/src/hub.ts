@@ -52,6 +52,13 @@ import { MeetGuests } from './meet-guests.ts';
 import { KnockError, MeetLobby } from './meet-lobby.ts';
 import { MeetReports, ReportError } from './meet-reports.ts';
 import { MeetThreads, ThreadError } from './meet-threads.ts';
+import { MeetTranscripts, linesForAi } from './meet-transcript.ts';
+import { DEFAULT_LLM, EMBED_MODELS, LLM_MODELS, Llm } from './llm.ts';
+import { MeetAi } from './meet-ai.ts';
+import { FollowUpError, FollowUps } from './meet-followup.ts';
+import { OfficeGraph } from './office-graph.ts';
+import { DecisionError as DnaError, Decisions as DecisionDna } from './decision-dna.ts';
+import { findPerson as findNibPerson } from '@dex/core';
 import { Recordings, RecordingError } from './recordings.ts';
 import { Webinars, WebinarError } from './webinars.ts';
 import { MEET_ORG_DEFAULT, isWebGuest, isWebGuestDevice, normalizeSlug, siteBase, siteUrlProblem } from '@dex/core';
@@ -249,6 +256,14 @@ export class Hub {
   readonly toolLeave: ToolLeaveReads;
   /** Meeting threads, action points and recaps (meet-threads.ts). */
   readonly meetThreads: MeetThreads;
+  readonly transcripts: MeetTranscripts;
+  readonly llm: Llm;
+  /** The embedding model on the same engine (Office memory by meaning). */
+  readonly embedder: Llm;
+  readonly meetAi: MeetAi;
+  readonly dna: DecisionDna;
+  readonly followUps: FollowUps;
+  readonly graph: OfficeGraph;
   /** The notice board: the issuing desks' register of notices (notices.ts, docs/ANNOUNCEMENTS.md). */
   readonly notices: NoticeBoard;
   /** The office's floor plan and who sits where (seating.ts, docs/SEATING.md). */
@@ -440,6 +455,8 @@ export class Hub {
         log: (main) => this.meetThreads.chatLog(main),
         missed: (main, me, before) => this.meetThreads.missed(main, me, before),
         noteTaker: (roomId, userId) => { this.meetThreads.setNoteTaker(roomId, userId); },
+        transcribes: (occId) => this.transcripts.writes(this.meetThreads.occurrence(occId)),
+        heard: (occId, roomId, me, deviceId, lines, speakerOf, notify) => this.transcripts.heard(occId, roomId, me, deviceId, lines, speakerOf, notify),
       },
       // made further down, like the threads
       lobby: {
@@ -657,6 +674,86 @@ export class Hub {
     });
     this.meetings.eventThread = (eventId) => this.meetThreads.ensureEventThread(eventId, true);
     this.meetings.ownThread = (convId) => this.meetThreads.isOwn(convId);
+    this.transcripts = new MeetTranscripts({
+      db: this.store.db, threads: this.meetThreads,
+      allowed: () => this.policies.get().allowTranscription !== false,
+      activeUsers: () => this.store.activeUsers(),
+      deliver: (userIds, name, data) => this.deliver(userIds, name, () => data),
+      convKind: (convId) => this.messaging.convKind(convId),
+      audit: (actor, action, target, meta) => this.store.audit(actor, action, target, meta ?? {}),
+    });
+    // the office language model on the hub, the minutes it writes, and the decision register
+    this.llm = new Llm({ dataDir: opts.dataDir, model: () => this.policies.get().aiModel ?? DEFAULT_LLM, log: (level, msg, extra) => this.log(level, msg, extra) });
+    this.embedder = new Llm({ dataDir: opts.dataDir, model: () => EMBED_MODELS[0].id, kind: 'embed', log: (level, msg, extra) => this.log(level, msg, extra) });
+    this.embedder.onStatus = () => { const s = this.aiStatus(); this.deliver(this.store.activeUsers().filter((u) => isAdminRole(u.role)).map((u) => u.id), 'admin.ai', () => s); };
+    this.llm.onStatus = () => { const s = this.aiStatus(); this.deliver(this.store.activeUsers().filter((u) => isAdminRole(u.role)).map((u) => u.id), 'admin.ai', () => s); };
+    this.dna = new DecisionDna({
+      db: this.store.db,
+      occurrence: (id) => this.meetThreads.occurrence(id),
+      mayReadOcc: (me, occId) => this.meetThreads.canRead(me, occId),
+      isMember: (convId, uid) => this.messaging.isMember(convId, uid),
+      members: (convId) => this.messaging.members(convId),
+      deliver: (userIds, name, data) => this.deliver(userIds, name, () => data),
+      findPerson: (name, occId) => {
+        const staff = this.store.activeUsers().filter((u) => u.role !== 'bot').map((u) => ({ id: u.id, name: u.displayName }));
+        const p = findNibPerson(name, [...staff, ...(occId ? this.transcripts.people(occId) : [])]);
+        return p ? { id: staff.some((s) => s.id === p.id) ? p.id : null, name: p.name } : { id: null, name };
+      },
+      actionStatuses: (ids) => ids.length ? this.store.db.prepare(`SELECT id, status FROM action_points WHERE id IN (${ids.map(() => '?').join(',')})`).all(...ids) as Array<{ id: string; status: 'open' | 'done' | 'dropped' }> : [],
+      judge: async (a, b) => {
+        if (this.policies.get().aiMinutes === false || !this.llm.available()) return 'related';
+        const r = await this.llm.json<{ relation: 'same-subject' | 'supersedes' | 'conflicts' | 'unrelated' }>([
+          { role: 'system', content: 'You compare two decisions of an engineering office. Answer how the NEW one relates to the EARLIER one: "supersedes" if it replaces or changes it, "conflicts" if both cannot be true, "same-subject" if it is about the same thing without changing it, "unrelated" otherwise.' },
+          { role: 'user', content: `EARLIER: ${b}\nNEW: ${a}` },
+        ], { type: 'object', properties: { relation: { type: 'string', enum: ['same-subject', 'supersedes', 'conflicts', 'unrelated'] } }, required: ['relation'], additionalProperties: false }, { maxTokens: 30, timeoutMs: 120_000 });
+        return r.relation === 'same-subject' ? 'related' : r.relation;
+      },
+      audit: (actor, action, target, meta) => this.store.audit(actor, action, target, meta ?? {}),
+    });
+    this.meetAi = new MeetAi({
+      db: this.store.db, llm: this.llm,
+      enabled: () => this.policies.get().aiMinutes !== false,
+      modelId: () => this.policies.get().aiModel ?? DEFAULT_LLM,
+      occurrence: (id) => this.meetThreads.occurrence(id),
+      lines: (occId) => linesForAi(this.transcripts, this.store.db, this.meetThreads, occId),
+      people: (occId) => this.transcripts.people(occId),
+      ruleMinutes: (occId) => this.transcripts.minutesOf(null, this.meetThreads.occurrence(occId)!),
+      written: async (occ, m, lines, source) => {
+        if (!m.empty) await this.dna.fromMinutes(occ, m, lines.map((l) => ({ at: l.at, speaker: l.speaker, text: l.text, id: l.id })), source);
+        try { this.followUps.written(occ.id); } catch (err) { this.log('warn', 'follow-up not planned', { error: (err as Error).message }); }
+      },
+      log: (level, msg, extra) => this.log(level, msg, extra),
+    });
+    this.followUps = new FollowUps({
+      db: this.store.db,
+      occurrence: (id) => this.meetThreads.occurrence(id),
+      userById: (id) => this.store.userById(id),
+      minutes: (occId) => { const o = this.meetThreads.occurrence(occId); return this.meetAi.minutes(occId) ?? (o ? this.transcripts.minutesOf(null, o) : null); },
+      recap: (me, occId) => { const r = this.meetThreads.recap(me, occId); return { actions: r.actions, agenda: r.agenda, attendance: r.attendance }; },
+      nextSlot: (me, occ) => { if (!occ.eventId) return null; try { const n = this.meetThreads.threadInfo(me, { eventId: occ.eventId }, (id) => this.meetings.get(id)).next; return n && n.slotStart !== occ.slotStart && n.slotStart > (occ.endedAt ?? 0) ? { startAt: n.slotStart, endAt: n.slotEnd } : null; } catch { return null; } },
+      busy: (me, userIds, from, to) => this.calendar.handle('cal.busy', me, { userIds, from, to }) as Array<{ id: string; startAt: number; endAt: number }>,
+      workday: () => { const h = this.nib.workingDay(); return { start: h.start, end: h.end, isWorkday: h.isWorkday ?? ((d: string) => h.workdays.includes(new Date(`${d}T12:00:00`).getDay())) }; },
+      createEvent: (me, input) => this.calendar.handle('cal.create', me, input) as import('@dex/core').CalEvent,
+      setAgenda: (me, convId, items) => { this.meetThreads.agenda(me, 'agenda.set', { convId, items }); },
+      coHost: (occ, uid) => !!occ.meetingId && !!this.meetings.get(occ.meetingId)?.coHosts.includes(uid),
+      deliver: (userIds, name, data) => this.deliver(userIds, name, () => data),
+      audit: (actor, action, target, meta) => this.store.audit(actor, action, target, meta ?? {}),
+    });
+    this.graph = new OfficeGraph({
+      db: this.store.db,
+      occurrence: (id) => this.meetThreads.occurrence(id),
+      canReadOcc: (me, occId) => this.meetThreads.canRead(me, occId),
+      isMember: (convId, uid) => this.messaging.isMember(convId, uid),
+      userById: (id) => this.store.userById(id),
+      decisions: (me) => this.dna.visible(me),
+      minutes: (occId) => { const o = this.meetThreads.occurrence(occId); return this.meetAi.minutes(occId) ?? (o ? this.transcripts.minutesOf(null, o) : null); },
+      llm: this.llm,
+      embedder: this.embedder,
+      aiOn: () => this.policies.get().aiMinutes !== false,
+      model: () => this.policies.get().aiModel ?? DEFAULT_LLM,
+    });
+    this.meetThreads.onEnded = (occId) => this.meetAi.queue(occId);
+    this.transcripts.onLinesDeleted = (occId) => { if (this.meetThreads.occurrence(occId)?.state === 'ended') this.meetAi.queue(occId); };
     this.meetings.occurrenceOf = (roomId) => this.meetThreads.occurrenceOf(roomId);
     this.nib.onMeetingItem = (itemId, status, by) => this.meetThreads.nibChanged(itemId, status, by);
     { const prev = this.files.extraRead; this.files.extraRead = (userId, fileId) => prev(userId, fileId) || this.meetThreads.mayReadFile(userId, fileId); }
@@ -900,8 +997,14 @@ export class Hub {
         this.lastPurge = Date.now();
         try { this.compliance.purge(); } catch (err) { this.log('error', 'retention failed', { error: (err as Error).message }); }
         try { this.recordings.purge(); } catch (err) { this.log('error', 'recording retention failed', { error: (err as Error).message }); }
+        try {
+          const p = this.compliance.policy();
+          this.transcripts.purge({ space: p.spaceRetentionDays, direct: p.directRetentionDays }, (convId) => !!this.store.db.prepare(`SELECT 1 FROM legal_holds WHERE kind = 'conv' AND target_id = ? LIMIT 1`).get(convId));
+        } catch (err) { this.log('error', 'transcript retention failed', { error: (err as Error).message }); }
       }
       try { this.presenceTick(); } catch (err) { this.log('error', 'presence timer failed', { error: (err as Error).message }); }
+      // Office memory: index new lines and decisions by meaning, a batch a minute, while the model is there
+      if (this.embedder.available()) void this.graph.indexSome().catch((err: Error) => this.log('warn', 'meaning index', { error: err.message }));
       try { this.messaging.tick(); } catch (err) { this.log('error', 'mute timer failed', { error: (err as Error).message }); }
       try { this.guests.tick(); } catch (err) { this.log('error', 'guest timer failed', { error: (err as Error).message }); }
       try { this.calendar.tick(); } catch (err) { this.log('error', 'calendar timer failed', { error: (err as Error).message }); }
@@ -993,6 +1096,8 @@ export class Hub {
     if (this.deskTimer) clearInterval(this.deskTimer);
     this.zoho.stop();
     this.mirror?.stop();
+    this.llm?.stop();
+    this.embedder?.stop();
     this.hubUpdate?.stop();
     this.announcer?.stop();
     this.cloudflare.stop();
@@ -1541,6 +1646,12 @@ export class Hub {
     }
   }
 
+  /** The office language model, as an administrator sees it. */
+  aiStatus(): import('@dex/core').AiStatus {
+    const e = this.embedder.status();
+    return { ...this.llm.status(), models: LLM_MODELS.map((m) => ({ id: m.id, name: m.name, params: m.params, license: m.license, size: m.size })), embed: { ready: e.ready, downloading: e.downloading } };
+  }
+
   private requireAdmin(conn: Conn): PublicUser {
     const me = this.store.userById(conn.userId!);
     if (!me || !isAdminRole(me.role)) throw new OpError('Only administrators can do that.');
@@ -1977,12 +2088,39 @@ export class Hub {
             throw err;
           }
         }
-        if (typeof op === 'string' && /^(meet\.(thread|recap|recapChat|recapFor)$|ap\.(create|update|list|history)$|agenda\.(get|set|tick)$)/.test(op)) {
+        if (typeof op === 'string' && /^(meet\.(thread|recap|recapChat|recapFor|transcript|transcript\.delete|minutes|minutes\.redo|followup|followup\.create|followup\.dismiss|suggestions|suggestion\.answer)$|speech\.vocabulary$|dec\.(drafts|record|dismiss|list|get|update)$|graph\.(ask|answer)$|ap\.(create|update|list|history)$|agenda\.(get|set|tick)$)/.test(op)) {
           const me = this.store.userById(conn.userId!)!;
           try {
             switch (op) {
               case 'meet.thread': return this.meetThreads.threadInfo(me, d, (id) => this.meetings.get(id));
-              case 'meet.recap': return this.meetThreads.recap(me, d.occurrenceId);
+              case 'meet.recap': {
+                const r = this.meetThreads.recap(me, d.occurrenceId);
+                const t = this.transcripts.forRecap(me, r.occurrence);
+                const ai = this.meetAi.minutes(r.occurrence.id);
+                const dna = this.dna.forRecap(me, r.occurrence.id);
+                return { ...r, ...t, minutes: ai ?? t.minutes, minutesRules: ai ? t.minutes : undefined, aiState: ai ? 'done' : this.meetAi.state(r.occurrence.id).state, decisionRecords: dna.records, decisionDrafts: dna.drafts };
+              }
+              case 'meet.transcript': return this.transcripts.page(me, d);
+              case 'meet.transcript.delete': return { deleted: this.transcripts.deleteLines(me, d) };
+              case 'meet.minutes': { const ai = this.meetThreads.canRead(me, String(d.occurrenceId ?? '')) ? this.meetAi.minutes(String(d.occurrenceId)) : null; return ai ?? this.transcripts.minutes(me, d.occurrenceId); }
+              case 'meet.followup': try { return this.followUps.plan(me, d.occurrenceId); } catch (err) { if (err instanceof FollowUpError) throw new OpError(err.message); throw err; }
+              case 'meet.followup.create': try { return this.followUps.create(me, d); } catch (err) { if (err instanceof FollowUpError) throw new OpError(err.message); throw err; }
+              case 'meet.followup.dismiss': try { return this.followUps.dismiss(me, d.occurrenceId); } catch (err) { if (err instanceof FollowUpError) throw new OpError(err.message); throw err; }
+              case 'meet.minutes.redo': try { return this.meetAi.redo(me, String(d.occurrenceId ?? '')); } catch (err) { throw new OpError((err as Error).message); }
+              case 'graph.ask': return await this.graph.askNear(me, d.q);
+              case 'graph.answer': try { return await this.graph.answer(me, d.q); } catch (err) { throw new OpError((err as Error).message); }
+              case 'dec.drafts': return this.dna.drafts(me, d.occurrenceId);
+              case 'dec.record': return this.dna.record(me, d);
+              case 'dec.dismiss': return this.dna.dismiss(me, d);
+              case 'dec.list': return this.dna.list(me, d);
+              case 'dec.get': return this.dna.get(me, d);
+              case 'dec.update': return this.dna.update(me, d);
+              case 'meet.suggestions': return this.transcripts.suggestions(me, d);
+              case 'meet.suggestion.answer': return this.transcripts.answer(me, d, (o) => {
+                const room = [...this.rooms.rooms.values()].find((x) => x.occurrenceId === o.id);
+                return [...new Set([...this.messaging.members(o.convId), ...(room ? room.participants.map((p) => p.userId) : [])])].filter((u) => !isWebGuest(u));
+              });
+              case 'speech.vocabulary': return { words: this.policies.get().vocabulary ?? [] };
               case 'meet.recapChat': return this.meetThreads.recapChat(me, d);
               case 'meet.recapFor': return this.meetThreads.recapFor(me, d.eventId, d.slotStart);
               case 'ap.create': return this.meetThreads.createAction(me, d);
@@ -1992,9 +2130,17 @@ export class Hub {
               default: return this.meetThreads.agenda(me, op, d);
             }
           } catch (err) {
-            if (err instanceof ThreadError || err instanceof MsgError || err instanceof RoomError) throw new OpError(err.message);
+            if (err instanceof ThreadError || err instanceof MsgError || err instanceof RoomError || err instanceof DnaError) throw new OpError(err.message);
             throw err;
           }
+        }
+        if (op === 'admin.ai.get' || op === 'admin.ai.download' || op === 'admin.ai.remove') {
+          this.requireAdmin(conn);
+          if (op === 'admin.ai.download') {
+            // a 1–3 GB download: it runs on; its progress arrives as admin.ai events
+            void this.llm.download().catch(() => {}).then(() => this.embedder.download()).catch(() => {});
+          } else if (op === 'admin.ai.remove') this.llm.remove(String(d.id ?? ''));
+          return this.aiStatus();
         }
         if (op === 'meet.knocks' || op === 'meet.knock.answer') {
           const me = this.store.userById(conn.userId!)!;

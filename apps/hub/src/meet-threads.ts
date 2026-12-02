@@ -245,6 +245,49 @@ export class MeetThreads {
     return (this.db.prepare('SELECT occ_id FROM meet_occ_rooms WHERE room_id = ?').get(roomId) as { occ_id: string } | undefined)?.occ_id ?? null;
   }
 
+  // ------------------------------------------------------------ for transcripts (meet-transcript.ts)
+  /** The occurrence, if this person may read its recap (else a ThreadError). */
+  readable(me: PublicUser, occId: unknown): MeetOccurrence {
+    const o = this.occ(occId);
+    if (!o || !this.mayRead(o, me)) throw new ThreadError('No recap for that meeting.');
+    return this.view(o);
+  }
+
+  occurrence(occId: string): MeetOccurrence | null {
+    const o = this.occ(occId);
+    return o ? this.view(o) : null;
+  }
+
+  /** A speaker's name in an occurrence: a guest as the meeting chat named them, a colleague as the office does. */
+  speakerName(occId: string, userId: string, fallback: string): string {
+    if (isWebGuest(userId)) return this.guestName(occId, userId, fallback || 'Guest');
+    return this.d.userById(userId)?.displayName ?? fallback ?? 'Someone';
+  }
+
+  /** What the minutes are written from besides speech: the agenda, the meeting chat as typed, the register. */
+  minutesInputs(me: PublicUser | null, occId: string): { agenda: AgendaItem[]; chat: Array<{ userId: string; name: string; at: number; text: string }>; actions: ActionPoint[] } {
+    const o = this.occ(occId)!;
+    const agenda = (this.db.prepare('SELECT * FROM meet_agenda WHERE occ_id = ? ORDER BY n').all(o.id) as Array<{ id: string; n: number; text: string; minutes: number | null; done_at: number | null }>).map((r) => ({ id: r.id, n: r.n, text: r.text, minutes: r.minutes, doneAt: r.done_at }));
+    const chat = (this.db.prepare(`SELECT l.user_id, l.name, l.at, m.body FROM meet_lines l JOIN messages m ON m.id = l.message_id WHERE l.occ_id = ? AND m.deleted = 0 ORDER BY l.at LIMIT 3000`).all(o.id) as Array<{ user_id: string; name: string; at: number; body: string }>)
+      .filter((r) => !isSealed(r.body) && !r.body.startsWith('→ ')).map((r) => ({ userId: r.user_id, name: r.name, at: r.at, text: r.body }));
+    // without a reader (the hub writing minutes itself): the occurrence's own register
+    const actions = me ? this.listActions(me, { occurrenceId: o.id }).actions.filter((a) => !a.carried)
+      : (this.db.prepare(`SELECT a.* FROM action_points a JOIN messages m ON m.id = a.message_id WHERE a.occ_id = ? AND m.deleted = 0 AND a.status != 'dropped' ORDER BY a.n`).all(o.id) as unknown as ApRow[]).map((r) => this.apView(r));
+    return { agenda, chat, actions };
+  }
+
+  /** May read this occurrence's recap. */
+  canRead(me: PublicUser, occId: string): boolean {
+    const o = this.occ(occId);
+    return !!o && this.mayRead(o, me);
+  }
+
+  /** May log an action point in this occurrence's thread (a member who is not a guest or a bot). */
+  mayLog(me: PublicUser, occId: string): boolean {
+    const o = this.occ(occId);
+    return !!o && me.role !== 'guest' && me.role !== 'bot' && this.d.messaging.isMember(o.conv_id, me.id);
+  }
+
   private view(o: OccRow): MeetOccurrence {
     return {
       id: o.id, meetingId: o.meeting_id, convId: o.conv_id, eventId: o.event_id, title: o.title, kind: o.kind, hostId: o.host_id,
@@ -339,7 +382,11 @@ export class MeetThreads {
     }
     if (ended.start_msg && this.d.messaging.row(ended.start_msg)) this.d.messaging.pushUpdate(ended.start_msg);
     this.push(this.occ(o.id)!);
+    try { this.onEnded?.(o.id); } catch (err) { this.d.log('warn', 'after the meeting ended', { error: (err as Error).message }); }
   }
+
+  /** An occurrence ended (its minutes are written next). */
+  onEnded?: (occId: string) => void;
 
   private counts(o: OccRow): { people: number; lines: number; actions: number; open: number; done: number; files: number; decisions: number } {
     const rooms = this.roomIds(o.id);
@@ -612,7 +659,7 @@ export class MeetThreads {
     if (had) return this.apView(had);
     const row = this.d.messaging.row(msg.id)!;
     const sealed = isSealed(row.body);
-    const source: ActionSource = (['chat', 'strip', 'promote', 'register'] as const).includes(d.source as ActionSource) ? d.source as ActionSource : 'chat';
+    const source: ActionSource = (['chat', 'strip', 'promote', 'register', 'speech'] as const).includes(d.source as ActionSource) ? d.source as ActionSource : 'chat';
     const text = sealed ? '' : (line(d.text, ACTION_TEXT_MAX) || line(actionTrigger(row.body) ?? row.body, ACTION_TEXT_MAX) || (msg.files[0]?.name ?? ''));
     if (!sealed && !text) throw new ThreadError('Say what needs doing.');
     const owner = this.ownerIn(d, msg.convId, me);

@@ -109,6 +109,10 @@ export interface ThreadHooks {
   /** The messages said in the meeting before a moment (null: not a meeting thread). */
   missed(main: RoomInfo, me: PublicUser, before: number): number | null;
   noteTaker(mainRoomId: string, userId: string | null): void;
+  /** Speech in this occurrence's Rooms is written down (meet-transcript.ts). */
+  transcribes?(occurrenceId: string): boolean;
+  /** Lines heard in a Room of the occurrence; `speakerOf` names a device's voice; `notify` hears of spoken action points. */
+  heard?(occurrenceId: string, roomId: string, me: PublicUser, deviceId: string, lines: unknown, speakerOf: (deviceId: string) => { userId: string; name: string } | null, notify: string[]): number;
 }
 
 /** What a webinar needs from its Room: attendees never enter it, they watch the stage. */
@@ -177,7 +181,15 @@ export class Rooms {
       ...(r.share ? { share: true } : {}),
       ...(this.control.view(r.id) ? { control: this.control.view(r.id) } : {}),
       ...(this.breakouts.main(r).occurrenceId ? { occurrenceId: this.breakouts.main(r).occurrenceId, noteTakerId: this.breakouts.main(r).noteTaker ?? null } : {}),
+      ...(this.transcribes(r) ? { transcribe: true } : {}),
     };
+  }
+
+  /** Speech in this Room is written down for its recap: a meeting's occurrence (not a lounge, support session or webinar's audience) the office allows. */
+  private transcribes(r: Room): boolean {
+    const occ = this.breakouts.main(r).occurrenceId;
+    if (!occ || r.purpose) return false;
+    try { return !!this.host.threads?.transcribes?.(occ); } catch { return false; }
   }
 
   /** Browser guests' names, and the meeting's breakouts. */
@@ -737,6 +749,8 @@ export class Rooms {
         p.controllable = d.controllable === true && !isWebGuest(me.id);
         if (d.controlOff === 'mac' || d.controlOff === 'window' || d.controlOff === 'unavailable') p.controlOff = d.controlOff; else delete p.controlOff;
         p.desktop = MeetControl.desktopClaim(me.id, d.desktop);
+        // this device writes down its own person's voice (a desktop app with its speech model ready)
+        if (d.stt === true && !isWebGuest(me.id)) p.stt = true; else delete p.stt;
         this.publish(r);
         return { ok: true };
       }
@@ -927,6 +941,26 @@ export class Rooms {
         const res = this.control.handle(op, me, deviceId, r, d);
         if (op === 'room.control.grant' || op === 'room.control.stop') this.publish(r);
         return res;
+      }
+
+      // ------------------------------------------------------------ what was said aloud
+      case 'room.heard': {
+        const r = this.mine(d.roomId, me, deviceId);
+        const main = this.breakouts.main(r);
+        if (!main.occurrenceId || !this.transcribes(r) || !this.host.threads?.heard) return { ok: true, saved: 0 };
+        if (!this.limits.allow(`${r.id}:heard:${deviceId}`, 90, 60_000)) throw new RoomError('Slow down a little.');
+        const family = this.breakouts.family(main);
+        const speakerOf = (dev: string) => {
+          const p = r.participants.find((x) => x.deviceId === dev);
+          if (!p) return null;
+          const name = isWebGuest(p.userId) ? this.host.visitorsOf?.([p.userId])[0]?.name ?? 'Guest' : '';
+          return { userId: p.userId, name };
+        };
+        // the host, co-hosts and the note-taker in the meeting hear of action points said aloud
+        const inRoom = new Set(family.flatMap((x) => x.participants.map((p) => p.userId)));
+        const notify = [...new Set([main.hostId, ...main.coHostSet, main.noteTaker ?? null].filter((u): u is string => !!u && inRoom.has(u) && !isWebGuest(u)))];
+        const saved = this.host.threads.heard(main.occurrenceId, r.id, me, deviceId, d.lines, speakerOf, notify);
+        return { ok: true, saved };
       }
 
       // ------------------------------------------------------------ the meeting chat

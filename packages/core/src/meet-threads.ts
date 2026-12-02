@@ -7,6 +7,7 @@ import { isWebGuest } from './meet.ts';
 import type { NibPerson } from './nib.ts';
 import type { RecordingInfo } from './meet.ts';
 import type { FileInfo, MeetingKind } from './protocol.ts';
+import { minutesText } from './minutes.ts';
 
 // ---------------------------------------------------------------- occurrences
 export type OccurrenceState = 'live' | 'ended' | 'cancelled';
@@ -44,7 +45,7 @@ export const RESUME_MS = 15 * 60_000;
 
 // ---------------------------------------------------------------- action points
 export type ActionStatus = 'open' | 'done' | 'dropped';
-export type ActionSource = 'chat' | 'strip' | 'promote' | 'register';
+export type ActionSource = 'chat' | 'strip' | 'promote' | 'register' | 'speech';
 export interface ActionPoint {
   id: string;
   convId: string;
@@ -233,8 +234,8 @@ export interface MeetRecap {
 
 /** The parts the organiser may send by email. */
 export interface RecapParts { attendance: boolean; actions: boolean; decisions: boolean; files: boolean; polls: boolean; recording: boolean; chat: boolean }
-export const RECAP_PARTS_ALL: RecapParts = { attendance: true, actions: true, decisions: true, files: true, polls: true, recording: true, chat: false };
-export const RECAP_PARTS_GUESTS: RecapParts = { attendance: false, actions: true, decisions: false, files: true, polls: false, recording: false, chat: false };
+export const RECAP_PARTS_ALL: RecapParts = { minutes: true, attendance: true, actions: true, decisions: true, files: true, polls: true, recording: true, chat: false, transcript: false };
+export const RECAP_PARTS_GUESTS: RecapParts = { minutes: false, attendance: false, actions: true, decisions: false, files: true, polls: false, recording: false, chat: false, transcript: false };
 
 const two = (n: number) => String(n).padStart(2, '0');
 const hm = (t: number) => { const d = new Date(t); return `${two(d.getHours())}:${two(d.getMinutes())}`; };
@@ -251,6 +252,7 @@ export function recapText(r: MeetRecap, parts: RecapParts, nameOf: (id: string) 
   const lines: string[] = [];
   const end = o.endedAt ?? Date.now();
   lines.push(`${o.title}`, `${occurrenceNo(o)} · ${day(o.startedAt)} · ${hm(o.startedAt)}–${hm(end)} · ${durationText(end - o.startedAt)}`, `Organiser: ${nameOf(o.hostId)}${o.noteTakerId ? ` · Note-taker: ${nameOf(o.noteTakerId)}` : ''}`, '');
+  if (parts.minutes && r.minutes && !r.minutes.empty) lines.push(...minutesText(r.minutes, hm));
   if (parts.attendance) {
     lines.push('ATTENDANCE');
     for (const p of r.attendance) lines.push(`  ${p.name}${p.guest ? ' (guest)' : ''} · ${durationText(p.totalMs)}`);
@@ -288,6 +290,12 @@ export function recapText(r: MeetRecap, parts: RecapParts, nameOf: (id: string) 
     for (const l of r.chat.lines) lines.push(`  ${hm(l.at)} ${l.name}${l.guest ? ' (guest)' : ''}: ${l.text}`);
     lines.push('');
   }
+  if (parts.transcript && r.transcript?.lines.length) {
+    lines.push('TRANSCRIPT');
+    for (const l of r.transcript.lines) lines.push(`  ${hm(l.at)} ${l.name}${l.guest ? ' (guest)' : ''}: ${l.text}`);
+    if (r.transcript.next) lines.push(`  (${r.transcript.total - r.transcript.lines.length} more lines in Dexterity Connect)`);
+    lines.push('');
+  }
   return lines.join('\n').trimEnd() + '\n';
 }
 
@@ -304,6 +312,17 @@ export function recapEmail(r: MeetRecap, parts: RecapParts, nameOf: (id: string)
   const out: string[] = [];
   let n = 0;
   const no = () => two(++n);
+  const m = r.minutes;
+  if (parts.minutes && m && !m.empty) {
+    const list = (xs: Array<{ text: string }>) => `<ul style="margin:4px 0 10px 18px;padding:0;font:14px/1.5 'Segoe UI',system-ui,sans-serif">${xs.map((x) => `<li>${esc(x.text)}</li>`).join('')}</ul>`;
+    const sub = (t: string) => `<div style="font:600 13px 'Segoe UI',system-ui,sans-serif;margin:10px 0 2px">${esc(t)}</div>`;
+    out.push(section(no(), 'Minutes', `<p style="font:14px/1.5 'Segoe UI',system-ui,sans-serif;margin:4px 0 8px">${esc(m.overview)}</p>`
+      + (m.summary.length ? sub('Summary') + list(m.summary) : '')
+      + m.topics.map((t) => sub(`${t.title} (${hm(t.from)}–${hm(t.to)})`) + list(t.points)).join('')
+      + (m.decisions.length ? sub('Decisions') + list(m.decisions) : '')
+      + (m.actions.some((a) => !a.logged) ? sub('Action points heard (not yet logged)') + list(m.actions.filter((a) => !a.logged).map((a) => ({ text: `${a.task}${a.owner ? ` · ${a.owner}` : ''}${a.due ? ` · due ${a.due}` : ''}` }))) : '')
+      + (m.questions.length ? sub('Open questions') + list(m.questions) : '')));
+  }
   if (parts.attendance) out.push(section(no(), 'Attendance', table([...r.attendance.map((p) => row([esc(p.name) + (p.guest ? ' <small>(guest)</small>' : ''), esc(durationText(p.totalMs))])), ...(r.absent.length ? [row([`<i>Invited, not there</i>`, esc(r.absent.map(nameOf).join(', '))])] : [])])));
   if (parts.actions && r.actions.length) out.push(section(no(), 'Action points', table(r.actions.map((a) => row([`<b style="font-family:Consolas,monospace">${apRef(a.n)}</b>`, esc(a.text || '(encrypted)'), esc(ownerLabel(a, nameOf)), esc(a.due ?? ''), esc(statusWord[a.status])])))));
   if (parts.decisions && r.decisions.length) out.push(section(no(), 'Decisions', table(r.decisions.map((d) => row([esc(d.question), esc(d.outcomes.map((x) => `${x.label} (${x.count})`).join(', '))])))));
@@ -311,6 +330,7 @@ export function recapEmail(r: MeetRecap, parts: RecapParts, nameOf: (id: string)
   if (parts.files && r.files.length) out.push(section(no(), 'Files', table(r.files.map((f) => row([esc(f.file.name), esc(f.authorName)])))));
   if (parts.recording && r.recordings.length) out.push(section(no(), 'Recording', table(r.recordings.map((x) => row([esc(x.title), esc(durationText(x.durationMs))])))));
   if (parts.chat && r.chat.lines.length) out.push(section(no(), 'Chat', table(r.chat.lines.map((l) => row([esc(hm(l.at)), esc(l.name), esc(l.text)])))));
+  if (parts.transcript && r.transcript?.lines.length) out.push(section(no(), 'Transcript', table(r.transcript.lines.map((l) => row([esc(hm(l.at)), esc(l.name), esc(l.text)])))));
   const html = `<!doctype html><meta charset="utf-8"><body style="margin:0;padding:24px;background:#f4f8f8;color:#14292b">`
     + `<div style="max-width:720px;margin:0 auto;background:#fff;border:1px solid #c4d6d7">`
     + `<div style="border-bottom:2px solid #1c7680;padding:16px 20px"><div style="font:600 11px Consolas,monospace;letter-spacing:.12em;color:#1e6066">MEETING RECAP · ${esc(occurrenceNo(o))}</div>`

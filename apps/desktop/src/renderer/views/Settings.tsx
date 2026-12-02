@@ -18,6 +18,7 @@ import { setMsgLayout, useMsgLayout } from '../chat/prefs.ts';
 import type { MsgLayout } from '../chat/prefs.ts';
 import { LANGUAGES, language, setLanguage } from '../i18n/index.ts';
 import type { UpdateChannel } from '../../shared/bridge.ts';
+import { SpeechSettings } from './SpeechSettings.tsx';
 
 export function SettingsView({ state, session }: { state: AppState; session: Session }) {
   const toast = useToast();
@@ -244,6 +245,7 @@ export function SettingsView({ state, session }: { state: AppState; session: Ses
           </div>
         </section>}
 
+        {!isPhonePlatform(state.platform) && <SpeechSettings />}
         <YourDevices state={state} />
         <NetworkDrives state={state} />
         <CalendarFeedSettings state={state} session={session} />

@@ -10,6 +10,7 @@ import './threads.css';
 import { formatTime, useTimeFormat } from '../time.ts';
 
 const RecapSheet = lazy(() => import('./Recap.tsx'));
+const DecisionHost = lazy(() => import('./Decisions.tsx').then((m) => ({ default: m.DecisionHost })));
 
 /** Open the recap of an occurrence (the sheet over everything). */
 export function openRecap(occurrenceId: string): void { window.dispatchEvent(new CustomEvent('dex-recap', { detail: occurrenceId })); }
@@ -73,6 +74,12 @@ export function RecapHost({ users, meId, jump }: { users: Map<string, PublicUser
     const on = (e: Event) => setOpen(String((e as CustomEvent).detail));
     window.addEventListener('dex-recap', on);
     const off = window.dex.onHubEvent((name, data) => {
+      if (name === 'meet.followup') {
+        const f = data as import('@dex/core').FollowUp;
+        toast(`${f.previous.title}: a follow-up looks needed (${f.reasons.join(', ')}). Plan it in the meeting's recap.`);
+        window.dex.notify('Follow-up suggested', `${f.previous.title}: ${f.reasons.join(', ')}`);
+        return;
+      }
       if (name !== 'ap.assigned') return;
       const d = data as { action: ActionPoint; by: string; title: string };
       const by = users.get(d.by)?.displayName ?? 'Someone';
@@ -80,10 +87,10 @@ export function RecapHost({ users, meId, jump }: { users: Map<string, PublicUser
     });
     return () => { window.removeEventListener('dex-recap', on); off(); };
   }, [users, toast]);
-  if (!open) return null;
   return (
     <Suspense fallback={null}>
-      <RecapSheet occurrenceId={open} users={users} meId={meId} onClose={() => setOpen(null)} jump={(c, mid) => { setOpen(null); jump(c, mid); }} />
+      {open && <RecapSheet occurrenceId={open} users={users} meId={meId} onClose={() => setOpen(null)} jump={(c, mid) => { setOpen(null); jump(c, mid); }} />}
+      <DecisionHost users={users} meId={meId} jump={jump} />
     </Suspense>
   );
 }

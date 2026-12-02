@@ -1,5 +1,6 @@
 // Control room ▸ Policies (edit window, upload limit, PC-to-PC fallback, call recording) and
 // ▸ Usage (activity per day, busiest Spaces and people, storage, calls).
+import { VocabFileButtons } from '../speech/vocabfile.tsx';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { EmojiImg, StickerImg, useCustomEmoji, useStickers } from '../emoji.tsx';
 import type { MachineInfo, OfficeLine, OfficePolicy, PublicUser, ReportItem, UsageReport } from '@dex/core';
@@ -78,6 +79,12 @@ export function PoliciesAdmin() {
           <div className="txt"><div>Join meetings with the camera off and ask before turning it on</div><div className="faint">Everyone comes into Rooms and meetings with the camera off. Turning it on asks first, so no one appears on screen by surprise.</div></div>
           <Toggle label="Join meetings with the camera off and ask before turning it on" checked={p.cameraConsent === true} onChange={(v) => save({ cameraConsent: v })} />
         </div>
+        <div className="setting">
+          <div className="txt"><div>Write meetings down for their minutes</div><div className="faint">Each person's own PC turns their speech into text; one PC in the meeting also writes down guests and phones. The hub keeps the transcript with the meeting's recap, writes the minutes from it and notices action points said aloud. Nothing is sent outside the office. Not in end-to-end encrypted Direct calls. The text is kept as long as the thread's messages are (Retention).</div></div>
+          <Toggle label="Write meetings down for their minutes" checked={p.allowTranscription !== false} onChange={(v) => save({ allowTranscription: v })} />
+        </div>
+        <SpeechVocabulary words={p.vocabulary ?? []} save={(vocabulary) => save({ vocabulary })} />
+        <OfficeAi p={p} save={save} />
       </section>
       <MeetingPolicies p={p} save={save} />
       <section className="card" aria-label="Remote support">
@@ -536,5 +543,70 @@ function DataProtection({ p, save }: { p: OfficePolicy; save: (patch: Partial<Of
         </div>
       </div>
     </section>
+  );
+}
+
+/** The office's vocabulary for the speech models: names, clients, project codes, one per line. */
+function SpeechVocabulary({ words, save }: { words: string[]; save: (w: string[]) => void }) {
+  const [text, setText] = useState<string | null>(null);
+  const shown = text ?? words.join('\n');
+  return (
+    <div className="setting" style={{ alignItems: 'flex-start' }}>
+      <div className="txt">
+        <div>Office vocabulary</div>
+        <div className="faint">Words the speech models should write the office's way, one per line: clients, sites, project codes, equipment tags. Everyone's names are known already.</div>
+        <textarea className="input" rows={5} style={{ marginTop: 6, width: '100%', maxWidth: 480 }} value={shown} onChange={(e) => setText(e.target.value)} placeholder={'FST/P12513\nJamnagar\nCaesar II'} aria-label="Office vocabulary" />
+        {text === null && <VocabFileButtons name="Office vocabulary" words={words} onImport={save} />}
+        {text !== null && (
+          <div className="row-actions" style={{ justifyContent: 'flex-start' }}>
+            <button className="btn primary sm" onClick={() => { save(text.split('\n').map((w) => w.trim()).filter(Boolean)); setText(null); }}>Save</button>
+            <button className="btn ghost sm" onClick={() => setText(null)}>Cancel</button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** The office language model on the hub: on or off, which model, its download, and whether it is ready. */
+function OfficeAi({ p, save }: { p: OfficePolicy; save: (patch: Partial<OfficePolicy>) => void }) {
+  const [s, setS] = useState<import('@dex/core').AiStatus | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  useEffect(() => {
+    void window.dex.request('admin.ai.get', {}).then(setS).catch((e: Error) => setProblem(e.message));
+    return window.dex.onHubEvent((name, data) => { if (name === 'admin.ai') setS(data as import('@dex/core').AiStatus); });
+  }, []);
+  const gb = (n: number) => `${(n / 1e9).toFixed(1)} GB`;
+  const dl = s?.downloading;
+  return (
+    <>
+      <div className="setting">
+        <div className="txt">
+          <div>Write minutes with the office language model</div>
+          <div className="faint">A small open model runs on this hub (llama.cpp) and writes each meeting's minutes and its decisions from the transcript. Every point is checked against the words it cites; decisions get a DEC number only when someone in the meeting's thread records them. Nothing leaves the hub. Off, or before the model is downloaded, the minutes are written by rules.</div>
+        </div>
+        <Toggle label="Write minutes with the office language model" checked={p.aiMinutes !== false} onChange={(v) => save({ aiMinutes: v })} />
+      </div>
+      {s && (
+        <div className="setting" style={{ alignItems: 'flex-start' }}>
+          <div className="txt">
+            <div>Model</div>
+            <select className="input" style={{ width: 'auto', marginTop: 6 }} value={p.aiModel ?? s.model} onChange={(e) => save({ aiModel: e.target.value })} aria-label="Office language model">
+              {s.models.map((m) => <option key={m.id} value={m.id}>{`${m.name} · ${m.params} · ${gb(m.size)} · ${m.license}`}</option>)}
+            </select>
+            <div className="faint" style={{ marginTop: 6 }}>
+              {!s.engine ? 'The engine (llama-server) is not installed beside the hub: reinstall the hub with this version.'
+                : dl ? `Downloading · ${Math.round((dl.received / Math.max(1, dl.total)) * 100)}% of ${gb(dl.total)}`
+                : s.ready ? (s.running ? `Ready · running${s.queued ? ` · ${s.queued} waiting` : ''}` : 'Ready · starts when a meeting ends')
+                : 'Not downloaded yet.'}
+              {s.error && <span role="alert">{` · ${s.error}`}</span>}
+              <br />{`Office memory by meaning (nomic-embed-text, 146 MB, Apache-2.0): ${s.embed?.ready ? 'ready' : s.embed?.downloading ? `downloading · ${Math.round((s.embed.downloading.received / Math.max(1, s.embed.downloading.total)) * 100)}%` : 'downloads with the model'}`}
+            </div>
+          </div>
+          {s.engine && (!s.ready || !s.embed?.ready) && !dl && !s.embed?.downloading && <button className="btn" onClick={() => void window.dex.request('admin.ai.download', {}).then(setS).catch((e: Error) => setProblem(e.message))}>Download</button>}
+        </div>
+      )}
+      {problem && <p className="faint small" role="alert">{problem}</p>}
+    </>
   );
 }

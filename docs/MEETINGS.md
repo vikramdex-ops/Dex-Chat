@@ -815,3 +815,55 @@ action points and files) and the addresses typed.
   `packages/core/test/meet-threads.test.ts` (the words that start an action point, owner, task and
   due from words, working hours, the recap as text and as an email draft). End to end:
   `apps/desktop/e2e/meetrecap.mts` with the real gateway (`wrangler dev`) and a browser guest.
+
+## Transcripts and minutes
+
+Delivered December 2026. Meetings are written down on the office's own PCs; nothing said is sent outside the office to be written.
+
+### 1. Who writes what
+- Each desktop app turns its own person's microphone into text with a speech model that runs on that PC (`apps/desktop/src/main/speech.ts`, an Electron utility process running transformers.js on the native ONNX runtime). A muted microphone is silence, so nothing is written.
+- People with no desktop app (browser guests, phones) are written by one desktop in the Room, the scribe: of the devices that write, the one with the lowest device id (`speech/meeting-voices.ts`). Another takes over when it leaves.
+- The models (`shared/speech-models.ts`): Moonshine Base ships with the app (67 MB, English, about 0.11 s per second of speech on an office PC's processor). Cohere Transcribe, Whisper large-v3-turbo, Whisper small and base.en, and Moonshine Tiny download once from Preferences ▸ Speech. Parakeet was tried and left out: its output in this runtime ran words together.
+- Speech is cut where the speaker pauses (`speech/segment.ts`, 0.7 s of quiet, at most 20 s, cut at the quietest moment). Vocabulary (the office's list, each person's own, colleagues' names) puts names the office's way (`core/vocab.ts`).
+- Two people in one cabin: each PC hears both voices. The same words from another person at the same moment are kept once, the fuller line (`meet-transcript.ts`, `bleed`).
+- It is invisible in the meeting: no banner, no switch for participants. Administrators turn it off for the office (Control room ▸ Policies ▸ Rooms). Encrypted Direct calls are never written down. Lines follow message retention and legal holds.
+
+### 2. Minutes
+- The rules (`core/minutes.ts`): fillers and false starts removed, sentences ranked (TextRank over TF-IDF plus decisions, work, numbers, concerns), topics from the agenda or from where the chair moves on ("let's start with…", "next is…") or where the subject changes, reworded as minutes ("Ravi will send…", "It was agreed…", "Meera raised a concern that…"), decisions said outright or a proposal others agreed to, open questions nobody answered.
+- The office language model (`apps/hub/src/llm.ts`, `meet-ai.ts`): llama.cpp's llama-server beside the hub runs a small open model (default Qwen3 4B Instruct 2507, Apache-2.0) when a meeting ends. It answers JSON that must match a schema. Every item is checked (`core/ai-minutes.ts`): it must cite a transcript line whose words support it; people must be in the meeting or named in those lines; a date must have been said; "approved" needs agreement nearby, and a proposal someone said no to is never shown as approved. What fails is dropped and counted. The rules' minutes stay one click away and are what shows while the model writes or when it is off.
+- Action points said aloud reach the host, co-hosts and note-taker as cards to log or dismiss; in the recap anyone in the thread can.
+- Lines can be deleted from a saved transcript (anyone their own words; the organiser, note-taker and administrators any); the minutes are written again from what is left.
+
+### 3. Measured
+Three piping-office meetings with known answers (two traps: a rejected proposal, a person only mentioned), on an i7-6700 with no graphics card used. Qwen3 4B Instruct 2507: every decision found with its proposer and approver, every action point with its owner and due date, nothing invented; about 28 tokens a second reading and 5 writing, one to two minutes for a short meeting. Gemma 3 1B through transformers.js: 4.5 tokens a second and a rejected proposal shown as approved, so the language model runs on llama.cpp.
+
+## Decision DNA
+
+Delivered December 2026 (`apps/hub/src/decision-dna.ts`, `core/decisions.ts`, `meet/Decisions.tsx`).
+
+- Every recorded decision has a permanent number, DEC-2026-001, counted per office per year, with what was decided, approved or turned down, who proposed and approved it, the meeting and the moment it was settled (the transcript lines), documents, the action points that carry it out (its implementation follows them: pending, in progress, done), and links to decisions on the same subject (same subject, replaces, conflicts). A decision replaced by a newer one shows as superseded.
+- Decisions in a meeting's minutes become drafts. Nothing gets a number until a member of the meeting's thread records it (the Record dialog lets them correct the words, the people, the action points and documents, and confirm links).
+- Same subject: subject words (codes and numbers count more) find the closest earlier decisions; the office model, when on, says whether the new one is the same subject, replaces it or conflicts with it. Meetings that take a subject up again are noted on its decisions ("The subject over time").
+- Who reads a decision: members of its thread, those who attended its meeting, and owners and administrators. Who changes one: whoever recorded it, the meeting's organiser, administrators.
+- Where: the recap's Decisions section, a decision's own page, the office register (search by words, number, person, meeting or document; filter by outcome or "being carried out"), and the Meet lens.
+
+## Follow-up meetings
+
+Delivered December 2026 (`core/followup.ts`, `apps/hub/src/meet-followup.ts`, `meet/FollowUp.tsx`).
+
+- When a meeting's minutes are written, the hub works out whether a follow-up is needed: questions nobody answered, decisions left open, action points still open, agenda items not reached. If so, the original organiser alone is told (a notice and a toast), once.
+- When: the series' own next meeting if one comes within three weeks (its agenda is prepared); otherwise the first time everyone needed is free (their Calendar, Zoho busy times included) in working hours on a working day (Nib's office days), after the earliest open action point falls due, else a week on; the meeting's own time of day first.
+- Who: the organiser, the owners of open action points, whoever raised an open question or proposed a decision left open; guests among them are invited by email (the meeting's invitation with its .ics) once it is created.
+- The agenda: the open action points to review, each decision left open ("Decide: …"), each open question ("Answer: …"), the agenda items not reached; half an hour to an hour.
+- The organiser (or a co-host, or an administrator) changes any of it in the recap and creates it: a Calendar event in the same thread (so the previous minutes are a scroll away, and the register brings open action points forward by itself), or the agenda on the series' next meeting; or says it is not needed. Nothing is booked without them.
+
+## Office memory (the Office Intelligence Graph)
+
+Delivered December 2026 (`core/graph.ts`, `apps/hub/src/office-graph.ts`, `meet/OfficeGraph.tsx`).
+
+- Ask about a subject ("FST isometric submission"): the hub gathers, from everything the asker may read, the meetings where it was discussed (a full-text index of every transcript finds the lines themselves), thread messages, decisions on it (by subject), action points, documents (shared files and those a decision names) and the people involved (who spoke, wrote, proposed, approved, owns).
+- It is laid out in time order beside a graph of how it connects (the question in the middle; meetings; decisions and action points; documents and people), with what slipped (overdue, dates moved), what is still open (action points, decisions left open, questions from the minutes), the latest status (the newest standing decision and what happened since) and possible contradictions (decisions marked as conflicting, or two standing on the same subject with neither replacing the other).
+- Every item opens where it came from: the recap at the meeting, the decision's page, the message in its thread, the file.
+- With the office model on, "Write me an answer" writes a short answer from the sources found; every point must cite numbered sources whose words carry it, or it is left out (and counted).
+- It opens from the Meet lens (Office memory), a recap (Office memory) and a decision's page (Everything on this subject).
+- Words and meaning: a full-text index finds the words (stems, codes and numbers count); with the office model on, an embedding model on the same engine (nomic-embed-text v1.5, 146 MB, Apache-2.0) also finds lines and decisions that mean the subject in other words (cosine 0.52 or closer: measured answers scored 0.53 to 0.69, unrelated lines 0.49 and below). Lines and decisions are indexed a batch a minute in the background.

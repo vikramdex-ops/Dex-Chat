@@ -316,7 +316,7 @@ function Stop-Hub([string[]] $dirs) {
   # programs still running from the folders being replaced: the hub, its relay workers, WinSW
   $deadline = (Get-Date).AddSeconds(15)
   do {
-    $left = @(Get-Process -Name 'DexterityConnectHub', 'mediasoup-worker', 'DexterityConnectHubService' -ErrorAction SilentlyContinue | Where-Object {
+    $left = @(Get-Process -Name 'DexterityConnectHub', 'mediasoup-worker', 'llama-server', 'DexterityConnectHubService' -ErrorAction SilentlyContinue | Where-Object {
         $path = $null; try { $path = $_.Path } catch { }
         $path -and (@($dirs | Where-Object { $_ -and (Normalize (Split-Path -Parent $path)) -eq (Normalize $_) }).Count -gt 0)
       })

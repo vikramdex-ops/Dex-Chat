@@ -29,6 +29,7 @@ import { HostExtras, SoundMenu, useRoomUsers } from '../meet/RoomExtras.tsx';
 import { BreakoutBanner } from '../meet/Breakouts.tsx';
 import { MeetingAids } from '../meet/Capture.tsx';
 import { useNoise } from './noise.ts';
+import { useMeetingTranscript } from '../speech/meeting.ts';
 import { RoomPointers } from '../pointers/surfaces.tsx';
 import { ControlLayer, ControlMenuItems, ShareControl } from '../meet/Control.tsx';
 import { WEBINAR_TAB_LIST, isWebinarTab } from '../meet/webinar/tabs.ts';
@@ -122,7 +123,9 @@ const Tile = memo(function Tile({ deviceId, userId, name, me, muted, camera, zon
 });
 
 /** Everyone's voices (and a shared screen's sound), kept playing while the Room is folded away; voices are followed for "who is speaking". */
-function RoomAudio({ meDevice }: { meDevice: string }) {
+function RoomAudio({ meDevice, users }: { meDevice: string; users: Map<string, PublicUser> }) {
+  // a meeting is written down for its recap and minutes (speech/meeting.ts)
+  useMeetingTranscript(meDevice, users);
   const peers = useCall((s) => s.peers);
   const local = useCall((s) => s.local);
   useEffect(() => {
@@ -530,7 +533,7 @@ function RoomSheet({ users: officeUsers, title, onOpenConversation, meDevice, me
           </div>
         </aside>
       </div>
-      <RoomAudio meDevice={meDevice} />
+      <RoomAudio meDevice={meDevice} users={users} />
       <ControlLayer room={room} users={users} meDevice={meDevice} nameOf={nameOf} />
       {picker && <ScreenPicker onPick={(id, sound) => { setPicker(false); void toggleScreen(id, sound).then(() => setLayout('presentation')); }} onClose={() => setPicker(false)} />}
       {adding && (
