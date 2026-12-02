@@ -1,0 +1,81 @@
+// Control room ▸ Policies ▸ Rooms: the office language model on the hub, laid out like the
+// speech model chooser. The switch; the models as cards with what our own benchmark found (three
+// piping meetings with known answers, an office PC's processor); and the three things that make it
+// ready (the engine beside the hub, the model, search by meaning) as steps that tick off, with the
+// download filling its own bar.
+import { useEffect, useState } from 'react';
+import type { AiStatus, OfficePolicy } from '@dex/core';
+import { Icon, Toggle } from '../ui.tsx';
+import './officeai.css';
+
+/** What the benchmark found for each model (docs/MEETINGS.md, "Measured"). */
+const FOUND: Record<string, { line: string; note: string; recommended?: boolean }> = {
+  'qwen3-4b-2507': { line: 'Every decision, owner and date right; nothing invented', note: 'Writes about 5 words a second on an office PC; a meeting\'s minutes in 1–4 minutes', recommended: true },
+  'phi4-mini': { line: 'Close: one proposer, one owner and one date wrong', note: 'About as fast as Qwen3 4B' },
+  'qwen3.5-4b': { line: 'Not measured yet with its thinking turned off', note: 'Newer; about a third slower on a processor' },
+  'qwen3.5-2b': { line: 'Not measured yet with its thinking turned off', note: 'The smallest; for a hub with little memory' },
+};
+const gb = (n: number) => `${(n / 1e9).toFixed(1)} GB`;
+
+export function OfficeAi({ p, save }: { p: OfficePolicy; save: (patch: Partial<OfficePolicy>) => void }) {
+  const [s, setS] = useState<AiStatus | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  useEffect(() => {
+    void window.dex.request('admin.ai.get', {}).then(setS).catch((e: Error) => setProblem(e.message));
+    return window.dex.onHubEvent((name, data) => { if (name === 'admin.ai') setS(data as AiStatus); });
+  }, []);
+  const on = p.aiMinutes !== false;
+  const chosen = p.aiModel ?? s?.model;
+  const dl = s?.downloading ?? null;
+  const edl = s?.embed?.downloading ?? null;
+  const download = () => void window.dex.request('admin.ai.download', {}).then(setS).catch((e: Error) => setProblem(e.message));
+  const step = (done: boolean, busy: { received: number; total: number } | null, title: string, detail: string) => (
+    <li className={`oai-step${done ? ' done' : ''}${busy ? ' busy' : ''}`}>
+      <span className="oai-mark" aria-hidden="true">{done ? <Icon name="check" size={12} /> : null}</span>
+      <span className="oai-step-text"><b>{title}</b><span className="faint">{detail}</span>
+        {busy && <span className="oai-bar" role="progressbar" aria-valuenow={Math.round((busy.received / Math.max(1, busy.total)) * 100)} aria-valuemin={0} aria-valuemax={100}><i style={{ width: `${(busy.received / Math.max(1, busy.total)) * 100}%` }} /></span>}
+      </span>
+      {busy && <span className="mono oai-pct">{Math.round((busy.received / Math.max(1, busy.total)) * 100)}%</span>}
+    </li>
+  );
+  return (
+    <div className={`oai${on ? '' : ' off'}`}>
+      <div className="setting">
+        <div className="txt">
+          <div>Write minutes with the office language model</div>
+          <div className="faint">A small open model on this hub writes each meeting's minutes and its decisions from the transcript. Every point is checked against the words it cites; a decision gets its DEC number only when someone in the meeting's thread records it. Nothing leaves the hub. Off, or until the model is downloaded, the minutes are written by rules.</div>
+        </div>
+        <Toggle label="Write minutes with the office language model" checked={on} onChange={(v) => save({ aiMinutes: v })} />
+      </div>
+      {s && on && (
+        <>
+          <div className="oai-models" role="radiogroup" aria-label="Office language model">
+            {s.models.map((m) => {
+              const f = FOUND[m.id];
+              const sel = m.id === chosen;
+              return (
+                <button key={m.id} role="radio" aria-checked={sel} className={`oai-card${sel ? ' sel' : ''}`} onClick={() => { if (!sel) save({ aiModel: m.id }); }}>
+                  <span className="oai-tag">{f?.recommended ? 'Recommended' : sel ? 'Chosen' : ''}</span>
+                  <b>{m.name}</b>
+                  <span className="oai-meta mono">{m.params} · {gb(m.size)} · {m.license}</span>
+                  {f && <span className="oai-found">{f.line}</span>}
+                  {f && <span className="faint oai-note">{f.note}</span>}
+                </button>
+              );
+            })}
+          </div>
+          <ol className="oai-steps" aria-label="What makes it ready">
+            {step(s.engine, null, 'The engine beside the hub', s.engine ? 'llama.cpp (llama-server), installed with the hub' : 'Not found beside the hub: reinstall the hub with this version')}
+            {step(s.ready, dl, `${s.models.find((m) => m.id === chosen)?.name ?? 'The model'}`, s.ready ? (s.running ? `Ready · running${s.queued ? ` · ${s.queued} waiting` : ''}` : 'Ready · starts when a meeting ends, stops after 10 minutes unused') : dl ? `Downloading ${gb(dl.total)} from Hugging Face, checked against its SHA-256` : 'Not downloaded yet')}
+            {step(!!s.embed?.ready, edl, 'Search by meaning', s.embed?.ready ? 'nomic-embed-text v1.5 · Office memory finds subjects said in other words' : edl ? 'Downloading 146 MB' : 'nomic-embed-text v1.5, 146 MB, Apache-2.0 · downloads with the model')}
+          </ol>
+          {s.engine && (!s.ready || !s.embed?.ready) && !dl && !edl && (
+            <div className="oai-act"><button className="btn primary" onClick={download}><Icon name="download" size={14} />{`Download (${gb((s.ready ? 0 : (s.models.find((m) => m.id === chosen)?.size ?? 0)) + (s.embed?.ready ? 0 : 146e6))})`}</button><span className="faint small">Once, to this hub. The office's PCs need nothing.</span></div>
+          )}
+          {s.error && <p className="oai-problem" role="alert"><Icon name="warning" size={13} /> {s.error}</p>}
+        </>
+      )}
+      {problem && <p className="oai-problem" role="alert">{problem}</p>}
+    </div>
+  );
+}

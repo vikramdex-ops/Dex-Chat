@@ -1,0 +1,53 @@
+/* The speech model chooser: columns you compare, like a drawing's schedule, with Hex's soft spring */
+.smc-scrim { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 16px; background: rgba(10, 22, 24, .42); backdrop-filter: blur(2px); animation: smc-fade .18s ease both; }
+.smc { width: min(900px, 100%); max-height: calc(100vh - 32px); overflow: auto; background: var(--layer-solid); color: var(--text); border: 1px solid var(--stroke-strong); border-top: 2px solid var(--accent); box-shadow: 0 24px 60px rgba(0, 0, 0, .28); animation: smc-in .3s cubic-bezier(.30,.40,.15,1) both; }
+.smc-head { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: start; padding: 20px 24px 12px; }
+.smc-head h2 { margin: 0; font-size: 20px; }
+.smc-head p { margin: 4px 0 0; font-size: 13px; }
+.smc-body { padding: 4px 24px 8px; animation: smc-slide .24s cubic-bezier(.30,.40,.15,1) both; }
+.smc-grid { display: grid; font-size: 13.5px; }
+.smc-r { display: grid; grid-template-columns: 168px repeat(var(--n, 3), minmax(0, 1fr)); border-bottom: 1px solid var(--stroke); }
+.smc-r:last-child { border-bottom: 0; }
+.smc-label { padding: 12px 10px 12px 0; color: var(--text-2); }
+.smc-col { padding: 12px 14px; display: flex; flex-direction: column; gap: 4px; align-items: flex-start; transition: background .2s; }
+.smc-col.in-use { background: var(--layer-alt, rgba(28, 118, 128, .07)); }
+.smc-heads .smc-col.in-use { border-radius: 6px 6px 0 0; }
+.smc-acts .smc-col.in-use { border-radius: 0 0 6px 6px; }
+.smc-col.best { font-weight: 600; }
+.smc-heads .smc-col { padding-top: 14px; padding-bottom: 14px; }
+.smc-heads b { font-size: 15px; }
+.smc-tag { min-height: 15px; font-size: 11.5px; color: var(--accent-ink); }
+.smc-blurb { font-size: 12.5px; line-height: 1.45; color: var(--text-2); }
+.smc-inuse { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; height: 30px; }
+.smc-inuse i { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 0 rgba(28, 118, 128, .5); animation: smc-live 2.4s ease-out infinite; }
+.smc-inuse.loading i { background: var(--text-3); animation: smc-breathe 1.2s ease-in-out infinite; }
+.smc-fill { position: relative; display: inline-flex; align-items: center; height: 30px; padding: 0 12px; border: 1px solid var(--accent); font-size: 12.5px; overflow: hidden; }
+.smc-fill::before { content: ''; position: absolute; inset: 0; width: var(--p, 0%); background: var(--layer-alt, rgba(28, 118, 128, .14)); transition: width .4s cubic-bezier(.30,.40,.15,1); }
+.smc-fill span { position: relative; }
+.smc-more { display: flex; width: 100%; justify-content: space-between; align-items: center; margin: 10px 0 0; padding: 14px 0; border: 0; border-top: 1px solid var(--stroke); background: none; color: var(--text); font: inherit; font-size: 13.5px; cursor: pointer; }
+.smc-more:hover span, .smc-more:focus-visible span { text-decoration: underline; }
+.smc-more svg { transform: rotate(-90deg); transition: transform .2s cubic-bezier(.30,.40,.15,1); }
+.smc-more:hover svg { transform: rotate(-90deg) translateY(2px); }
+.smc-list { display: grid; gap: 0; }
+.smc-item { display: grid; grid-template-columns: minmax(0, 2.2fr) 1fr .8fr .8fr auto; gap: 12px; align-items: center; padding: 12px 10px; border-bottom: 1px solid var(--stroke); font-size: 13.5px; border-radius: 6px; }
+.smc-item.in-use { background: var(--layer-alt, rgba(28, 118, 128, .07)); }
+.smc-item-name { display: grid; gap: 2px; }
+.smc-item-k { display: grid; gap: 2px; font-size: 13px; }
+.smc-item-k .faint { font-size: 11px; }
+.smc-item-act { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.smc-foot { padding: 12px 24px 20px; font-size: 12.5px; line-height: 1.5; }
+@keyframes smc-in { from { opacity: 0; transform: scale(.96); filter: blur(3px); } }
+@keyframes smc-fade { from { opacity: 0; } }
+@keyframes smc-slide { from { opacity: 0; transform: translateX(8px); } }
+@keyframes smc-live { 0% { box-shadow: 0 0 0 0 rgba(28, 118, 128, .45); } 70% { box-shadow: 0 0 0 7px rgba(28, 118, 128, 0); } 100% { box-shadow: 0 0 0 0 rgba(28, 118, 128, 0); } }
+@keyframes smc-breathe { 50% { opacity: .35; } }
+/* narrow windows: the comparison scrolls sideways inside itself, the labels stay */
+@media (max-width: 720px) {
+  .smc-head, .smc-body, .smc-foot { padding-left: 16px; padding-right: 16px; }
+  .smc-grid { overflow-x: auto; }
+  .smc-r { grid-template-columns: 104px repeat(var(--n, 3), minmax(150px, 1fr)); min-width: calc(104px + var(--n, 3) * 150px); }
+  .smc-label { position: sticky; left: 0; background: var(--layer-solid); z-index: 1; }
+  .smc-item { grid-template-columns: 1fr 1fr; }
+  .smc-item-name, .smc-item-act { grid-column: 1 / -1; align-items: flex-start; }
+}
+@media (prefers-reduced-motion: reduce) { .smc, .smc-scrim, .smc-body { animation: none; } .smc-inuse i { animation: none; } .smc-fill::before { transition: none; } }
