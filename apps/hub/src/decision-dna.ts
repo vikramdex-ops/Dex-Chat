@@ -311,6 +311,11 @@ export class Decisions {
   }
 
   /** For the recap: the occurrence's records and the drafts still waiting. */
+  /** Every decision this person may read (the office graph scores them). */
+  visible(me: PublicUser): DecisionRecord[] {
+    return (this.db.prepare('SELECT * FROM dna_decisions ORDER BY decided_at DESC LIMIT 5000').all() as unknown as Row[]).filter((r) => this.mayRead(me, r)).map((r) => this.view(r));
+  }
+
   forRecap(me: PublicUser, occId: string): { records: DecisionRecord[]; drafts: DecisionDraft[] } {
     const records = (this.db.prepare('SELECT * FROM dna_decisions WHERE occ_id = ? ORDER BY decided_at').all(occId) as unknown as Row[]).filter((r) => this.mayRead(me, r)).map((r) => this.view(r));
     return { records, drafts: this.drafts(me, occId).drafts };

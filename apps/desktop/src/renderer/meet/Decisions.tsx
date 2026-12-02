@@ -2,7 +2,7 @@
 // their DEC numbers, a decision's own page (who proposed and approved it, the moment it was
 // settled, its documents and action points, the decisions before and after it, and the meetings
 // that discussed it again), and the office register to search them all.
-import { Suspense, useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { ActionPoint, DecisionDraft, DecisionLinkKind, DecisionPage, DecisionPerson, DecisionRecord, DecisionStatus, FileInfo, ImplementationState, PublicUser } from '@dex/core';
 import { Avatar, Icon, useToast } from '../ui.tsx';
@@ -13,6 +13,9 @@ import './decisions.css';
 
 export function openDecision(idOrRef: string): void { window.dispatchEvent(new CustomEvent('dex-decision', { detail: idOrRef })); }
 export function openRegister(q = ''): void { window.dispatchEvent(new CustomEvent('dex-decisions', { detail: q })); }
+/** Office memory: everything the office has on a subject (OfficeGraph.tsx). */
+export function openGraph(q = ''): void { window.dispatchEvent(new CustomEvent('dex-graph', { detail: q })); }
+const GraphSheet = lazy(() => import('./OfficeGraph.tsx').then((m) => ({ default: m.GraphSheet })));
 
 const day = (t: number) => new Date(t).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
 const STATUS: Record<DecisionStatus, string> = { approved: 'APPROVED', rejected: 'TURNED DOWN', deferred: 'NOT SETTLED', superseded: 'SUPERSEDED' };
@@ -135,18 +138,22 @@ function RecordDialog({ d, files, actions, people, onClose }: { d: DecisionDraft
 }
 
 /** The decision page and the register, opened from anywhere (openDecision / openRegister). */
-export function DecisionHost({ users, meId }: { users: Map<string, PublicUser>; meId: string }) {
+export function DecisionHost({ users, meId, jump }: { users: Map<string, PublicUser>; meId: string; jump: (convId: string, messageId?: string) => void }) {
   const [page, setPage] = useState<string | null>(null);
   const [register, setRegister] = useState<string | null>(null);
+  const [graph, setGraph] = useState<string | null>(null);
   useEffect(() => {
     const a = (e: Event) => setPage(String((e as CustomEvent).detail));
     const b = (e: Event) => setRegister(String((e as CustomEvent).detail ?? ''));
+    const g = (e: Event) => setGraph(String((e as CustomEvent).detail ?? ''));
     window.addEventListener('dex-decision', a);
     window.addEventListener('dex-decisions', b);
-    return () => { window.removeEventListener('dex-decision', a); window.removeEventListener('dex-decisions', b); };
+    window.addEventListener('dex-graph', g);
+    return () => { window.removeEventListener('dex-decision', a); window.removeEventListener('dex-decisions', b); window.removeEventListener('dex-graph', g); };
   }, []);
   return (
     <Suspense fallback={null}>
+      {graph !== null && <GraphSheet q0={graph} onClose={() => setGraph(null)} jump={(c, m) => { setGraph(null); jump(c, m); }} />}
       {register !== null && <RegisterSheet q0={register} onClose={() => setRegister(null)} />}
       {page && <DecisionSheet id={page} users={users} meId={meId} onClose={() => setPage(null)} />}
     </Suspense>
@@ -199,6 +206,7 @@ function DecisionSheet({ id, users, meId, onClose }: { id: string; users: Map<st
               <div className="tb-cell"><span className="cap mono">DECIDED</span><span>{day(r.decidedAt)} · {formatTime(r.decidedAt)}</span></div>
               <div className="tb-actions">
                 {r.occurrenceId && <button className="btn sm" onClick={() => { onClose(); openRecap(r.occurrenceId!); }}><Icon name="recap" size={14} />The meeting</button>}
+                <button className="btn sm" onClick={() => { onClose(); openGraph(r.statement); }}><Icon name="branch" size={14} />Everything on this subject</button>
                 <button className="btn sm" onClick={() => void navigator.clipboard.writeText(`${r.ref}: ${r.statement}`).then(() => toast('Copied'))}><Icon name="copy" size={14} />Copy</button>
                 <button className="icon-btn" onClick={onClose} aria-label="Close" title="Close (Esc)"><Icon name="x" size={16} /></button>
               </div>

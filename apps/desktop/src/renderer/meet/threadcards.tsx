@@ -90,7 +90,7 @@ export function RecapHost({ users, meId, jump }: { users: Map<string, PublicUser
   return (
     <Suspense fallback={null}>
       {open && <RecapSheet occurrenceId={open} users={users} meId={meId} onClose={() => setOpen(null)} jump={(c, mid) => { setOpen(null); jump(c, mid); }} />}
-      <DecisionHost users={users} meId={meId} />
+      <DecisionHost users={users} meId={meId} jump={jump} />
     </Suspense>
   );
 }

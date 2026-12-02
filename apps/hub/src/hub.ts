@@ -56,6 +56,7 @@ import { MeetTranscripts, linesForAi } from './meet-transcript.ts';
 import { DEFAULT_LLM, LLM_MODELS, Llm } from './llm.ts';
 import { MeetAi } from './meet-ai.ts';
 import { FollowUpError, FollowUps } from './meet-followup.ts';
+import { OfficeGraph } from './office-graph.ts';
 import { DecisionError as DnaError, Decisions as DecisionDna } from './decision-dna.ts';
 import { findPerson as findNibPerson } from '@dex/core';
 import { Recordings, RecordingError } from './recordings.ts';
@@ -260,6 +261,7 @@ export class Hub {
   readonly meetAi: MeetAi;
   readonly dna: DecisionDna;
   readonly followUps: FollowUps;
+  readonly graph: OfficeGraph;
   /** The notice board: the issuing desks' register of notices (notices.ts, docs/ANNOUNCEMENTS.md). */
   readonly notices: NoticeBoard;
   /** The office's floor plan and who sits where (seating.ts, docs/SEATING.md). */
@@ -732,6 +734,18 @@ export class Hub {
       coHost: (occ, uid) => !!occ.meetingId && !!this.meetings.get(occ.meetingId)?.coHosts.includes(uid),
       deliver: (userIds, name, data) => this.deliver(userIds, name, () => data),
       audit: (actor, action, target, meta) => this.store.audit(actor, action, target, meta ?? {}),
+    });
+    this.graph = new OfficeGraph({
+      db: this.store.db,
+      occurrence: (id) => this.meetThreads.occurrence(id),
+      canReadOcc: (me, occId) => this.meetThreads.canRead(me, occId),
+      isMember: (convId, uid) => this.messaging.isMember(convId, uid),
+      userById: (id) => this.store.userById(id),
+      decisions: (me) => this.dna.visible(me),
+      minutes: (occId) => { const o = this.meetThreads.occurrence(occId); return this.meetAi.minutes(occId) ?? (o ? this.transcripts.minutesOf(null, o) : null); },
+      llm: this.llm,
+      aiOn: () => this.policies.get().aiMinutes !== false,
+      model: () => this.policies.get().aiModel ?? DEFAULT_LLM,
     });
     this.meetThreads.onEnded = (occId) => this.meetAi.queue(occId);
     this.transcripts.onLinesDeleted = (occId) => { if (this.meetThreads.occurrence(occId)?.state === 'ended') this.meetAi.queue(occId); };
@@ -2065,7 +2079,7 @@ export class Hub {
             throw err;
           }
         }
-        if (typeof op === 'string' && /^(meet\.(thread|recap|recapChat|recapFor|transcript|transcript\.delete|minutes|minutes\.redo|followup|followup\.create|followup\.dismiss|suggestions|suggestion\.answer)$|speech\.vocabulary$|dec\.(drafts|record|dismiss|list|get|update)$|ap\.(create|update|list|history)$|agenda\.(get|set|tick)$)/.test(op)) {
+        if (typeof op === 'string' && /^(meet\.(thread|recap|recapChat|recapFor|transcript|transcript\.delete|minutes|minutes\.redo|followup|followup\.create|followup\.dismiss|suggestions|suggestion\.answer)$|speech\.vocabulary$|dec\.(drafts|record|dismiss|list|get|update)$|graph\.(ask|answer)$|ap\.(create|update|list|history)$|agenda\.(get|set|tick)$)/.test(op)) {
           const me = this.store.userById(conn.userId!)!;
           try {
             switch (op) {
@@ -2084,6 +2098,8 @@ export class Hub {
               case 'meet.followup.create': try { return this.followUps.create(me, d); } catch (err) { if (err instanceof FollowUpError) throw new OpError(err.message); throw err; }
               case 'meet.followup.dismiss': try { return this.followUps.dismiss(me, d.occurrenceId); } catch (err) { if (err instanceof FollowUpError) throw new OpError(err.message); throw err; }
               case 'meet.minutes.redo': try { return this.meetAi.redo(me, String(d.occurrenceId ?? '')); } catch (err) { throw new OpError((err as Error).message); }
+              case 'graph.ask': return this.graph.ask(me, d.q);
+              case 'graph.answer': try { return await this.graph.answer(me, d.q); } catch (err) { throw new OpError((err as Error).message); }
               case 'dec.drafts': return this.dna.drafts(me, d.occurrenceId);
               case 'dec.record': return this.dna.record(me, d);
               case 'dec.dismiss': return this.dna.dismiss(me, d);

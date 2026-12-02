@@ -18,7 +18,8 @@ import { EventDialog } from '../calendar/CalendarView.tsx';
 import { DAY, addDays, hm, startOfDay, useCal } from '../calendar/store.ts';
 import { usePolicy } from '../policy.ts';
 import { RecordingPlayer, RecordingShelf } from './Recordings.tsx';
-import { DecisionCard, openRegister } from './Decisions.tsx';
+import { DecisionCard, openGraph, openRegister } from './Decisions.tsx';
+import './graph.css';
 import type { DecisionRecord } from '@dex/core';
 import { MeetingReportSheet } from './Report.tsx';
 import { GuestLinkControls, PageLink, SlugField } from './GuestLink.tsx';
@@ -95,6 +96,7 @@ export default function MeetLens({ session, openConv }: { session: Session; open
           {canHost && <PersonalRoom onJoin={go} busy={!!joining || !!inRoom} />}
           <ComingUp meId={meId} onJoin={go} busy={!!inRoom} />
           <Recent users={users} meId={meId} onJoin={go} openConv={openConv} busy={!!inRoom} onReport={setReport} />
+          <MemoryBlock />
           <DecisionsBlock />
         </div>
       </div>
@@ -371,6 +373,20 @@ function DecisionsBlock() {
       {list && !list.length && <p className="meet-empty">Decisions recorded from meetings' recaps are kept here, each with its own number, the words that settled it and what came of it.</p>}
       {list && list.length > 0 && <div className="dna-list">{list.map((r) => <DecisionCard key={r.id} r={r} compact />)}</div>}
       <button className="btn sm" style={{ marginTop: 8 }} onClick={() => openRegister()}><Icon name="search" size={14} />Search all decisions</button>
+    </Block>
+  );
+}
+
+/** Office memory: ask about any subject. */
+function MemoryBlock() {
+  const [q, setQ] = useState('');
+  return (
+    <Block label="Office memory" refText="ASK">
+      <form className="og-search" onSubmit={(e) => { e.preventDefault(); if (q.trim()) openGraph(q.trim()); }}>
+        <input className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="FST isometric submission" aria-label="Ask the office about a subject" />
+        <button className="btn sm" disabled={!q.trim()}><Icon name="search" size={14} />Ask</button>
+      </form>
+      <p className="meet-empty" style={{ marginTop: 6 }}>Every meeting, decision, action point, document and thread on it, in time order, with what is late, still open, and the latest.</p>
     </Block>
   );
 }

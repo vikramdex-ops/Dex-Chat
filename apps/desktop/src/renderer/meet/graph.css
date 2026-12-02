@@ -1,0 +1,66 @@
+/* Office memory: a drawing sheet of one subject. Motion draws the connections in once, then stays still. */
+.og-sheet { width: min(1200px, calc(100vw - 32px)); }
+.og-head { display: grid; grid-template-columns: auto 1fr auto; gap: 16px; align-items: center; padding: 14px 18px; border-bottom: 2px solid var(--accent); }
+.og-head h2 { margin: 2px 0 0; font-size: 18px; }
+.og-search { display: flex; align-items: center; gap: 8px; }
+.og-search .input { flex: 1; font-size: 15px; }
+.og-hint { max-width: 640px; }
+.og-counts { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 10px; }
+.og-count { display: inline-flex; align-items: baseline; gap: 6px; padding: 4px 10px; border: 1px solid var(--stroke); font-size: 12px; color: var(--text-2); }
+.og-count b { font: 600 16px/1 var(--font-mono); color: var(--text); }
+.og-banner { display: grid; gap: 3px; padding: 8px 12px; margin: 6px 0; border-left: 3px solid var(--accent); background: var(--layer-alt, rgba(28, 118, 128, .06)); font-size: 13.5px; }
+.og-banner .cap { color: var(--accent-ink); }
+.og-banner.warn { border-left-color: #b3472f; } .og-banner.warn .cap { color: #b3472f; }
+.og-banner.amber { border-left-color: #b98a1d; } .og-banner.amber .cap { color: #8a6513; }
+.og-answer { margin: 10px 0; padding: 10px 12px; border: 1px solid var(--accent); font-size: 14px; }
+.og-answer .cap { color: var(--accent-ink); }
+.og-answer ul { margin: 6px 0 0; padding-left: 18px; }
+.og-cite { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 4px; margin-left: 2px; border: 1px solid var(--accent); background: none; color: var(--accent-ink); font-size: 10px; cursor: pointer; vertical-align: 1px; }
+.og-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 16px; margin: 12px 0; align-items: start; }
+.og-timeline { list-style: none; margin: 0; padding: 0 0 0 16px; border-left: 1px solid var(--stroke-strong); display: grid; gap: 6px; max-height: 560px; overflow: auto; }
+.og-timeline li { position: relative; display: grid; grid-template-columns: 92px 1fr; gap: 8px; align-items: start; animation: og-in .22s cubic-bezier(.30,.40,.15,1) both; animation-delay: calc(var(--i, 0) * 18ms); }
+.og-timeline li::before { content: ''; position: absolute; left: -21px; top: 7px; width: 9px; height: 9px; background: var(--layer-solid); border: 1px solid var(--stroke-strong); }
+.og-timeline li.k-meeting::before { border-color: var(--accent); }
+.og-timeline li.k-decision::before { background: var(--accent); border-color: var(--accent); transform: rotate(45deg); }
+.og-timeline li.k-action::before { border-radius: 50%; border-color: #b98a1d; }
+.og-timeline li.k-done::before { border-radius: 50%; background: var(--accent); border-color: var(--accent); }
+.og-timeline li.k-document::before { border-style: dashed; }
+.og-when { font-size: 11px; padding-top: 3px; }
+.og-ev { display: grid; gap: 2px; text-align: left; background: none; border: 0; padding: 2px 0; color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
+.og-ev:hover span:last-child, .og-ev:focus-visible span:last-child { text-decoration: underline; }
+.og-ev .cap { font-size: 10.5px; color: var(--text-3); }
+.og-graph { margin: 0; border: 1px solid var(--stroke); background: var(--layer-solid); }
+.og-graph svg { display: block; width: 100%; height: auto; max-height: 560px; font: 10px var(--font-mono, monospace); }
+.og-ring { fill: none; stroke: var(--stroke); stroke-dasharray: 2 4; }
+.og-edge { stroke: var(--stroke-strong); stroke-width: 1; stroke-dasharray: 400; stroke-dashoffset: 400; animation: og-draw .6s cubic-bezier(.30,.40,.15,1) forwards; animation-delay: calc(120ms + var(--i, 0) * 12ms); transition: opacity .12s; }
+.og-node { animation: og-pop .26s cubic-bezier(.30,.40,.15,1) both; animation-delay: calc(var(--i, 0) * 14ms); transition: opacity .12s; outline: none; }
+.og-node.go { cursor: pointer; }
+.og-node rect, .og-node circle { fill: var(--layer-solid); stroke: var(--text-2); stroke-width: 1.2; }
+.og-node.k-q circle { fill: var(--accent); stroke: var(--accent); }
+.og-node.k-q text { font-weight: 600; fill: var(--text); }
+.og-node.k-meeting rect { stroke: var(--accent); }
+.og-node.k-decision rect { fill: var(--accent); stroke: var(--accent); }
+.og-node.k-action circle { stroke: #b98a1d; }
+.og-node.k-document rect { stroke-dasharray: 2 2; }
+.og-node.k-person circle { stroke: var(--text-3); }
+.og-node text { fill: var(--text-2); }
+.og-node:hover rect, .og-node:hover circle, .og-node:focus-visible rect, .og-node:focus-visible circle { stroke-width: 2.2; }
+.og-node.dim, .og-edge.dim { opacity: .18; }
+.og-legend { display: flex; flex-wrap: wrap; gap: 12px; padding: 6px 10px; border-top: 1px solid var(--stroke); font-size: 11px; color: var(--text-2); }
+.og-legend span::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 5px; border: 1px solid var(--text-2); vertical-align: 0; }
+.og-legend .k-meeting::before { border-color: var(--accent); }
+.og-legend .k-decision::before { background: var(--accent); border-color: var(--accent); transform: rotate(45deg); }
+.og-legend .k-action::before { border-radius: 50%; border-color: #b98a1d; }
+.og-legend .k-document::before { border-style: dashed; }
+.og-legend .k-person::before { border-radius: 50%; }
+.og-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.og-list li { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; padding: 5px 0; border-bottom: 1px solid var(--stroke); font-size: 13px; }
+.og-meeting { display: grid; gap: 4px; margin-bottom: 10px; }
+.og-people { display: flex; flex-wrap: wrap; gap: 10px; }
+.og-person { display: inline-flex; gap: 8px; align-items: center; padding: 6px 10px; border: 1px solid var(--stroke); font-size: 13px; }
+.og-person > span { display: grid; }
+@keyframes og-in { from { opacity: 0; transform: translateX(-4px); } }
+@keyframes og-pop { from { opacity: 0; } }
+@keyframes og-draw { to { stroke-dashoffset: 0; } }
+@media (max-width: 860px) { .og-split { grid-template-columns: 1fr; } .og-head { grid-template-columns: 1fr auto; } .og-search { grid-column: 1 / -1; grid-row: 2; } }
+@media (prefers-reduced-motion: reduce) { .og-timeline li, .og-node { animation: none; } .og-edge { animation: none; stroke-dashoffset: 0; stroke-dasharray: none; } }

@@ -15,7 +15,7 @@ import { emailDraft } from './GuestLink.tsx';
 import { RecordingPlayer, hms } from './Recordings.tsx';
 import { MinutesView, TranscriptView } from './Minutes.tsx';
 import { HeardCard, useHeard } from './Heard.tsx';
-import { DecisionCard, DraftCard, openRegister, useDecisions } from './Decisions.tsx';
+import { DecisionCard, DraftCard, openGraph, openRegister, useDecisions } from './Decisions.tsx';
 import { FollowUpPanel } from './FollowUp.tsx';
 import './recap.css';
 import { formatTime } from '../time.ts';
@@ -93,6 +93,7 @@ export default function RecapSheet({ occurrenceId, users, meId, onClose, jump }:
                 <button className="btn sm" onClick={copy}><Icon name="copy" size={14} />Copy recap</button>
                 {r.viewer.organiser || r.viewer.member ? <button className="btn sm" aria-expanded={mailing} onClick={() => setMailing(!mailing)}><Icon name="send" size={14} />Send by email</button> : null}
                 {r.viewer.member && <button className="btn sm" onClick={() => jump(o.convId)}><Icon name="chat" size={14} />Open the thread</button>}
+                <button className="btn sm" title="Everything the office has on this meeting's subject" onClick={() => { onClose(); openGraph(o.title); }}><Icon name="branch" size={14} />Office memory</button>
                 <button className="icon-btn" onClick={onClose} aria-label="Close the recap" title="Close (Esc)"><Icon name="x" size={16} /></button>
               </div>
             </header>
