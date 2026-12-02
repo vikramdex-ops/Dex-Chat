@@ -730,7 +730,7 @@ export class Hub {
       userById: (id) => this.store.userById(id),
       minutes: (occId) => { const o = this.meetThreads.occurrence(occId); return this.meetAi.minutes(occId) ?? (o ? this.transcripts.minutesOf(null, o) : null); },
       recap: (me, occId) => { const r = this.meetThreads.recap(me, occId); return { actions: r.actions, agenda: r.agenda, attendance: r.attendance }; },
-      nextSlot: (me, occ) => { if (!occ.eventId) return null; try { const n = this.meetThreads.threadInfo(me, { eventId: occ.eventId }, (id) => this.meetings.get(id)).next; return n ? { startAt: n.slotStart, endAt: n.slotEnd } : null; } catch { return null; } },
+      nextSlot: (me, occ) => { if (!occ.eventId) return null; try { const n = this.meetThreads.threadInfo(me, { eventId: occ.eventId }, (id) => this.meetings.get(id)).next; return n && n.slotStart !== occ.slotStart && n.slotStart > (occ.endedAt ?? 0) ? { startAt: n.slotStart, endAt: n.slotEnd } : null; } catch { return null; } },
       busy: (me, userIds, from, to) => this.calendar.handle('cal.busy', me, { userIds, from, to }) as Array<{ id: string; startAt: number; endAt: number }>,
       workday: () => { const h = this.nib.workingDay(); return { start: h.start, end: h.end, isWorkday: h.isWorkday ?? ((d: string) => h.workdays.includes(new Date(`${d}T12:00:00`).getDay())) }; },
       createEvent: (me, input) => this.calendar.handle('cal.create', me, input) as import('@dex/core').CalEvent,

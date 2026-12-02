@@ -44,3 +44,6 @@
 .fu-free.warn { color: #b3472f; }
 .fu-agenda { display: grid; grid-template-columns: 1fr 70px auto; gap: 6px; align-items: center; }
 .fu-done p { margin: 0 0 6px; display: flex; align-items: center; gap: 6px; }
+.dna-record textarea, .dna-record .field { width: 100%; }
+.fu .check { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
+.fu .check .faint { margin-left: 4px; }

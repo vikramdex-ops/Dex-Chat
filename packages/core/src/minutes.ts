@@ -410,12 +410,39 @@ export function writeMinutes(input: MinutesInput): Minutes {
   });
   // 5. decisions: said outright, or a proposal others agreed to
   const decisions: MinutesPoint[] = [];
-  const addDecision = (text: string, at: number, by: string) => {
+  const addDecision = (text: string, at: number, by: string, proposedBy: string | null, approvedBy: string | null) => {
     const v = new Map(content(text).map((t) => [t, 1]));
     if (!text || decisions.some((d) => cosine(new Map(content(d.text).map((t) => [t, 1])), v) > 0.6)) return;
-    decisions.push({ text, at, by });
+    decisions.push({ text, at, by, status: 'approved', proposedBy, approvedBy });
   };
-  for (const s of sents) if (DECISION.test(s.text) && !s.question) addDecision(reword(s.text, s.by, keep).replace(/^\S+ (?:noted|reported|felt|suggested) that /, 'It was agreed that '), s.at, s.by);
+  /** A decision as a register states it: what is to be done ("Submit all FST isometrics through the portal"). */
+  const statement = (t: string): string | null => {
+    let x = stripEnd(t.replace(/^(?:(?:agreed|so|okay|ok|right|yes|fine|then|good)\b[,.!]?\s*)+/i, '').replace(LEAD, ''));
+    x = x.replace(/^(?:we|they|everyone|all)(?: have| had)? (?:agreed|decided|finali[sz]ed|settled on|concluded|approved)(?: (?:to|that|on|upon))?\s+/i, '')
+      .replace(/^it(?:'s| is| was| has been) (?:agreed|decided|approved|finali[sz]ed|settled|confirmed)(?: that| to)?\s+/i, '')
+      .replace(/^(?:the )?decision is(?: that| to)?\s*:?\s*/i, '')
+      .replace(/^(?:we(?:'ll| will| are going to| are gonna)|let(?:'s| us)) go (?:ahead )?with\s+/i, 'Go with ')
+      .replace(/^(?:we(?:'ll| will| shall)|let(?:'s| us))\s+/i, '')
+      .replace(/^we\s+/i, '');
+    x = x.replace(/\bwe\b/gi, 'the team').replace(/\bour\b/gi, "the team's").replace(/\bus\b/g, 'the team');
+    return x.split(/\s+/).length >= 3 ? sentenceCase(x) : null;
+  };
+  // the proposal a decision settles: said just before it by someone else, on the same thing
+  const proposerOf = (i: number, toks: string[], by: string): string | null => {
+    for (let j = i - 1; j >= Math.max(0, i - 5); j--) {
+      const r = raw[j];
+      if (r.by === by || !PROPOSAL.test(r.text)) continue;
+      if (r.toks.filter((w) => toks.includes(w)).length >= 2) return r.by;
+    }
+    return null;
+  };
+  for (let i = 0; i < raw.length; i++) {
+    const s = raw[i];
+    if (!DECISION.test(s.text) || s.question || !kept.includes(s)) continue;
+    const text = statement(s.text) ?? reword(s.text, s.by, keep).replace(/^\S+ (?:noted|reported|felt|suggested) that /, 'It was agreed that ');
+    const proposer = proposerOf(i, s.toks, s.by);
+    addDecision(text, s.at, s.by, proposer ?? s.by, proposer ? s.by : null);
+  }
   for (let i = 0; i < raw.length; i++) {
     const p = raw[i];
     if (!PROPOSAL.test(p.text) || NAV.test(p.text) || p.toks.length < 3) continue;
@@ -424,7 +451,7 @@ export function writeMinutes(input: MinutesInput): Minutes {
     if (!yes.length || no) continue;
     const what = stripEnd(p.text.replace(LEAD, '')).replace(/^(?:I (?:think|feel|believe)|maybe|perhaps)(?: that)?,?\s+/i, '').replace(/^(?:should we|shall we|can we|could we|why don't we|how about|what if we|let's|let us|i (?:suggest|propose|recommend)(?: that)?(?: we)?|my suggestion is(?: that)?(?: we)?|we (?:could|should|can)(?: just)?)\s+/i, '');
     if (what.split(/\s+/).length < 3) continue;
-    addDecision(sentenceCase(`Agreed to ${lowerFirst(what.replace(/\bwe\b/gi, 'the team').replace(/\bour\b/gi, "the team's"), keep)}`), p.at, p.by);
+    addDecision(sentenceCase(what.replace(/\bwe\b/gi, 'the team').replace(/\bour\b/gi, "the team's")), p.at, p.by, p.by, yes[0].by);
   }
   // 6. action points: those logged, and those heard (not already logged)
   const logged = input.logged ?? [];

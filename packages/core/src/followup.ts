@@ -98,7 +98,7 @@ export function planFollowUp(x: FollowUpInput): FollowUp {
   const agenda: FollowUp['agenda'] = [];
   if (count('action')) agenda.push({ text: `Open action points: ${open.slice(0, 6).map((a) => apRef(a.n)).join(', ')}${open.length > 6 ? ` and ${open.length - 6} more` : ''}`, minutes: Math.min(20, 5 + 2 * open.length) });
   for (const u of unresolved.filter((v) => v.kind === 'decision')) agenda.push({ text: `Decide: ${u.text.replace(/\.$/, '')}`, minutes: 10 });
-  for (const u of unresolved.filter((v) => v.kind === 'question')) agenda.push({ text: `Answer: ${u.text.replace(/^\S+ asked (?:whether |if )?/, '').replace(/^: /, '').replace(/^"|"\.?$/g, '').replace(/\.$/, '')}`, minutes: 5 });
+  for (const u of unresolved.filter((v) => v.kind === 'question')) agenda.push({ text: `Answer: ${u.text.replace(/^.{1,40}? asked:?\s+(?:whether |if )?/, '').replace(/^["“]|["”]\.?$/g, '').replace(/[.?]$/, '')}?`, minutes: 5 });
   for (const u of unresolved.filter((v) => v.kind === 'agenda')) agenda.push({ text: u.text, minutes: 10 });
   const total = agenda.reduce((s, a) => s + a.minutes, 0);
   const length = Math.min(60, Math.max(30, Math.ceil(total / 15) * 15));
