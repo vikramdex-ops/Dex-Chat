@@ -20,7 +20,14 @@ END;
 CREATE TRIGGER IF NOT EXISTS meet_transcript_fts_out AFTER DELETE ON meet_transcript BEGIN
   DELETE FROM meet_transcript_fts WHERE line_id = old.id;
 END;
+CREATE TABLE IF NOT EXISTS graph_vec (kind TEXT NOT NULL, ref_id TEXT NOT NULL, occ_id TEXT, vec BLOB NOT NULL, PRIMARY KEY (kind, ref_id));
+CREATE TRIGGER IF NOT EXISTS graph_vec_line_out AFTER DELETE ON meet_transcript BEGIN
+  DELETE FROM graph_vec WHERE kind = 'line' AND ref_id = old.id;
+END;
 `;
+
+/** Meaning: a line or decision this close to the question (cosine) counts even when its words differ. */
+const NEAR = 0.62;
 
 export interface GraphDeps {
   db: DatabaseSync;
@@ -32,6 +39,8 @@ export interface GraphDeps {
   minutes(occId: string): Minutes | null;
   llm: { available(): boolean; json<T>(m: ChatMessage[], schema: Record<string, unknown>, o?: { maxTokens?: number; timeoutMs?: number }): Promise<T> } | null;
   aiOn(): boolean;
+  /** Vectors by meaning (the embedding model on the hub), when it is there. */
+  embedder: { available(): boolean; embed(texts: string[]): Promise<number[][]> } | null;
   model(): string;
 }
 
@@ -51,7 +60,73 @@ export class OfficeGraph {
     if (!have) this.db.exec('INSERT INTO meet_transcript_fts (text, line_id, occ_id) SELECT text, id, occ_id FROM meet_transcript');
   }
 
-  ask(me: PublicUser, qRaw: unknown): Dossier {
+  // ------------------------------------------------------------ meaning (embeddings)
+  private vecs: { kind: string[]; id: string[]; occ: Array<string | null>; v: Int8Array[] } | null = null;
+  private dims = 0;
+
+  private load(): NonNullable<OfficeGraph['vecs']> {
+    if (this.vecs) return this.vecs;
+    const v: NonNullable<OfficeGraph['vecs']> = { kind: [], id: [], occ: [], v: [] };
+    for (const r of this.db.prepare('SELECT kind, ref_id, occ_id, vec FROM graph_vec').all() as Array<{ kind: string; ref_id: string; occ_id: string | null; vec: Uint8Array }>) {
+      v.kind.push(r.kind); v.id.push(r.ref_id); v.occ.push(r.occ_id); v.v.push(new Int8Array(r.vec.buffer, r.vec.byteOffset, r.vec.byteLength));
+      this.dims ||= r.vec.byteLength;
+    }
+    this.vecs = v;
+    return v;
+  }
+
+  /** Index what is new (transcript lines, decisions) a batch at a time; returns how many. */
+  async indexSome(batch = 64): Promise<number> {
+    const e = this.d.embedder;
+    if (!e?.available() || !this.d.aiOn()) return 0;
+    const todo = [
+      ...(this.db.prepare(`SELECT 'line' AS kind, t.id, t.occ_id, t.text FROM meet_transcript t LEFT JOIN graph_vec g ON g.kind = 'line' AND g.ref_id = t.id WHERE g.ref_id IS NULL AND length(t.text) > 12 ORDER BY t.created_at LIMIT ?`).all(batch) as Array<{ kind: string; id: string; occ_id: string | null; text: string }>),
+      ...(this.db.prepare(`SELECT 'decision' AS kind, d.id, d.occ_id, d.statement AS text FROM dna_decisions d LEFT JOIN graph_vec g ON g.kind = 'decision' AND g.ref_id = d.id WHERE g.ref_id IS NULL LIMIT ?`).all(16) as Array<{ kind: string; id: string; occ_id: string | null; text: string }>),
+    ];
+    if (!todo.length) return 0;
+    const out = await e.embed(todo.map((t) => `search_document: ${t.text}`));
+    const put = this.db.prepare('INSERT OR REPLACE INTO graph_vec (kind, ref_id, occ_id, vec) VALUES (?, ?, ?, ?)');
+    const vecs = this.load();
+    todo.forEach((t, i) => {
+      const q = Int8Array.from(out[i], (x) => Math.max(-127, Math.min(127, Math.round(x * 127))));
+      put.run(t.kind, t.id, t.occ_id, new Uint8Array(q.buffer));
+      vecs.kind.push(t.kind); vecs.id.push(t.id); vecs.occ.push(t.occ_id); vecs.v.push(q);
+      this.dims ||= q.length;
+    });
+    return todo.length;
+  }
+
+  /** What is closest in meaning to the question, by kind (lines, decisions), with how close. */
+  private async near(q: string): Promise<{ lines: Map<string, number>; decisions: Map<string, number> } | null> {
+    const e = this.d.embedder;
+    if (!e?.available() || !this.d.aiOn() || !q) return null;
+    const vecs = this.load();
+    if (!vecs.v.length) return null;
+    const [qv] = await e.embed([`search_query: ${q}`]);
+    const scored: Array<{ i: number; s: number }> = [];
+    for (let i = 0; i < vecs.v.length; i++) {
+      const v = vecs.v[i];
+      if (v.length !== qv.length) continue;
+      let dot = 0;
+      for (let k = 0; k < v.length; k++) dot += v[k] * qv[k];
+      const s = dot / 127;
+      if (s >= NEAR) scored.push({ i, s });
+    }
+    scored.sort((a, b) => b.s - a.s);
+    const lines = new Map<string, number>(), decisions = new Map<string, number>();
+    for (const { i, s } of scored.slice(0, 300)) (vecs.kind[i] === 'line' ? lines : decisions).set(vecs.id[i], s);
+    return { lines, decisions };
+  }
+
+  /** The dossier, with meaning as well as words when the embedding model is there. */
+  async askNear(me: PublicUser, qRaw: unknown): Promise<Dossier> {
+    const q = typeof qRaw === 'string' ? qRaw.replace(/\s+/g, ' ').trim().slice(0, 200) : '';
+    let near: Awaited<ReturnType<OfficeGraph['near']>> = null;
+    try { near = await this.near(q); } catch { near = null; }
+    return this.ask(me, q, near);
+  }
+
+  ask(me: PublicUser, qRaw: unknown, near: { lines: Map<string, number>; decisions: Map<string, number> } | null = null): Dossier {
     const q = typeof qRaw === 'string' ? qRaw.replace(/\s+/g, ' ').trim().slice(0, 200) : '';
     const terms = [...new Set(subjectWords(q))].slice(0, 12);
     const empty: Dossier = { q, meetings: [], people: [], decisions: [], actions: [], documents: [], messages: [], timeline: [], delays: [], unresolved: [], latest: null, conflicts: [], canAnswer: false };
@@ -66,6 +141,11 @@ export class OfficeGraph {
     const mayOcc = (id: string) => { if (!readable.has(id)) readable.set(id, this.d.canReadOcc(me, id)); return readable.get(id)!; };
     const lines = this.db.prepare(`SELECT t.id, t.occ_id, t.user_id, t.name, t.guest, t.at, t.text, bm25(meet_transcript_fts) AS rank FROM meet_transcript_fts f JOIN meet_transcript t ON t.id = f.line_id
       WHERE meet_transcript_fts MATCH ? ORDER BY rank LIMIT 600`).all(match) as Array<{ id: string; occ_id: string; user_id: string; name: string; guest: number; at: number; text: string; rank: number }>;
+    // lines that mean it in other words
+    const seen = new Set(lines.map((l) => l.id));
+    const extra = near ? [...near.lines.keys()].filter((id) => !seen.has(id)).slice(0, 200) : [];
+    if (extra.length) lines.push(...(this.db.prepare(`SELECT id, occ_id, user_id, name, guest, at, text, 0 AS rank FROM meet_transcript WHERE id IN (${extra.map(() => '?').join(',')})`).all(...extra) as typeof lines));
+    const meaning = (id: string) => near?.lines.get(id) ?? 0;
     const byOcc = new Map<string, GraphMeeting>();
     const people = new Map<string, GraphPerson>();
     const person = (userId: string | null, name: string, guest: boolean, role: string) => {
@@ -76,11 +156,11 @@ export class OfficeGraph {
       people.set(key, p);
     };
     for (const l of lines) {
-      if (has(l.text) < need || !mayOcc(l.occ_id)) continue;
+      if ((has(l.text) < need && meaning(l.id) < NEAR) || !mayOcc(l.occ_id)) continue;
       const o = this.d.occurrence(l.occ_id);
       if (!o) continue;
       const m = byOcc.get(o.id) ?? { occurrenceId: o.id, title: o.title, no: occurrenceNo(o), startedAt: o.startedAt, convId: o.convId, score: 0, hits: [] };
-      m.score += -l.rank + has(l.text);
+      m.score += -l.rank + has(l.text) + meaning(l.id) * 3;
       if (m.hits.length < 6) m.hits.push({ kind: 'line', id: l.id, at: l.at, who: l.name, text: l.text, occurrenceId: o.id, convId: o.convId });
       byOcc.set(o.id, m);
       person(l.guest ? null : l.user_id, l.name, !!l.guest, 'Spoke about it');
@@ -113,6 +193,7 @@ export class OfficeGraph {
     const df = new Map<string, number>();
     for (const r of all) for (const w of new Set(subjectWords(r.statement))) df.set(w, (df.get(w) ?? 0) + 1);
     const decisions = all.map((r) => ({ r, s: Math.max(subjectScore(q, `${r.statement} ${r.meetingTitle} ${r.documents.map((x) => x.name).join(' ')}`, df, all.length), has(`${r.statement} ${r.ref}`) >= need ? 0.3 : 0) }))
+      .map((x) => ({ ...x, s: Math.max(x.s, (near?.decisions.get(x.r.id) ?? 0) >= NEAR ? (near!.decisions.get(x.r.id)! - 0.3) : 0) }))
       .filter((x) => x.s >= 0.2 || q.toUpperCase().includes(x.r.ref)).sort((a, b) => b.s - a.s).slice(0, 40).map((x) => x.r);
     for (const r of decisions) {
       if (r.proposedBy) person(r.proposedBy.id, r.proposedBy.name, !r.proposedBy.id, 'Proposed a decision');
@@ -181,7 +262,7 @@ export class OfficeGraph {
 
   /** A written answer from the office model, only from what the dossier found; every point must cite snippets that support it. */
   async answer(me: PublicUser, q: unknown): Promise<GraphAnswer> {
-    const d = this.ask(me, q);
+    const d = await this.askNear(me, q);
     if (!d.canAnswer || !this.d.llm) throw new Error('The office model is off or not ready, or nothing was found to answer from.');
     const sources: GraphSnippet[] = [
       ...d.decisions.slice(0, 8).map((r) => ({ kind: 'line' as const, id: r.id, at: r.decidedAt, who: r.ref, text: `${r.ref} (${r.status}, ${r.implementation}): ${r.statement}. Proposed by ${r.proposedBy?.name ?? '—'}, approved by ${r.approvedBy?.name ?? '—'}.`, occurrenceId: r.occurrenceId, convId: r.convId })),

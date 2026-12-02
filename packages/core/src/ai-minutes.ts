@@ -182,6 +182,8 @@ export interface AiStatus {
   queued: number;
   error: string | null;
   models: Array<{ id: string; name: string; params: string; license: string; size: number }>;
+  /** The embedding model (searching Office memory by meaning). */
+  embed?: { ready: boolean; downloading: { received: number; total: number } | null };
 }
 export type AiMinutesState = 'queued' | 'running' | 'done' | 'failed' | 'off';
 

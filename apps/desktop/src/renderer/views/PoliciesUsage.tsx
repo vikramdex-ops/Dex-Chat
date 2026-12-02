@@ -600,9 +600,10 @@ function OfficeAi({ p, save }: { p: OfficePolicy; save: (patch: Partial<OfficePo
                 : s.ready ? (s.running ? `Ready · running${s.queued ? ` · ${s.queued} waiting` : ''}` : 'Ready · starts when a meeting ends')
                 : 'Not downloaded yet.'}
               {s.error && <span role="alert">{` · ${s.error}`}</span>}
+              <br />{`Office memory by meaning (nomic-embed-text, 146 MB, Apache-2.0): ${s.embed?.ready ? 'ready' : s.embed?.downloading ? `downloading · ${Math.round((s.embed.downloading.received / Math.max(1, s.embed.downloading.total)) * 100)}%` : 'downloads with the model'}`}
             </div>
           </div>
-          {s.engine && !s.ready && !dl && <button className="btn" onClick={() => void window.dex.request('admin.ai.download', {}).then(setS).catch((e: Error) => setProblem(e.message))}>Download</button>}
+          {s.engine && (!s.ready || !s.embed?.ready) && !dl && !s.embed?.downloading && <button className="btn" onClick={() => void window.dex.request('admin.ai.download', {}).then(setS).catch((e: Error) => setProblem(e.message))}>Download</button>}
         </div>
       )}
       {problem && <p className="faint small" role="alert">{problem}</p>}

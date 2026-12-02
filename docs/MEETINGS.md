@@ -846,3 +846,24 @@ Delivered December 2026 (`apps/hub/src/decision-dna.ts`, `core/decisions.ts`, `m
 - Same subject: subject words (codes and numbers count more) find the closest earlier decisions; the office model, when on, says whether the new one is the same subject, replaces it or conflicts with it. Meetings that take a subject up again are noted on its decisions ("The subject over time").
 - Who reads a decision: members of its thread, those who attended its meeting, and owners and administrators. Who changes one: whoever recorded it, the meeting's organiser, administrators.
 - Where: the recap's Decisions section, a decision's own page, the office register (search by words, number, person, meeting or document; filter by outcome or "being carried out"), and the Meet lens.
+
+## Follow-up meetings
+
+Delivered December 2026 (`core/followup.ts`, `apps/hub/src/meet-followup.ts`, `meet/FollowUp.tsx`).
+
+- When a meeting's minutes are written, the hub works out whether a follow-up is needed: questions nobody answered, decisions left open, action points still open, agenda items not reached. If so, the original organiser alone is told (a notice and a toast), once.
+- When: the series' own next meeting if one comes within three weeks (its agenda is prepared); otherwise the first time everyone needed is free (their Calendar, Zoho busy times included) in working hours on a working day (Nib's office days), after the earliest open action point falls due, else a week on; the meeting's own time of day first.
+- Who: the organiser, the owners of open action points, whoever raised an open question or proposed a decision left open; guests among them are invited by email (the meeting's invitation with its .ics) once it is created.
+- The agenda: the open action points to review, each decision left open ("Decide: …"), each open question ("Answer: …"), the agenda items not reached; half an hour to an hour.
+- The organiser (or a co-host, or an administrator) changes any of it in the recap and creates it: a Calendar event in the same thread (so the previous minutes are a scroll away, and the register brings open action points forward by itself), or the agenda on the series' next meeting; or says it is not needed. Nothing is booked without them.
+
+## Office memory (the Office Intelligence Graph)
+
+Delivered December 2026 (`core/graph.ts`, `apps/hub/src/office-graph.ts`, `meet/OfficeGraph.tsx`).
+
+- Ask about a subject ("FST isometric submission"): the hub gathers, from everything the asker may read, the meetings where it was discussed (a full-text index of every transcript finds the lines themselves), thread messages, decisions on it (by subject), action points, documents (shared files and those a decision names) and the people involved (who spoke, wrote, proposed, approved, owns).
+- It is laid out in time order beside a graph of how it connects (the question in the middle; meetings; decisions and action points; documents and people), with what slipped (overdue, dates moved), what is still open (action points, decisions left open, questions from the minutes), the latest status (the newest standing decision and what happened since) and possible contradictions (decisions marked as conflicting, or two standing on the same subject with neither replacing the other).
+- Every item opens where it came from: the recap at the meeting, the decision's page, the message in its thread, the file.
+- With the office model on, "Write me an answer" writes a short answer from the sources found; every point must cite numbered sources whose words carry it, or it is left out (and counted).
+- It opens from the Meet lens (Office memory), a recap (Office memory) and a decision's page (Everything on this subject).
+- Not yet: meaning-based search (embeddings) for subjects said in other words; today the words must meet (stems, codes and numbers count).

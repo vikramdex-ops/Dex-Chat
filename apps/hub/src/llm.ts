@@ -29,6 +29,13 @@ export const LLM_MODELS: LlmModel[] = [
     file: 'Qwen3.5-2B-Q4_K_M.gguf', size: 1280835840, sha256: 'aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223' },
 ];
 export const DEFAULT_LLM = 'qwen3-4b-2507';
+
+/** The model that turns text into vectors for searching by meaning (Office memory): small, English, Apache-2.0. */
+export const EMBED_MODELS: LlmModel[] = [
+  { id: 'nomic-embed-v1.5', name: 'nomic-embed-text v1.5', params: '137M', license: 'Apache-2.0', ctx: 2048,
+    url: 'https://huggingface.co/nomic-ai/nomic-embed-text-v1.5-GGUF/resolve/main/nomic-embed-text-v1.5.Q8_0.gguf',
+    file: 'nomic-embed-text-v1.5.Q8_0.gguf', size: 146146432, sha256: '3e24342164b3d94991ba9692fdc0dd08e3fd7362e0aacc396a9a5c54a544c3b7' },
+];
 export const llmModel = (id: string | null | undefined): LlmModel => LLM_MODELS.find((m) => m.id === id) ?? LLM_MODELS.find((m) => m.id === DEFAULT_LLM)!;
 
 export interface LlmStatus {
@@ -79,17 +86,25 @@ export class Llm {
   private readonly log: (level: 'info' | 'warn', msg: string, extra?: Record<string, unknown>) => void;
   onStatus?: (s: LlmStatus) => void;
 
-  constructor(opts: { dataDir: string; model: () => string; log: Llm['log'] }) {
+  /** 'embed': the same engine serving an embedding model (vectors, not chat). */
+  private readonly kind: 'chat' | 'embed';
+  private readonly catalog: LlmModel[];
+
+  constructor(opts: { dataDir: string; model: () => string; log: Llm['log']; kind?: 'chat' | 'embed' }) {
     this.dir = path.join(opts.dataDir, 'models');
     this.modelId = opts.model;
     this.log = opts.log;
+    this.kind = opts.kind ?? 'chat';
+    this.catalog = this.kind === 'embed' ? EMBED_MODELS : LLM_MODELS;
   }
+
+  private pick(): LlmModel { return this.catalog.find((m) => m.id === this.modelId()) ?? this.catalog[0]; }
 
   private file(m: LlmModel): string { return path.join(this.dir, m.file); }
   private okFile(m: LlmModel): string { return `${this.file(m)}.ok`; }
 
   status(): LlmStatus {
-    const m = llmModel(this.modelId());
+    const m = this.pick();
     return { engine: !!serverBin(), model: m.id, ready: fs.existsSync(this.okFile(m)) && fs.existsSync(this.file(m)), downloading: this.downloading, running: !!this.proc, queued: this.queued, error: this.error };
   }
 
@@ -100,7 +115,7 @@ export class Llm {
 
   /** Download the chosen model (once), checking its size and SHA-256 as it comes. */
   async download(): Promise<void> {
-    const m = llmModel(this.modelId());
+    const m = this.pick();
     if (this.status().ready || this.downloading) return;
     fs.mkdirSync(this.dir, { recursive: true });
     const part = `${this.file(m)}.part`;
@@ -137,7 +152,7 @@ export class Llm {
 
   /** Remove a model's file (another may be chosen). */
   remove(id: string): void {
-    const m = LLM_MODELS.find((x) => x.id === id);
+    const m = this.catalog.find((x) => x.id === id);
     if (!m) return;
     if (this.loadedFile === this.file(m)) this.stop();
     for (const f of [this.file(m), this.okFile(m), `${this.file(m)}.part`]) fs.rmSync(f, { force: true });
@@ -145,7 +160,7 @@ export class Llm {
   }
 
   private async start(): Promise<void> {
-    const m = llmModel(this.modelId());
+    const m = this.pick();
     const bin = serverBin();
     if (!bin) throw new Error('The language model engine (llama-server) is not installed beside the hub.');
     if (!this.status().ready) throw new Error('The language model is not downloaded yet.');
@@ -153,7 +168,8 @@ export class Llm {
     this.stop();
     this.port = await freePort();
     const threads = Math.max(1, Math.min(8, (await import('node:os')).availableParallelism() - 1));
-    const args = ['-m', this.file(m), '--host', '127.0.0.1', '--port', String(this.port), '-c', String(m.ctx), '-t', String(threads), '-np', '1', '--jinja', '--no-webui', '-ngl', '0'];
+    const args = ['-m', this.file(m), '--host', '127.0.0.1', '--port', String(this.port), '-c', String(m.ctx), '-t', String(threads), '-np', '1', '--no-webui', '-ngl', '0',
+      ...(this.kind === 'embed' ? ['--embedding', '--pooling', 'mean', '-b', '2048', '-ub', '2048'] : ['--jinja'])];
     const p = spawn(bin, args, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true, cwd: path.dirname(bin) });
     this.proc = p;
     this.loadedFile = this.file(m);
@@ -180,6 +196,22 @@ export class Llm {
     const p = this.proc;
     this.proc = null; this.loadedFile = '';
     if (p && !p.killed) p.kill();
+  }
+
+  /** Vectors for texts (an embedding model), one job at a time with the rest. Unit length. */
+  embed(texts: string[]): Promise<number[][]> {
+    this.queued++;
+    const run = this.chain.then(async () => {
+      if (this.idle) { clearTimeout(this.idle); this.idle = null; }
+      this.starting ??= this.start().finally(() => { this.starting = null; });
+      await this.starting;
+      const res = await fetch(`http://127.0.0.1:${this.port}/v1/embeddings`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ input: texts }) });
+      if (!res.ok) throw new Error(`The embedding model answered ${res.status}: ${(await res.text()).slice(0, 200)}`);
+      const body = await res.json() as { data?: Array<{ embedding: number[]; index: number }> };
+      return (body.data ?? []).sort((a, b) => a.index - b.index).map((d) => { const n = Math.hypot(...d.embedding) || 1; return d.embedding.map((x) => x / n); });
+    });
+    this.chain = run.catch(() => {}).finally(() => { this.queued--; this.idle = setTimeout(() => this.stop(), IDLE_MS); this.idle.unref?.(); });
+    return run;
   }
 
   /**

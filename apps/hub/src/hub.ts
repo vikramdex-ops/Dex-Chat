@@ -53,7 +53,7 @@ import { KnockError, MeetLobby } from './meet-lobby.ts';
 import { MeetReports, ReportError } from './meet-reports.ts';
 import { MeetThreads, ThreadError } from './meet-threads.ts';
 import { MeetTranscripts, linesForAi } from './meet-transcript.ts';
-import { DEFAULT_LLM, LLM_MODELS, Llm } from './llm.ts';
+import { DEFAULT_LLM, EMBED_MODELS, LLM_MODELS, Llm } from './llm.ts';
 import { MeetAi } from './meet-ai.ts';
 import { FollowUpError, FollowUps } from './meet-followup.ts';
 import { OfficeGraph } from './office-graph.ts';
@@ -258,6 +258,8 @@ export class Hub {
   readonly meetThreads: MeetThreads;
   readonly transcripts: MeetTranscripts;
   readonly llm: Llm;
+  /** The embedding model on the same engine (Office memory by meaning). */
+  readonly embedder: Llm;
   readonly meetAi: MeetAi;
   readonly dna: DecisionDna;
   readonly followUps: FollowUps;
@@ -682,6 +684,8 @@ export class Hub {
     });
     // the office language model on the hub, the minutes it writes, and the decision register
     this.llm = new Llm({ dataDir: opts.dataDir, model: () => this.policies.get().aiModel ?? DEFAULT_LLM, log: (level, msg, extra) => this.log(level, msg, extra) });
+    this.embedder = new Llm({ dataDir: opts.dataDir, model: () => EMBED_MODELS[0].id, kind: 'embed', log: (level, msg, extra) => this.log(level, msg, extra) });
+    this.embedder.onStatus = () => { const s = this.aiStatus(); this.deliver(this.store.activeUsers().filter((u) => isAdminRole(u.role)).map((u) => u.id), 'admin.ai', () => s); };
     this.llm.onStatus = () => { const s = this.aiStatus(); this.deliver(this.store.activeUsers().filter((u) => isAdminRole(u.role)).map((u) => u.id), 'admin.ai', () => s); };
     this.dna = new DecisionDna({
       db: this.store.db,
@@ -744,6 +748,7 @@ export class Hub {
       decisions: (me) => this.dna.visible(me),
       minutes: (occId) => { const o = this.meetThreads.occurrence(occId); return this.meetAi.minutes(occId) ?? (o ? this.transcripts.minutesOf(null, o) : null); },
       llm: this.llm,
+      embedder: this.embedder,
       aiOn: () => this.policies.get().aiMinutes !== false,
       model: () => this.policies.get().aiModel ?? DEFAULT_LLM,
     });
@@ -998,6 +1003,8 @@ export class Hub {
         } catch (err) { this.log('error', 'transcript retention failed', { error: (err as Error).message }); }
       }
       try { this.presenceTick(); } catch (err) { this.log('error', 'presence timer failed', { error: (err as Error).message }); }
+      // Office memory: index new lines and decisions by meaning, a batch a minute, while the model is there
+      if (this.embedder.available()) void this.graph.indexSome().catch((err: Error) => this.log('warn', 'meaning index', { error: err.message }));
       try { this.messaging.tick(); } catch (err) { this.log('error', 'mute timer failed', { error: (err as Error).message }); }
       try { this.guests.tick(); } catch (err) { this.log('error', 'guest timer failed', { error: (err as Error).message }); }
       try { this.calendar.tick(); } catch (err) { this.log('error', 'calendar timer failed', { error: (err as Error).message }); }
@@ -1090,6 +1097,7 @@ export class Hub {
     this.zoho.stop();
     this.mirror?.stop();
     this.llm?.stop();
+    this.embedder?.stop();
     this.hubUpdate?.stop();
     this.announcer?.stop();
     this.cloudflare.stop();
@@ -1640,7 +1648,8 @@ export class Hub {
 
   /** The office language model, as an administrator sees it. */
   aiStatus(): import('@dex/core').AiStatus {
-    return { ...this.llm.status(), models: LLM_MODELS.map((m) => ({ id: m.id, name: m.name, params: m.params, license: m.license, size: m.size })) };
+    const e = this.embedder.status();
+    return { ...this.llm.status(), models: LLM_MODELS.map((m) => ({ id: m.id, name: m.name, params: m.params, license: m.license, size: m.size })), embed: { ready: e.ready, downloading: e.downloading } };
   }
 
   private requireAdmin(conn: Conn): PublicUser {
@@ -2098,7 +2107,7 @@ export class Hub {
               case 'meet.followup.create': try { return this.followUps.create(me, d); } catch (err) { if (err instanceof FollowUpError) throw new OpError(err.message); throw err; }
               case 'meet.followup.dismiss': try { return this.followUps.dismiss(me, d.occurrenceId); } catch (err) { if (err instanceof FollowUpError) throw new OpError(err.message); throw err; }
               case 'meet.minutes.redo': try { return this.meetAi.redo(me, String(d.occurrenceId ?? '')); } catch (err) { throw new OpError((err as Error).message); }
-              case 'graph.ask': return this.graph.ask(me, d.q);
+              case 'graph.ask': return await this.graph.askNear(me, d.q);
               case 'graph.answer': try { return await this.graph.answer(me, d.q); } catch (err) { throw new OpError((err as Error).message); }
               case 'dec.drafts': return this.dna.drafts(me, d.occurrenceId);
               case 'dec.record': return this.dna.record(me, d);
@@ -2129,7 +2138,7 @@ export class Hub {
           this.requireAdmin(conn);
           if (op === 'admin.ai.download') {
             // a 1–3 GB download: it runs on; its progress arrives as admin.ai events
-            void this.llm.download().catch(() => {});
+            void this.llm.download().catch(() => {}).then(() => this.embedder.download()).catch(() => {});
           } else if (op === 'admin.ai.remove') this.llm.remove(String(d.id ?? ''));
           return this.aiStatus();
         }
