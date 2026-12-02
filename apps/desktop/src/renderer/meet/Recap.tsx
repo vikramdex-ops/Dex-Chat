@@ -13,6 +13,8 @@ import { ApStrip } from './actions.tsx';
 import { minutesText } from './threadcards.tsx';
 import { emailDraft } from './GuestLink.tsx';
 import { RecordingPlayer, hms } from './Recordings.tsx';
+import { MinutesView, TranscriptView } from './Minutes.tsx';
+import { HeardCard, useHeard } from './Heard.tsx';
 import './recap.css';
 import { formatTime } from '../time.ts';
 
@@ -24,7 +26,7 @@ const mins = (ms: number) => minutesText(Math.max(0, Math.round(ms / 60_000)));
 const size = (n: number) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
 
 const PART_LABELS: Array<[keyof RecapParts, string]> = [
-  ['attendance', 'Attendance'], ['actions', 'Action points'], ['decisions', 'Decisions'], ['files', 'Files'], ['polls', 'Polls'], ['recording', 'Recording'], ['chat', 'Chat'],
+  ['minutes', 'Minutes'], ['attendance', 'Attendance'], ['actions', 'Action points'], ['decisions', 'Decisions'], ['files', 'Files'], ['polls', 'Polls'], ['recording', 'Recording'], ['chat', 'Chat'], ['transcript', 'Transcript'],
 ];
 
 export default function RecapSheet({ occurrenceId, users, meId, onClose, jump }: { occurrenceId: string; users: Map<string, PublicUser>; meId: string; onClose: () => void; jump: (convId: string, messageId?: string) => void }) {
@@ -61,6 +63,7 @@ export default function RecapSheet({ occurrenceId, users, meId, onClose, jump }:
   const o = r?.occurrence;
   const copy = () => { if (r) void navigator.clipboard.writeText(recapText(r, RECAP_PARTS_ALL, (id) => users.get(id)?.displayName ?? 'Someone')).then(() => toast('Recap copied')).catch((e: Error) => toast(`The recap could not be copied: ${e.message}`, true)); };
   const done = r ? r.actions.filter((a) => a.status === 'done').length : 0;
+  const heard = useHeard(r ? occurrenceId : null, r?.suggestions);
 
   return createPortal(
     <div className="recap-scrim" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
@@ -92,7 +95,13 @@ export default function RecapSheet({ occurrenceId, users, meId, onClose, jump }:
             <div className="recap-body">
               {!r.viewer.member && <p className="recap-note"><Icon name="lock" size={13} />You attended this meeting from outside its conversation, so this recap shows what you could see in it.</p>}
 
-              <Section no="01" title="Attendance" meta={r.absent.length ? `${r.attendance.length} attended · ${r.absent.length} invited, not there` : `${r.attendance.length} attended`}>
+              {r.minutes && (
+                <Section no="01" title="Minutes" meta={r.minutes.empty ? '' : `${r.minutes.topics.length || 1} ${r.minutes.topics.length === 1 ? 'topic' : 'topics'}`}>
+                  <MinutesView m={r.minutes} written={!!r.transcript?.total} />
+                </Section>
+              )}
+
+              <Section no="02" title="Attendance" meta={r.absent.length ? `${r.attendance.length} attended · ${r.absent.length} invited, not there` : `${r.attendance.length} attended`}>
                 <table className="recap-table">
                   <thead><tr><th>Name</th><th>In the meeting</th><th className="mono">IN</th><th className="mono">OUT</th></tr></thead>
                   <tbody>
@@ -108,7 +117,7 @@ export default function RecapSheet({ occurrenceId, users, meId, onClose, jump }:
                 </table>
               </Section>
 
-              <Section no="02" title="Recording" meta={r.recordings.length ? `${r.recordings.length}` : ''}>
+              <Section no="03" title="Recording" meta={r.recordings.length ? `${r.recordings.length}` : ''}>
                 {!r.recordings.length && <p className="faint">Not recorded, or not shared with you.</p>}
                 {r.recordings.map((rec) => (
                   <div key={rec.id} className="recap-rec">
@@ -123,9 +132,15 @@ export default function RecapSheet({ occurrenceId, users, meId, onClose, jump }:
                 ))}
               </Section>
 
-              <Section no="03" title="Action points" meta={r.actions.length ? `${done} of ${r.actions.length} done` : ''}>
+              <Section no="04" title="Action points" meta={r.actions.length ? `${done} of ${r.actions.length} done` : ''}>
                 {r.actions.length > 0 && <Progress done={done} total={r.actions.length} />}
                 {!r.actions.length && <p className="faint">No action points were logged.</p>}
+                {r.viewer.member && heard.length > 0 && (
+                  <div className="recap-heard" aria-label="Heard in the meeting, not logged yet">
+                    <span className="cap mono">HEARD IN THE MEETING · NOT LOGGED YET</span>
+                    {heard.map((s) => <HeardCard key={s.id} s={s} convId={o.convId} users={users} meId={meId} />)}
+                  </div>
+                )}
                 <div className="recap-aps">
                   {r.actions.map((a) => (
                     <div key={a.id} className="recap-ap">
@@ -137,7 +152,7 @@ export default function RecapSheet({ occurrenceId, users, meId, onClose, jump }:
                 </div>
               </Section>
 
-              <Section no="04" title="Decisions" meta={r.decisions.length ? `${r.decisions.length}` : ''}>
+              <Section no="05" title="Decisions" meta={r.decisions.length ? `${r.decisions.length}` : ''}>
                 {!r.decisions.length && <p className="faint">No decisions were taken here.</p>}
                 {r.decisions.map((d) => (
                   <div key={d.messageId} className="recap-decision">
@@ -148,7 +163,7 @@ export default function RecapSheet({ occurrenceId, users, meId, onClose, jump }:
                 ))}
               </Section>
 
-              <Section no="05" title="Files" meta={r.files.length ? `${r.files.length + r.filesMore}` : ''}>
+              <Section no="06" title="Files" meta={r.files.length ? `${r.files.length + r.filesMore}` : ''}>
                 {!r.files.length && <p className="faint">No files were shared while it ran.</p>}
                 <ul className="recap-files">
                   {r.files.map((f) => (
@@ -163,7 +178,7 @@ export default function RecapSheet({ occurrenceId, users, meId, onClose, jump }:
               </Section>
 
               {r.viewer.member && (
-                <Section no="06" title="Polls" meta={r.polls.length ? `${r.polls.length}` : ''}>
+                <Section no="07" title="Polls" meta={r.polls.length ? `${r.polls.length}` : ''}>
                   {!r.polls.length && <p className="faint">No polls.</p>}
                   {r.polls.map((p) => {
                     const top = Math.max(1, ...p.options.map((x) => x.votes));
@@ -178,7 +193,7 @@ export default function RecapSheet({ occurrenceId, users, meId, onClose, jump }:
               )}
 
               {r.viewer.member && (
-                <Section no="07" title="Notes and boards" meta={r.notes.length ? `${r.notes.length}` : ''}>
+                <Section no="08" title="Notes and boards" meta={r.notes.length ? `${r.notes.length}` : ''}>
                   {!r.notes.length && <p className="faint">No notes or whiteboards changed during it.</p>}
                   <ul className="recap-files">
                     {r.notes.map((n) => <li key={n.id}><Icon name={n.kind === 'note' ? 'doc' : 'drawing'} size={14} /><span className="rf-name" translate="no">{n.title}</span><span className="mono faint">{n.kind === 'note' ? 'NOTE' : 'BOARD'} · {hm(n.updatedAt)}</span><button className="link sm" onClick={() => jump(o.convId)}>Open</button></li>)}
@@ -187,16 +202,22 @@ export default function RecapSheet({ occurrenceId, users, meId, onClose, jump }:
               )}
 
               {r.agenda.length > 0 && (
-                <Section no="08" title="Agenda" meta={`${r.agenda.filter((a) => a.doneAt).length} of ${r.agenda.length} covered`}>
+                <Section no="09" title="Agenda" meta={`${r.agenda.filter((a) => a.doneAt).length} of ${r.agenda.length} covered`}>
                   <ol className="recap-agenda">
                     {r.agenda.map((a) => <li key={a.id} className={a.doneAt ? 'done' : ''}><span className="mono">{two(a.n)}</span><span translate="no">{a.text}</span>{a.minutes && <span className="mono faint">{a.minutes} MIN</span>}<span className="mono">{a.doneAt ? 'COVERED' : 'NOT REACHED'}</span></li>)}
                   </ol>
                 </Section>
               )}
 
-              <Section no="09" title="Chat" meta={r.chat.total === 1 ? '1 message' : `${r.chat.total} messages`}>
+              <Section no="10" title="Chat" meta={r.chat.total === 1 ? '1 message' : `${r.chat.total} messages`}>
                 <RecapChat r={r} users={users} meId={meId} jump={jump} />
               </Section>
+
+              {r.transcript && (
+                <Section no="11" title="Transcript" meta={r.transcript.total === 1 ? '1 line' : `${r.transcript.total} lines`}>
+                  <TranscriptView r={r} meId={meId} />
+                </Section>
+              )}
             </div>
           </>
         )}
@@ -308,7 +329,7 @@ function MailPanel({ r, users, onDone }: { r: MeetRecap; users: Map<string, Publ
       </div>
       <div className="recap-parts">
         {PART_LABELS.map(([k, label]) => (
-          <label key={k} className="check"><input type="checkbox" checked={parts[k]} onChange={(e) => setParts({ ...parts, [k]: e.target.checked })} />{label}</label>
+          <label key={k} className="check"><input type="checkbox" checked={!!parts[k]} onChange={(e) => setParts({ ...parts, [k]: e.target.checked })} />{label}</label>
         ))}
       </div>
       <label className="field"><span className="label">To (email addresses, optional)</span><input className="input" value={to} onChange={(e) => setTo(e.target.value)} placeholder="rao@client.example, site@client.example" /></label>

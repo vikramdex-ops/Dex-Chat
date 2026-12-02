@@ -52,6 +52,7 @@ import { MeetGuests } from './meet-guests.ts';
 import { KnockError, MeetLobby } from './meet-lobby.ts';
 import { MeetReports, ReportError } from './meet-reports.ts';
 import { MeetThreads, ThreadError } from './meet-threads.ts';
+import { MeetTranscripts } from './meet-transcript.ts';
 import { Recordings, RecordingError } from './recordings.ts';
 import { Webinars, WebinarError } from './webinars.ts';
 import { MEET_ORG_DEFAULT, isWebGuest, isWebGuestDevice, normalizeSlug, siteBase, siteUrlProblem } from '@dex/core';
@@ -249,6 +250,7 @@ export class Hub {
   readonly toolLeave: ToolLeaveReads;
   /** Meeting threads, action points and recaps (meet-threads.ts). */
   readonly meetThreads: MeetThreads;
+  readonly transcripts: MeetTranscripts;
   /** The notice board: the issuing desks' register of notices (notices.ts, docs/ANNOUNCEMENTS.md). */
   readonly notices: NoticeBoard;
   /** The office's floor plan and who sits where (seating.ts, docs/SEATING.md). */
@@ -440,6 +442,8 @@ export class Hub {
         log: (main) => this.meetThreads.chatLog(main),
         missed: (main, me, before) => this.meetThreads.missed(main, me, before),
         noteTaker: (roomId, userId) => { this.meetThreads.setNoteTaker(roomId, userId); },
+        transcribes: (occId) => this.transcripts.writes(this.meetThreads.occurrence(occId)),
+        heard: (occId, roomId, me, deviceId, lines, speakerOf, notify) => this.transcripts.heard(occId, roomId, me, deviceId, lines, speakerOf, notify),
       },
       // made further down, like the threads
       lobby: {
@@ -657,6 +661,14 @@ export class Hub {
     });
     this.meetings.eventThread = (eventId) => this.meetThreads.ensureEventThread(eventId, true);
     this.meetings.ownThread = (convId) => this.meetThreads.isOwn(convId);
+    this.transcripts = new MeetTranscripts({
+      db: this.store.db, threads: this.meetThreads,
+      allowed: () => this.policies.get().allowTranscription !== false,
+      activeUsers: () => this.store.activeUsers(),
+      deliver: (userIds, name, data) => this.deliver(userIds, name, () => data),
+      convKind: (convId) => this.messaging.convKind(convId),
+      audit: (actor, action, target, meta) => this.store.audit(actor, action, target, meta ?? {}),
+    });
     this.meetings.occurrenceOf = (roomId) => this.meetThreads.occurrenceOf(roomId);
     this.nib.onMeetingItem = (itemId, status, by) => this.meetThreads.nibChanged(itemId, status, by);
     { const prev = this.files.extraRead; this.files.extraRead = (userId, fileId) => prev(userId, fileId) || this.meetThreads.mayReadFile(userId, fileId); }
@@ -900,6 +912,10 @@ export class Hub {
         this.lastPurge = Date.now();
         try { this.compliance.purge(); } catch (err) { this.log('error', 'retention failed', { error: (err as Error).message }); }
         try { this.recordings.purge(); } catch (err) { this.log('error', 'recording retention failed', { error: (err as Error).message }); }
+        try {
+          const p = this.compliance.policy();
+          this.transcripts.purge({ space: p.spaceRetentionDays, direct: p.directRetentionDays }, (convId) => !!this.store.db.prepare(`SELECT 1 FROM legal_holds WHERE kind = 'conv' AND target_id = ? LIMIT 1`).get(convId));
+        } catch (err) { this.log('error', 'transcript retention failed', { error: (err as Error).message }); }
       }
       try { this.presenceTick(); } catch (err) { this.log('error', 'presence timer failed', { error: (err as Error).message }); }
       try { this.messaging.tick(); } catch (err) { this.log('error', 'mute timer failed', { error: (err as Error).message }); }
@@ -1977,12 +1993,23 @@ export class Hub {
             throw err;
           }
         }
-        if (typeof op === 'string' && /^(meet\.(thread|recap|recapChat|recapFor)$|ap\.(create|update|list|history)$|agenda\.(get|set|tick)$)/.test(op)) {
+        if (typeof op === 'string' && /^(meet\.(thread|recap|recapChat|recapFor|transcript|minutes|suggestions|suggestion\.answer)$|speech\.vocabulary$|ap\.(create|update|list|history)$|agenda\.(get|set|tick)$)/.test(op)) {
           const me = this.store.userById(conn.userId!)!;
           try {
             switch (op) {
               case 'meet.thread': return this.meetThreads.threadInfo(me, d, (id) => this.meetings.get(id));
-              case 'meet.recap': return this.meetThreads.recap(me, d.occurrenceId);
+              case 'meet.recap': {
+                const r = this.meetThreads.recap(me, d.occurrenceId);
+                return { ...r, ...this.transcripts.forRecap(me, r.occurrence) };
+              }
+              case 'meet.transcript': return this.transcripts.page(me, d);
+              case 'meet.minutes': return this.transcripts.minutes(me, d.occurrenceId);
+              case 'meet.suggestions': return this.transcripts.suggestions(me, d);
+              case 'meet.suggestion.answer': return this.transcripts.answer(me, d, (o) => {
+                const room = [...this.rooms.rooms.values()].find((x) => x.occurrenceId === o.id);
+                return [...new Set([...this.messaging.members(o.convId), ...(room ? room.participants.map((p) => p.userId) : [])])].filter((u) => !isWebGuest(u));
+              });
+              case 'speech.vocabulary': return { words: this.policies.get().vocabulary ?? [] };
               case 'meet.recapChat': return this.meetThreads.recapChat(me, d);
               case 'meet.recapFor': return this.meetThreads.recapFor(me, d.eventId, d.slotStart);
               case 'ap.create': return this.meetThreads.createAction(me, d);

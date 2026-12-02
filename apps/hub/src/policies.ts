@@ -59,6 +59,8 @@ export class Policies {
       maxUploadMb: Number.isFinite(up) && up >= 1 ? up : Math.max(1, Math.ceil(this.defaultBytes / 1024 / 1024)),
       peerFallback: this.meta('policy_peer') !== '0',
       allowRecording: this.meta('policy_recording') !== '0',
+      allowTranscription: this.meta('policy_transcription') !== '0',
+      vocabulary: this.json('policy_vocabulary', []),
       cameraConsent: this.meta('policy_camera_consent') === '1',
       requireE2E: this.meta('policy_require_e2e') === '1',
       assistUnattended: this.meta('policy_assist_unattended') === '1',
@@ -195,6 +197,12 @@ export class Policies {
         }
         if (typeof d.peerFallback === 'boolean') this.setMeta('policy_peer', d.peerFallback ? '1' : '0');
         if (typeof d.allowRecording === 'boolean') this.setMeta('policy_recording', d.allowRecording ? '1' : '0');
+        if (typeof d.allowTranscription === 'boolean') this.setMeta('policy_transcription', d.allowTranscription ? '1' : '0');
+        if (d.vocabulary !== undefined) {
+          if (!Array.isArray(d.vocabulary)) throw new PolicyError('List the words one per line.');
+          const words = [...new Set(d.vocabulary.map((w) => String(w).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim()).filter((w) => w.length >= 2 && w.length <= 60))].slice(0, 2000);
+          this.setMeta('policy_vocabulary', JSON.stringify(words));
+        }
         if (typeof d.cameraConsent === 'boolean') this.setMeta('policy_camera_consent', d.cameraConsent ? '1' : '0');
         if (typeof d.requireE2E === 'boolean') this.setMeta('policy_require_e2e', d.requireE2E ? '1' : '0');
         for (const [k, key] of [['assistUnattended', 'policy_assist_unattended'], ['assistClipboard', 'policy_assist_clipboard'], ['assistFiles', 'policy_assist_files'], ['assistReconnect', 'policy_assist_reconnect'], ['assistElevated', 'policy_assist_elevated'], ['assistPrivacy', 'policy_assist_privacy']] as const) {

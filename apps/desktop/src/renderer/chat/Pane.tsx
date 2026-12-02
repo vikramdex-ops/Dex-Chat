@@ -26,6 +26,7 @@ import { BotCard, isBotCard } from '../bots/BotCard.tsx';
 import { NoteEditor, NotesList } from './notes.tsx';
 import { BoardsList } from './boards.tsx';
 import { VoiceRecorder } from './voice.tsx';
+import { DictateButton } from '../speech/Dictate.tsx';
 import { Viewer } from './Viewer.tsx';
 import { EmojiPicker } from './EmojiPicker.tsx';
 import { stampsOnHand } from './quick.ts';
@@ -1779,6 +1780,7 @@ function Dock({ convId, parentId, ctx, live, placeholder, direct = false }: { co
             </>
           )}
           {live && !direct && <VoiceRecorder convId={convId} parentId={parentId} onActive={setRecording} />}
+          {live && !recording && <DictateButton onText={(t) => setText((x) => (x && !/\s$/.test(x) ? `${x} ` : x) + t)} />}
           {!recording && <button ref={addBtn} className="icon-btn" title="Insert" aria-label="Insert" disabled={!live} onClick={() => setAddMenu(!addMenu)} aria-haspopup="menu" aria-expanded={addMenu}><Icon name="plus" size={18} /></button>}
           {addMenu && (
             <Popover anchor={addBtn.current} onClose={() => setAddMenu(false)} className="menu add-menu" align="start">

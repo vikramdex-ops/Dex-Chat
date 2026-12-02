@@ -41,7 +41,7 @@
   "build": {
     "appId": "in.co.dexteritydesign.connect",
     "productName": "Dexterity Connect",
-    "copyright": "\u00a9 Dexterity Design Services Pvt. Ltd.",
+    "copyright": "© Dexterity Design Services Pvt. Ltd.",
     "asar": true,
     "directories": {
       "output": "release",
@@ -65,6 +65,10 @@
       {
         "from": "build/badge.png",
         "to": "badge.png"
+      },
+      {
+        "from": "build/speech-models",
+        "to": "speech-models"
       }
     ],
     "protocols": [
@@ -90,6 +94,23 @@
         {
           "from": "build/support/DexSupport.exe",
           "to": "support/DexSupport.exe"
+        },
+        {
+          "from": "../../node_modules/onnxruntime-node",
+          "to": "ort/node_modules/onnxruntime-node",
+          "filter": [
+            "package.json",
+            "dist/**/*.js",
+            "bin/napi-v6/win32/x64/**"
+          ]
+        },
+        {
+          "from": "../../node_modules/onnxruntime-common",
+          "to": "ort/node_modules/onnxruntime-common",
+          "filter": [
+            "package.json",
+            "dist/**"
+          ]
         }
       ]
     },
@@ -110,7 +131,26 @@
         "AppImage"
       ],
       "category": "Network",
-      "artifactName": "DexterityConnect-${version}.${ext}"
+      "artifactName": "DexterityConnect-${version}.${ext}",
+      "extraResources": [
+        {
+          "from": "../../node_modules/onnxruntime-node",
+          "to": "ort/node_modules/onnxruntime-node",
+          "filter": [
+            "package.json",
+            "dist/**/*.js",
+            "bin/napi-v6/linux/x64/**"
+          ]
+        },
+        {
+          "from": "../../node_modules/onnxruntime-common",
+          "to": "ort/node_modules/onnxruntime-common",
+          "filter": [
+            "package.json",
+            "dist/**"
+          ]
+        }
+      ]
     },
     "mac": {
       "target": [
@@ -128,7 +168,26 @@
       "extendInfo": {
         "NSMicrophoneUsageDescription": "Dexterity Connect uses the microphone for calls with colleagues.",
         "NSCameraUsageDescription": "Dexterity Connect uses the camera for video calls with colleagues."
-      }
+      },
+      "extraResources": [
+        {
+          "from": "../../node_modules/onnxruntime-node",
+          "to": "ort/node_modules/onnxruntime-node",
+          "filter": [
+            "package.json",
+            "dist/**/*.js",
+            "bin/napi-v6/darwin/${arch}/**"
+          ]
+        },
+        {
+          "from": "../../node_modules/onnxruntime-common",
+          "to": "ort/node_modules/onnxruntime-common",
+          "filter": [
+            "package.json",
+            "dist/**"
+          ]
+        }
+      ]
     },
     "dmg": {
       "title": "Dexterity Connect"

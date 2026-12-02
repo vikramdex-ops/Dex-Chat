@@ -10,6 +10,7 @@ import { ActionPreview, logAction, ownerPool, ownerText, useActionDraft, useRegi
 import { useRoomChat } from './live.ts';
 import { useAgenda } from './Register.tsx';
 import { formatTime } from '../time.ts';
+import { LiveHeard } from './Heard.tsx';
 
 /** Words in, an action point out: the strip, the register's last row, a chat line. */
 export function CaptureForm({ room, convId, users, meId, source, autoFocus, onLogged, onClose, next }: {
@@ -69,6 +70,8 @@ export function MeetingAids({ room, meId, meDevice, users, onTab }: { room: Room
     <>
       {/* the strip takes the top of the stage while it is open */}
       {!strip && <NowOnAgenda room={room} />}
+      {/* action points said aloud, for whoever keeps the register */}
+      {!strip && room.transcribe && <LiveHeard room={room} users={users} meId={meId} />}
       <CatchUp room={room} meId={meId} meDevice={meDevice} actions={reg.actions?.filter((a) => !a.carried).length ?? 0} onTab={onTab} hidden={strip} />
       {strip ? (
         <div className="ap-capture" role="dialog" aria-label="Log an action point">

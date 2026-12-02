@@ -1501,3 +1501,19 @@ kbd { display: inline-grid; place-items: center; min-width: 24px; height: 22px; 
 .tag.bot-tag { display: inline-flex; align-items: center; gap: 3px; height: 16px; padding: 0 4px; font: 600 9.5px/1 var(--font-mono); letter-spacing: .12em; color: var(--accent-ink); border: 1px solid color-mix(in srgb, var(--accent) 60%, transparent); border-radius: 2px; background: var(--accent-soft); }
 .tag.bot-tag svg { flex: none; }
 .bot-kind { font: 500 10px/1 var(--font-mono); letter-spacing: .06em; color: var(--text-3); text-transform: uppercase; }
+
+/* Preferences ▸ Speech: models side by side */
+.speech-models { display: grid; gap: 0; font-size: 13px; overflow-x: auto; }
+.speech-models .sm-row { display: grid; grid-template-columns: minmax(120px, 1fr) repeat(var(--cols, 3), minmax(150px, 1.3fr)); border-bottom: 1px solid var(--stroke); }
+.speech-models .sm-row > span { padding: 9px 10px; display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+.speech-models .sm-row > span.in-use { background: var(--layer-alt, rgba(28, 118, 128, .06)); }
+.speech-models .sm-head b { font-size: 14px; }
+.speech-models .sm-tag { min-height: 14px; font-size: 11px; color: var(--accent-ink); }
+.speech-models .sm-inuse { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+.speech-models .sm-inuse i { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+.voice-wrap { display: grid; gap: 4px; }
+.voice-text { margin: 0; max-width: 420px; font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+.icon-btn.dictate.on { color: var(--accent-ink); background: var(--layer-alt, rgba(28, 118, 128, .1)); }
+.icon-btn.dictate.hearing { animation: dictate-pulse 1s ease-in-out infinite; }
+@keyframes dictate-pulse { 50% { opacity: .55; } }
+@media (prefers-reduced-motion: reduce) { .icon-btn.dictate.hearing { animation: none; } }

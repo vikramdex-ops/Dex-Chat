@@ -78,6 +78,11 @@ export function PoliciesAdmin() {
           <div className="txt"><div>Join meetings with the camera off and ask before turning it on</div><div className="faint">Everyone comes into Rooms and meetings with the camera off. Turning it on asks first, so no one appears on screen by surprise.</div></div>
           <Toggle label="Join meetings with the camera off and ask before turning it on" checked={p.cameraConsent === true} onChange={(v) => save({ cameraConsent: v })} />
         </div>
+        <div className="setting">
+          <div className="txt"><div>Write meetings down for their minutes</div><div className="faint">Each person's own PC turns their speech into text; one PC in the meeting also writes down guests and phones. The hub keeps the transcript with the meeting's recap, writes the minutes from it and notices action points said aloud. Nothing is sent outside the office. Not in end-to-end encrypted Direct calls. The text is kept as long as the thread's messages are (Retention).</div></div>
+          <Toggle label="Write meetings down for their minutes" checked={p.allowTranscription !== false} onChange={(v) => save({ allowTranscription: v })} />
+        </div>
+        <SpeechVocabulary words={p.vocabulary ?? []} save={(vocabulary) => save({ vocabulary })} />
       </section>
       <MeetingPolicies p={p} save={save} />
       <section className="card" aria-label="Remote support">
@@ -536,5 +541,26 @@ function DataProtection({ p, save }: { p: OfficePolicy; save: (patch: Partial<Of
         </div>
       </div>
     </section>
+  );
+}
+
+/** The office's vocabulary for the speech models: names, clients, project codes, one per line. */
+function SpeechVocabulary({ words, save }: { words: string[]; save: (w: string[]) => void }) {
+  const [text, setText] = useState<string | null>(null);
+  const shown = text ?? words.join('\n');
+  return (
+    <div className="setting" style={{ alignItems: 'flex-start' }}>
+      <div className="txt">
+        <div>Office vocabulary</div>
+        <div className="faint">Words the speech models should write the office's way, one per line: clients, sites, project codes, equipment tags. Everyone's names are known already.</div>
+        <textarea className="input" rows={5} style={{ marginTop: 6, width: '100%', maxWidth: 480 }} value={shown} onChange={(e) => setText(e.target.value)} placeholder={'FST/P12513\nJamnagar\nCaesar II'} aria-label="Office vocabulary" />
+        {text !== null && (
+          <div className="row-actions" style={{ justifyContent: 'flex-start' }}>
+            <button className="btn primary sm" onClick={() => { save(text.split('\n').map((w) => w.trim()).filter(Boolean)); setText(null); }}>Save</button>
+            <button className="btn ghost sm" onClick={() => setText(null)}>Cancel</button>
+          </div>
+        )}
+      </div>
+    </div>
   );
 }

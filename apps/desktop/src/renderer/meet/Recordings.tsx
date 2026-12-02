@@ -12,6 +12,7 @@ import { Glyph } from '../rooms/parts.tsx';
 import { capName } from '../rooms/engine.ts';
 import { formatSize, useFileSrc } from '../chat/files.tsx';
 import { useLive } from './live.ts';
+import { speechAvailable, transcribeFile } from '../speech/engine.ts';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 export function hms(ms: number): string {
@@ -59,6 +60,39 @@ export function RecordingShelf({ onOpen }: { onOpen: (r: RecordingInfo) => void 
         <button className="btn sm" disabled={!token}>Open link</button>
       </form>
     </section>
+  );
+}
+
+/** The words in a recording, written on this PC on request, each line under whoever's chapter it falls in. */
+function RecordingText({ recId, src, parts, time, seek }: { recId: string; src: string; parts: Array<{ at: number; end: number; userId: string; name: string }>; time: number; seek: (ms: number) => void }) {
+  const [lines, setLines] = useState<Array<{ at: number; text: string }> | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const go = () => {
+    setBusy(true); setProblem(null); setLines([]);
+    void transcribeFile(`rec:${recId}`, src, (l) => setLines((x) => [...(x ?? []), l]))
+      .then((all) => setLines(all)).catch((e: Error) => setProblem(e.message)).finally(() => setBusy(false));
+  };
+  const who = (ms: number) => parts.find((c) => ms >= c.at && ms < c.end)?.name ?? '';
+  return (
+    <div className="rec-text">
+      <div className="tb-head"><span className="label">What was said</span>{busy && <span className="spinner" style={{ width: 12, height: 12 }} />}</div>
+      {lines === null && <button className="btn sm" onClick={go}><Icon name="doc" size={13} />Write it down</button>}
+      {problem && <p className="faint small" role="alert">{problem}</p>}
+      {lines && !lines.length && !busy && !problem && <p className="meet-empty">No words were heard.</p>}
+      {lines && lines.length > 0 && (
+        <ol className="rec-chapters">
+          {lines.map((l, i) => (
+            <li key={i} className={time * 1000 >= l.at && time * 1000 < (lines[i + 1]?.at ?? Infinity) ? 'on' : undefined}>
+              <button onClick={() => seek(l.at)}>
+                <span className="mono rec-at">{hms(l.at)}</span>
+                <span className="rec-who" style={{ whiteSpace: 'normal' }}>{who(l.at) ? <b>{who(l.at)}: </b> : null}{l.text}</span>
+              </button>
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
   );
 }
 
@@ -126,6 +160,7 @@ export function RecordingPlayer({ rec: initial, onClose }: { rec: RecordingInfo;
               </li>
             ))}
           </ol>
+          {speechAvailable() && src && <RecordingText recId={rec.id} src={src} parts={parts} time={time} seek={seek} />}
           {people.length > 0 && (
             <div className="rec-totals">
               <div className="tb-head"><span className="label">Talking time</span></div>

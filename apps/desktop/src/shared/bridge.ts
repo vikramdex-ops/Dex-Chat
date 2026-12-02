@@ -338,6 +338,18 @@ export interface DexBridge {
   chooseScreen?(id: string): Promise<void>;
   /** Help desk sessions (desktop): screen consent, control, diagnostics, screenshots, the pointer overlay. */
   assist?: AssistBridge;
+  /** Desktop: speech to text on this PC (meeting transcripts, voice notes, dictation). */
+  speech?: {
+    state(): Promise<import('./speech-models.ts').SpeechState>;
+    onState(cb: (s: import('./speech-models.ts').SpeechState) => void): () => void;
+    /** Load the chosen model (downloading it the first time). */
+    ensure(): Promise<import('./speech-models.ts').SpeechState>;
+    choose(id: string): Promise<import('./speech-models.ts').SpeechState>;
+    remove(id: string): Promise<import('./speech-models.ts').SpeechState>;
+    setWords(vocabulary: string[] | null, language: string | null): Promise<import('./speech-models.ts').SpeechState>;
+    /** Text for 16 kHz mono speech (0.1 to 120 s). */
+    transcribe(pcm: Float32Array): Promise<string>;
+  };
   /** The IT Support service on this PC (Windows): elevated control for IT, installed by an administrator. */
   supportService?: {
     status(): Promise<{ available: boolean; installed: boolean; running: boolean; unknown?: boolean }>;

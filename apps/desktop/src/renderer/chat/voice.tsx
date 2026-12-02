@@ -5,6 +5,7 @@ import type { FileInfo } from '@dex/core';
 import { Icon, useToast } from '../ui.tsx';
 import { useFileSrc } from './files.tsx';
 import { sendMessage } from './store.ts';
+import { speechAvailable, transcribeFile } from '../speech/engine.ts';
 
 const MAX_MS = 15 * 60_000;
 /** "12s" or "1m05s": file names cannot contain a colon on Windows. */
@@ -127,6 +128,7 @@ export function VoicePlayer({ f }: { f: FileInfo }) {
   const heights = Array.from({ length: bars }, (_, i) => 30 + (((seed >> (i % 24)) ^ (i * 2654435761)) >>> 0) % 70);
   const progress = dur ? pos / dur : 0;
   return (
+    <div className="voice-wrap">
     <div className={`voice-note${playing ? ' playing' : ''}`}>
       <button className="voice-play" onClick={toggle} aria-label={playing ? 'Pause' : 'Play voice note'}><Icon name={playing ? 'pause' : 'play'} size={16} /></button>
       <span className="voice-bars" onClick={(e) => {
@@ -143,6 +145,46 @@ export function VoicePlayer({ f }: { f: FileInfo }) {
         onPlay={(e) => { e.currentTarget.playbackRate = rate; setPlaying(true); }} onPause={() => setPlaying(false)} onEnded={() => { setPlaying(false); setPos(0); }}
         onTimeUpdate={(e) => setPos(e.currentTarget.currentTime)}
         onLoadedMetadata={(e) => { if (Number.isFinite(e.currentTarget.duration)) setDur(e.currentTarget.duration); }} />
+      {speechAvailable() && src && <VoiceText f={f} src={src} />}
+    </div>
+    <VoiceTextLines id={f.id} />
     </div>
   );
+}
+
+// ------------------------------------------------------------------ the words in a voice note, written on this PC
+const texts = new Map<string, { state: 'busy' | 'done' | 'failed'; lines: string[]; error?: string }>();
+const textSubs = new Set<() => void>();
+const bump = () => { for (const f of textSubs) f(); };
+function useVoiceText(id: string) {
+  const [, setN] = useState(0);
+  useEffect(() => { const f = () => setN((n) => n + 1); textSubs.add(f); return () => { textSubs.delete(f); }; }, []);
+  return texts.get(id);
+}
+
+function VoiceText({ f, src }: { f: FileInfo; src: string }) {
+  const t = useVoiceText(f.id);
+  const go = () => {
+    if (t?.state === 'busy') return;
+    if (t?.state === 'done') { texts.delete(f.id); bump(); return; }
+    const entry = { state: 'busy' as const, lines: [] as string[] };
+    texts.set(f.id, entry);
+    bump();
+    void transcribeFile(`voice:${f.id}`, src, (l) => { entry.lines.push(l.text); bump(); })
+      .then((lines) => { texts.set(f.id, { state: 'done', lines: lines.map((l) => l.text) }); bump(); })
+      .catch((e: Error) => { texts.set(f.id, { state: 'failed', lines: [], error: e.message }); bump(); });
+  };
+  return (
+    <button className="voice-rate" title={t?.state === 'done' ? 'Hide the text' : 'Show as text (written on this PC)'} aria-pressed={t?.state === 'done'} onClick={go}>
+      {t?.state === 'busy' ? <span className="spinner" style={{ width: 12, height: 12 }} /> : <Icon name="doc" size={13} />}
+    </button>
+  );
+}
+
+function VoiceTextLines({ id }: { id: string }) {
+  const t = useVoiceText(id);
+  if (!t) return null;
+  if (t.state === 'failed') return <p className="voice-text faint small" role="alert">{`Could not write it down: ${t.error ?? ''}`}</p>;
+  if (!t.lines.length) return t.state === 'done' ? <p className="voice-text faint small">No words were heard.</p> : null;
+  return <p className="voice-text selectable" translate="no">{t.lines.join(' ')}</p>;
 }

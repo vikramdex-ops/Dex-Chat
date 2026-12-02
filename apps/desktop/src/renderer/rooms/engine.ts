@@ -926,7 +926,16 @@ async function announceMedia(): Promise<void> {
     roomId: r.id, muted: state.muted, camera: state.camera, screen: !!state.screen,
     // a single window cannot be controlled: only a whole screen
     controllable: controlCaps.controllable && !!state.screen && wholeScreen(), controlOff: controlCaps.off ?? (state.screen && !wholeScreen() ? 'window' : null), desktop: controlCaps.desktop,
+    stt: sttReady,
   }).catch(() => {});
+}
+
+/** This PC's speech model is ready: it writes down its own person's voice (speech/meeting.ts). */
+let sttReady = false;
+export function setSttReady(on: boolean): void {
+  if (sttReady === on) return;
+  sttReady = on;
+  void announceMedia();
 }
 
 // ------------------------------------------------------------------ peer connections
