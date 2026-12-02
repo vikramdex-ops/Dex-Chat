@@ -76,6 +76,16 @@ try {
   assert.ok(lines.some((l) => l.name === 'Priya Raman' && /header|isometric/i.test(l.text)), 'Priya\'s words, as Priya');
   assert.ok(lines.some((l) => l.name === 'Ravi Kumar' && /schedule/i.test(l.text)), 'Ravi\'s words, as Ravi');
 
+  // captions, only on Ravi's PC: the lines as they are written, and the chapters so far
+  await b.page.getByRole('button', { name: /^Captions/ }).click();
+  await b.page.locator('.cc-line').first().waitFor({ timeout: 60000 });
+  await shot(b.page, '04a-captions');
+  await b.page.getByRole('button', { name: 'CHAPTERS' }).click();
+  await b.page.locator('.cc-chapters').waitFor();
+  await sleep(1500);
+  await shot(b.page, '04b-chapters');
+  assert.equal(await a.page.locator('.cc-line').count(), 0, 'Priya did not turn captions on: nothing changes for her');
+
   // the host gets the action point she said aloud, and logs it
   const card = a.page.locator('.heard-live .heard-card').first();
   await card.waitFor({ timeout: 30000 });

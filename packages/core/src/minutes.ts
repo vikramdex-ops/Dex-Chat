@@ -408,6 +408,15 @@ export function writeMinutes(input: MinutesInput): Minutes {
       points: chosen.map((s) => ({ text: reword(s.text, s.by, keep), at: s.at, by: s.by })).filter((p) => p.text),
     });
   });
+  // the chair named the same subject again straight after: one topic, not two
+  for (let i = topics.length - 1; i > 0; i--) {
+    const a = topics[i - 1], b = topics[i];
+    if (a.title.toLowerCase() !== b.title.toLowerCase()) continue;
+    a.to = Math.max(a.to, b.to);
+    a.speakers = [...new Set([...a.speakers, ...b.speakers])];
+    for (const p of b.points) if (!a.points.some((x) => x.text === p.text)) a.points.push(p);
+    topics.splice(i, 1);
+  }
   // 5. decisions: said outright, or a proposal others agreed to
   const decisions: MinutesPoint[] = [];
   const addDecision = (text: string, at: number, by: string, proposedBy: string | null, approvedBy: string | null) => {
