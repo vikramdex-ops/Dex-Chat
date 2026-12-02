@@ -1,0 +1,36 @@
+/* Decision DNA: ruled strips with a mono DEC reference, like a drawing register's rows */
+.dna-card { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; width: 100%; padding: 9px 10px; text-align: left; background: var(--layer-solid); color: var(--text); border: 1px solid var(--stroke); border-left: 3px solid var(--accent); cursor: pointer; font: inherit; }
+.dna-card:hover, .dna-card:focus-visible { border-color: var(--accent); }
+.dna-card.st-rejected { border-left-color: var(--text-3); }
+.dna-card.st-superseded { border-left-color: var(--stroke-strong); opacity: .8; }
+.dna-card.compact { padding: 6px 8px; }
+.dna-ref { font-weight: 600; color: var(--accent-ink); white-space: nowrap; }
+.dna-statement { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.dna-tags { grid-column: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.tag.st-approved { color: var(--accent-ink); border-color: var(--accent); }
+.tag.st-rejected, .tag.st-deferred { color: var(--text-2); }
+.tag.st-conflict { color: #b3472f; border-color: #b3472f; }
+.tag.impl-done { background: var(--accent); color: var(--on-accent, #fff); border-color: var(--accent); }
+.dna-list { display: grid; gap: 6px; }
+.dna-draft { display: grid; gap: 4px; padding: 9px 10px; border: 1px dashed var(--stroke-strong); background: var(--layer-alt, transparent); font-size: 13px; animation: dna-in .26s cubic-bezier(.30,.40,.15,1) both; }
+.dna-draft-head { display: flex; justify-content: space-between; gap: 8px; }
+.dna-draft-head .cap { color: var(--accent-ink); }
+.dna-evidence ol { margin: 4px 0 0; padding-left: 0; list-style: none; display: grid; gap: 2px; }
+.dna-related { display: flex; align-items: center; gap: 6px; color: var(--text-2); }
+.dna-record { width: min(640px, calc(100vw - 32px)); max-height: calc(100vh - 48px); overflow: auto; display: grid; gap: 10px; }
+.dna-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.dna-pick { display: grid; gap: 4px; border: 1px solid var(--stroke); padding: 8px 10px; margin: 0; }
+.dna-link-row { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; font-size: 13px; }
+.dna-edit { display: flex; flex-wrap: wrap; gap: 12px; padding: 8px 0; }
+.dna-filter { display: grid; gap: 8px; margin: 8px 0 12px; }
+.dna-timeline { list-style: none; margin: 0; padding: 0 0 0 14px; border-left: 1px solid var(--stroke-strong); display: grid; gap: 10px; }
+.dna-timeline li { position: relative; display: grid; gap: 4px; }
+.dna-timeline li::before { content: ''; position: absolute; left: -19px; top: 5px; width: 9px; height: 9px; border: 1px solid var(--accent); background: var(--layer-solid); }
+.dna-timeline li.here::before { background: var(--accent); }
+.dna-timeline li.meeting::before { border-radius: 50%; border-color: var(--stroke-strong); }
+.recap-minutes .rm-ai { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 12px; color: var(--text-2); }
+.recap-minutes .rm-ai .tag { color: var(--accent-ink); border-color: var(--accent); }
+.rm-status { margin-left: 6px; font-size: 11px; color: var(--text-3); }
+@keyframes dna-in { from { opacity: 0; transform: scale(.96); filter: blur(3px); } to { opacity: 1; transform: none; filter: none; } }
+@media (max-width: 640px) { .dna-row { grid-template-columns: 1fr; } .dna-link-row { grid-template-columns: auto 1fr; } }
+@media (prefers-reduced-motion: reduce) { .dna-draft { animation: none; } }

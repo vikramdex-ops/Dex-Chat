@@ -5,8 +5,10 @@ import { useState } from 'react';
 import { DEFAULT_SPEECH_MODEL, SPEECH_MODELS, sizeLabel, waitLabel } from '../../shared/speech-models.ts';
 import type { SpeechModel } from '../../shared/speech-models.ts';
 import { Dialog, Icon, useToast } from '../ui.tsx';
-import { speechAvailable, useSpeechState } from '../speech/engine.ts';
+import { dictationPrefs, setDictationPref, speechAvailable, useSpeechState } from '../speech/engine.ts';
+import { Toggle } from '../ui.tsx';
 import { confirmAction } from '../confirm.tsx';
+import { VocabFileButtons } from '../speech/vocabfile.tsx';
 
 const LANGS: Array<[string, string]> = [['', 'Detect'], ['en', 'English'], ['hi', 'Hindi'], ['ta', 'Tamil'], ['mr', 'Marathi'], ['te', 'Telugu'], ['kn', 'Kannada'], ['bn', 'Bengali'], ['gu', 'Gujarati'], ['ar', 'Arabic'], ['de', 'German'], ['fr', 'French'], ['es', 'Spanish']];
 
@@ -52,8 +54,10 @@ export function SpeechSettings() {
           <div className="faint">Names and words the model should write your way, one per line: people, clients, project codes. Colleagues' names and the office's list are known already.</div>
           <textarea className="input" rows={4} style={{ marginTop: 6, width: '100%', maxWidth: 420 }} value={vocab} onChange={(e) => setWords(e.target.value)} placeholder={'FST/P12513\nMeera\nIsometric'} aria-label="Your vocabulary" />
           {words !== null && <div className="row-actions" style={{ justifyContent: 'flex-start' }}><button className="btn primary sm" onClick={saveWords}>Save</button><button className="btn ghost sm" onClick={() => setWords(null)}>Cancel</button></div>}
+          {words === null && <VocabFileButtons name="My vocabulary" words={s?.vocabulary ?? []} onImport={(merged) => void window.dex.speech!.setWords(merged, null).catch((e: Error) => toast(e.message, true))} />}
         </div>
       </div>
+      <DictationPrefs />
       {choosing && <ModelChooser onClose={() => setChoosing(false)} />}
     </section>
   );
@@ -117,5 +121,25 @@ function Row({ label, list, cell }: { label: string; list: SpeechModel[]; cell: 
       <span role="rowheader" className="faint">{label}</span>
       {list.map((m) => <span role="cell" key={m.id} className={m.id === s?.model ? 'in-use' : ''}>{cell(m)}</span>)}
     </div>
+  );
+}
+
+/** Dictation in the Dock: spoken formatting and filler words (from Hex's Labs), both on to start with. */
+function DictationPrefs() {
+  const [p, setP] = useState(dictationPrefs);
+  const flip = (k: 'formatting' | 'fillers', v: boolean) => { setDictationPref(k, v); setP(dictationPrefs()); };
+  return (
+    <>
+      <div className="setting">
+        <Icon name="edit" className="lead" />
+        <div className="txt"><div>Spoken formatting when dictating</div><div className="faint">Say "new line", "new paragraph", "open quote" and "close quote" (or "quote" … "unquote") and the marks are typed instead.</div></div>
+        <Toggle label="Spoken formatting when dictating" checked={p.formatting} onChange={(v) => flip('formatting', v)} />
+      </div>
+      <div className="setting">
+        <Icon name="edit" className="lead" />
+        <div className="txt"><div>Leave out "um" and "uh" when dictating</div><div className="faint">English only. Words like "umbrella" or "error" are left alone.</div></div>
+        <Toggle label="Leave out um and uh when dictating" checked={p.fillers} onChange={(v) => flip('fillers', v)} />
+      </div>
+    </>
   );
 }

@@ -1,0 +1,77 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { checkAiDraft, chunkLines, decisionRef, implementationOf, subjectScore, subjectWords } from '../src/index.ts';
+import type { AiDraft, AiLine } from '../src/index.ts';
+
+const t0 = Date.parse('2026-12-02T10:00:00');
+const said: Array<[string, string]> = [
+  ['Sanjay Patil', 'The MTO for area 300 is about eighty percent done, valves are pending.'],
+  ['Karthik R', 'Should we switch the valve supplier to the cheaper one from Pune?'],
+  ['Leela Iyer', 'No, their delivery record is bad, we lost three weeks last time. I don\'t agree.'],
+  ['Sanjay Patil', 'Yeah let\'s not change suppliers now.'],
+  ['Leela Iyer', 'The stress analysis for line 2-CW-104 failed at the pump nozzle, we need an extra spring support.'],
+  ['Sanjay Patil', 'Karthik, can you rerun Caesar with a spring hanger near the pump by Wednesday?'],
+  ['Karthik R', 'Sure, Wednesday is fine.'],
+];
+const lines: AiLine[] = said.map(([speaker, text], i) => ({ n: i + 1, at: t0 + i * 30_000, speaker, userId: `u${i}`, text }));
+const people = [{ id: 'a', name: 'Sanjay Patil' }, { id: 'b', name: 'Leela Iyer' }, { id: 'c', name: 'Karthik R' }];
+const meta = { model: 'test', at: t0, speakers: [] };
+
+test('AI minutes: what the transcript supports is kept, what it does not is dropped', () => {
+  const draft: AiDraft = {
+    overview: 'The team reviewed the MTO and a failed stress check.',
+    summary: [{ text: 'The MTO for area 300 is eighty percent done with valves pending.', line: 1 }, { text: 'The budget was increased by ten percent.', line: 2 }],
+    topics: [{ title: 'Stress analysis', points: [{ text: 'Line 2-CW-104 failed at the pump nozzle and needs a spring support.', line: 5 }, { text: 'Invented point', line: 99 }] }],
+    decisions: [
+      { decision: 'Switch the valve supplier to the Pune supplier', status: 'approved', proposed_by: 'Karthik R', approved_by: 'Leela Iyer', line: 2 },
+      { decision: 'Add a spring support near the pump nozzle on line 2-CW-104', status: 'approved', proposed_by: 'Leela Iyer', approved_by: 'Suresh Menon', line: 5 },
+    ],
+    actions: [
+      { task: 'Rerun Caesar with a spring hanger near the pump', owner: 'Karthik', due: 'Wednesday', line: 6 },
+      { task: 'Order the valves from Pune', owner: 'Suresh Menon', due: 'Monday', line: 2 },
+    ],
+    open_questions: [],
+  };
+  const m = checkAiDraft([draft], { lines, people, today: '2026-12-02' }, meta);
+  assert.equal(m.summary.length, 1, 'a summary point with no support in its line is dropped');
+  assert.equal(m.topics[0].points.length, 1, 'a point citing a line that does not exist is dropped');
+  const pune = m.decisions.find((d) => /Pune/.test(d.text))!;
+  assert.equal(pune.status, 'deferred', 'a proposal someone said no to is never shown as approved');
+  const spring = m.decisions.find((d) => /spring/.test(d.text))!;
+  assert.equal(spring.approvedBy, null, 'a person nobody named is not kept');
+  const caesar = m.actions.find((a) => /Caesar/.test(a.task))!;
+  assert.equal(caesar.owner, 'Karthik R');
+  assert.equal(caesar.due, '2026-12-09', 'Wednesday, said in the line, resolved to a date');
+  const order = m.actions.find((a) => /Order the valves/.test(a.task));
+  assert.ok(!order || (order.owner === null && order.due === null), 'no invented owner or date');
+  assert.ok(m.ai!.dropped >= 2);
+});
+
+test('AI minutes: "approved" with nobody agreeing nearby is left open', () => {
+  const quiet: AiLine[] = [
+    { n: 1, at: t0, speaker: 'Karthik R', userId: 'c', text: 'Maybe we could move the pipe rack north by two metres.' },
+    { n: 2, at: t0 + 5000, speaker: 'Karthik R', userId: 'c', text: 'I will draw it up for the client meeting.' },
+  ];
+  const m = checkAiDraft([{ overview: '', summary: [], topics: [], open_questions: [], actions: [],
+    decisions: [{ decision: 'Move the pipe rack north by two metres', status: 'approved', proposed_by: 'Karthik R', approved_by: 'Sanjay Patil', line: 1 }] }], { lines: quiet, people, today: '2026-12-02' }, meta);
+  assert.equal(m.decisions[0].status, 'deferred');
+  assert.equal(m.decisions[0].approvedBy, null);
+});
+
+test('long transcripts are cut between lines, with a little overlap', () => {
+  const many: AiLine[] = Array.from({ length: 400 }, (_, i) => ({ n: i + 1, at: i, speaker: 'A', userId: 'a', text: 'x'.repeat(100) }));
+  const parts = chunkLines(many, 10_000);
+  assert.ok(parts.length >= 4);
+  assert.equal(parts[1][0].n, parts[0][parts[0].length - 3].n);
+});
+
+test('decision numbers, implementation and subjects', () => {
+  assert.equal(decisionRef(2027, 1), 'DEC-2027-001');
+  assert.equal(implementationOf([], null), 'pending');
+  assert.equal(implementationOf([{ status: 'open' }, { status: 'done' }], null), 'in-progress');
+  assert.equal(implementationOf([{ status: 'done' }, { status: 'dropped' }], null), 'done');
+  assert.ok(subjectWords('The FST/P12513 isometrics submission').includes('fst/p12513'));
+  const df = new Map<string, number>();
+  const a = 'Submit FST isometrics through the client portal with a transmittal';
+  assert.ok(subjectScore(a, 'FST isometric submission goes through the portal', df, 10) > subjectScore(a, 'Cooling water header to 10 inch', df, 10));
+});

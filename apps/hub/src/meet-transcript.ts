@@ -7,7 +7,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import {
   HEARD_BATCH_MAX, SUGGEST_MIN, TRANSCRIPT_PAGE, TRANSCRIPT_TEXT_MAX, isWebGuest, spokenAction, ulid, writeMinutes,
 } from '@dex/core';
-import type { HeardLine, Minutes, MeetOccurrence, NibPerson, PublicUser, SpokenSuggestion, TranscriptLine } from '@dex/core';
+import type { AiLine, HeardLine, Minutes, MeetOccurrence, NibPerson, PublicUser, SpokenSuggestion, TranscriptLine } from '@dex/core';
 import { ThreadError } from './meet-threads.ts';
 import type { MeetThreads } from './meet-threads.ts';
 
@@ -89,6 +89,12 @@ export class MeetTranscripts {
       const who = typeof raw.deviceId === 'string' && raw.deviceId && raw.deviceId !== myDevice ? speakerOf(raw.deviceId) : { userId: me.id, name: me.displayName };
       if (!who) continue;
       const name = this.d.threads.speakerName(occId, who.userId, who.name);
+      // two people in one cabin: each PC hears the other's voice too. The same words from another
+      // person at the same moment are one line, kept once: the fuller one, which the speaker's own
+      // microphone (nearest the voice) writes (the idea from Hex's meeting echo removal, src/meeting/echo.rs)
+      const twin = this.bleed(occId, who.userId, at, endAt, text);
+      if (twin === 'drop') continue;
+      if (twin) this.db.prepare('DELETE FROM meet_transcript WHERE id = ?').run(twin);
       const id = ulid();
       insert.run(id, occId, occ.convId, roomId, who.userId, name, isWebGuest(who.userId) ? 1 : 0, at, endAt, text, myDevice, t);
       saved++;
@@ -97,7 +103,25 @@ export class MeetTranscripts {
     return saved;
   }
 
-  private people(occId: string): NibPerson[] {
+  /** Another person's line with these same words at this moment: 'drop' this one (that one is fuller), its id (this one is fuller), or null. */
+  private bleed(occId: string, userId: string, at: number, endAt: number, text: string): 'drop' | string | null {
+    // the same sound at the same moment (a reply that repeats someone's words comes after them)
+    const near = (this.db.prepare('SELECT id, text, at, end_at FROM meet_transcript WHERE occ_id = ? AND user_id != ? AND at BETWEEN ? AND ?').all(occId, userId, at - 1500, at + 1500) as Array<{ id: string; text: string; at: number; end_at: number }>)
+      .filter((n) => Math.min(n.end_at, endAt) - Math.max(n.at, at) >= 0.5 * Math.min(n.end_at - n.at, endAt - at));
+    const words = (s: string) => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+    const mine = words(text);
+    if (mine.length < 3) return null;
+    for (const n of near) {
+      const theirs = words(n.text);
+      const a = new Set(mine), b = new Set(theirs);
+      const shared = [...a].filter((w) => b.has(w)).length;
+      if (shared / Math.min(a.size, b.size) < 0.7) continue;
+      return theirs.length >= mine.length ? 'drop' : n.id;
+    }
+    return null;
+  }
+
+  people(occId: string): NibPerson[] {
     const guests = this.db.prepare('SELECT DISTINCT user_id, name FROM meet_transcript WHERE occ_id = ? AND guest = 1').all(occId) as Array<{ user_id: string; name: string }>;
     return [...this.d.activeUsers().filter((u) => u.role !== 'bot').map((u) => ({ id: u.id, name: u.displayName })), ...guests.map((g) => ({ id: g.user_id, name: g.name }))];
   }
@@ -161,7 +185,7 @@ export class MeetTranscripts {
     return this.minutesOf(me, o);
   }
 
-  minutesOf(me: PublicUser, o: MeetOccurrence): Minutes {
+  minutesOf(me: PublicUser | null, o: MeetOccurrence): Minutes {
     const spoken = this.db.prepare('SELECT * FROM meet_transcript WHERE occ_id = ? ORDER BY at, id LIMIT 6000').all(o.id) as unknown as LineRow[];
     const extra = this.d.threads.minutesInputs(me, o.id);
     const nameOf = (id: string) => this.d.activeUsers().find((u) => u.id === id)?.displayName ?? 'Someone';
@@ -204,6 +228,29 @@ export class MeetTranscripts {
     return s;
   }
 
+  // ------------------------------------------------------------ deleting lines (Hex's Labs: delete transcript lines)
+  /** Lines go for good, with any action point heard in them; returns how many went. */
+  deleteLines(me: PublicUser, d: Record<string, unknown>): number {
+    const o = this.d.threads.readable(me, d.occurrenceId);
+    const ids = Array.isArray(d.ids) ? [...new Set(d.ids.map(String))].slice(0, 2000) : [];
+    if (!ids.length) return 0;
+    const keeper = o.hostId === me.id || o.noteTakerId === me.id || me.role === 'owner' || me.role === 'admin';
+    const rows = this.db.prepare(`SELECT id, user_id FROM meet_transcript WHERE occ_id = ? AND id IN (${ids.map(() => '?').join(',')})`).all(o.id, ...ids) as Array<{ id: string; user_id: string }>;
+    const mine = rows.filter((r) => keeper || r.user_id === me.id);
+    if (rows.length && !mine.length) throw new ThreadError('Only the organiser, the note-taker and administrators delete other people\'s lines.');
+    const go = mine.map((r) => r.id);
+    if (!go.length) return 0;
+    const marks = go.map(() => '?').join(',');
+    this.db.prepare(`DELETE FROM meet_suggestions WHERE occ_id = ? AND line_id IN (${marks})`).run(o.id, ...go);
+    this.db.prepare(`DELETE FROM meet_transcript WHERE occ_id = ? AND id IN (${marks})`).run(o.id, ...go);
+    this.d.audit(me.id, 'meeting.transcriptLinesDeleted', o.convId, { occurrence: o.id, lines: go.length });
+    try { this.onLinesDeleted?.(o.id); } catch { /* the minutes are written again on the next read */ }
+    return go.length;
+  }
+
+  /** Lines were deleted: the minutes are written again from what is left (hub.ts). */
+  onLinesDeleted?: (occId: string) => void;
+
   // ------------------------------------------------------------ retention
   /** Lines (and suggestions) older than the thread's retention go, unless the conversation is on hold. */
   purge(retention: { space: number | null; direct: number | null }, held: (convId: string) => boolean, now = this.now()): number {
@@ -220,4 +267,13 @@ export class MeetTranscripts {
     }
     return total;
   }
+}
+
+/** The lines minutes are written from: speech and the typed meeting chat, numbered in order (for meet-ai.ts). */
+export function linesForAi(t: MeetTranscripts, db: DatabaseSync, threads: MeetThreads, occId: string): Array<AiLine & { id: string }> {
+  const spoken = db.prepare('SELECT id, user_id, name, at, text FROM meet_transcript WHERE occ_id = ? ORDER BY at, id LIMIT 6000').all(occId) as Array<{ id: string; user_id: string; name: string; at: number; text: string }>;
+  const typed = threads.minutesInputs(null, occId).chat;
+  void t;
+  return [...spoken.map((r) => ({ id: r.id, userId: r.user_id, speaker: r.name, at: r.at, text: r.text, typed: false })), ...typed.map((c, i) => ({ id: `chat-${i}`, userId: c.userId, speaker: c.name, at: c.at, text: c.text, typed: true }))]
+    .sort((a, b) => a.at - b.at).map((l, i) => ({ ...l, n: i + 1 }));
 }

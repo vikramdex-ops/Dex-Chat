@@ -85,7 +85,15 @@ body:has(.recap-scrim) .toasts { z-index: 78; }
 .recap-problem { display: flex; gap: 6px; align-items: center; margin: 6px 0; color: var(--amber-ink); }
 
 /* minutes written from what was said */
-.recap-minutes { display: grid; gap: 10px; font-size: 13.5px; line-height: 1.5; }
+.recap-minutes { display: grid; gap: 10px; font-size: 13.5px; line-height: 1.5; position: relative; }
+/* the minutes come in: a teal hairline draws across, then the parts follow 25 ms apart (300 ms in all) */
+.recap-minutes::before { content: ''; position: absolute; left: 0; top: -6px; height: 1px; width: 100%; background: var(--accent); transform-origin: left; animation: rm-wipe .3s cubic-bezier(.30,.40,.15,1) both; }
+.recap-minutes > * { animation: rm-in .22s ease both; }
+.recap-minutes > :nth-child(2) { animation-delay: 25ms; } .recap-minutes > :nth-child(3) { animation-delay: 50ms; } .recap-minutes > :nth-child(4) { animation-delay: 75ms; }
+.recap-minutes > :nth-child(n+5) { animation-delay: 100ms; }
+@keyframes rm-wipe { from { transform: scaleX(0); } }
+@keyframes rm-in { from { opacity: 0; transform: translateY(3px); } }
+@media (prefers-reduced-motion: reduce) { .recap-minutes::before, .recap-minutes > * { animation: none; } }
 .recap-minutes .rm-overview { margin: 0; font-size: 14px; }
 .recap-minutes h4 { margin: 4px 0 2px; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--accent-ink); }
 .recap-minutes h4 .mono { margin-left: 8px; color: var(--text-3); letter-spacing: 0; }

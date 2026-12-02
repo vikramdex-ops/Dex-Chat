@@ -78,3 +78,23 @@ test('a meeting written down: lines by speaker, a heard action point, minutes in
   const r2 = await priya.request('room.heard', { roomId: room2.id, lines: [{ at: Date.now(), endAt: Date.now(), text: 'Not kept.' }] });
   assert.equal(r2.saved, 0);
 });
+
+test('two people in one cabin: the same words at the same moment are kept once, the fuller line', async () => {
+  const { priya, ravi } = await office();
+  const start = Date.now() + 10 * 60_000;
+  const ev = await priya.request('cal.create', { title: 'Cabin', startAt: start, endAt: start + HOUR, attendees: [me(ravi)], online: true }) as CalEvent;
+  const m = await priya.request('meet.event', { eventId: ev.id }) as MeetingInfo;
+  const room = (await priya.request('meet.join', { id: m.id }) as { room: RoomInfo }).room;
+  await ravi.request('meet.join', { id: m.id });
+  await priya.request('room.media', { roomId: room.id, muted: false, camera: false, screen: false, stt: true });
+  await ravi.request('room.media', { roomId: room.id, muted: false, camera: false, screen: false, stt: true });
+  const t = Date.now() - 30_000;
+  // Ravi's PC hears Priya faintly at the same moment: a shorter copy of her words
+  await ravi.request('room.heard', { roomId: room.id, lines: [{ at: t + 300, endAt: t + 4200, text: 'the hydraulic check showed the header is undersized' }] });
+  await priya.request('room.heard', { roomId: room.id, lines: [{ at: t, endAt: t + 4000, text: 'The hydraulic check showed the header is undersized for the new pumps.' }] });
+  // a reply that repeats her words, after them, is its own line
+  await ravi.request('room.heard', { roomId: room.id, lines: [{ at: t + 6000, endAt: t + 8000, text: 'Yes the header is undersized for the new pumps.' }] });
+  const lines = (await priya.request('meet.transcript', { occurrenceId: room.occurrenceId! })).lines;
+  assert.deepEqual(lines.map((l) => l.userId), [me(priya), me(ravi)], JSON.stringify(lines.map((l) => [l.name, l.text])));
+  assert.match(lines[0].text, /new pumps/);
+});

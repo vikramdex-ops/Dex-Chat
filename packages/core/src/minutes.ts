@@ -23,7 +23,13 @@ export interface MinutesInput {
   /** YYYY-MM-DD of the meeting. */
   today: string;
 }
-export interface MinutesPoint { text: string; at: number; by: string }
+export interface MinutesPoint {
+  text: string; at: number; by: string;
+  /** Decisions: approved or turned down, and who proposed and approved it (AI minutes). */
+  status?: 'approved' | 'rejected' | 'deferred';
+  proposedBy?: string | null;
+  approvedBy?: string | null;
+}
 export interface MinutesTopic { title: string; from: number; to: number; speakers: string[]; points: MinutesPoint[] }
 export interface MinutesAction { task: string; owner: string | null; due: string | null; at: number; by: string; /** Already in the register (its AP ref). */ logged: string | null; done: boolean }
 export interface Minutes {
@@ -37,6 +43,8 @@ export interface Minutes {
   speakers: Array<{ name: string; words: number; share: number }>;
   /** Nothing was said or typed that minutes could be written from. */
   empty: boolean;
+  /** Written by the office's language model (and checked against the transcript), not by the rules. */
+  ai?: { model: string; at: number; checked: number; dropped: number };
 }
 
 // ---------------------------------------------------------------- words

@@ -2,21 +2,31 @@
 // transcript itself, searchable and paged. Each point shows when it was said; the transcript is
 // what it was written from, so anyone can check a point against the words.
 import { useEffect, useState } from 'react';
-import type { MeetRecap, Minutes, MinutesPoint, TranscriptLine } from '@dex/core';
+import type { AiMinutesState, MeetRecap, Minutes, MinutesPoint, TranscriptLine } from '@dex/core';
 import { Icon } from '../ui.tsx';
 import { formatTime } from '../time.ts';
+import { confirmAction } from '../confirm.tsx';
 
 const hm = (t: number) => formatTime(t);
 
 function Points({ list }: { list: MinutesPoint[] }) {
-  return <ul>{list.map((p, i) => <li key={i} translate="no">{p.text}{p.at ? <span className="mono">{hm(p.at)}</span> : null}</li>)}</ul>;
+  return <ul>{list.map((p, i) => <li key={i} translate="no">{p.text}{p.status && p.status !== 'approved' ? <span className="rm-status">{p.status === 'rejected' ? 'turned down' : 'not settled'}</span> : null}{p.proposedBy ? <span className="rm-status">{`proposed by ${p.proposedBy}${p.approvedBy ? `, ${p.status === 'rejected' ? 'turned down' : 'approved'} by ${p.approvedBy}` : ''}`}</span> : null}{p.at ? <span className="mono">{hm(p.at)}</span> : null}</li>)}</ul>;
 }
 
-export function MinutesView({ m, written }: { m: Minutes; written: boolean }) {
+export function MinutesView({ m, written, aiState, onRules, showingRules, onRedo }: { m: Minutes; written: boolean; aiState?: AiMinutesState; onRules?: () => void; showingRules?: boolean; onRedo?: () => void }) {
+  const aiBar = (
+    <div className="rm-ai">
+      {m.ai ? <span className="tag mono">OFFICE MODEL · {m.ai.model}</span> : aiState === 'queued' || aiState === 'running' ? <span><span className="spinner" style={{ width: 11, height: 11 }} /> The office model is writing the minutes. These are the rule-written ones until then.</span> : null}
+      {m.ai && <span>{`${m.ai.checked - m.ai.dropped} points checked against the transcript${m.ai.dropped ? ` · ${m.ai.dropped} left out for want of support` : ''}`}</span>}
+      {onRules && <button className="link sm" onClick={onRules}>{showingRules ? 'Show the office model\'s minutes' : 'Show the rule-written minutes'}</button>}
+      {onRedo && aiState !== 'queued' && aiState !== 'running' && <button className="link sm" onClick={onRedo}>Write them again</button>}
+    </div>
+  );
   if (m.empty) return <p className="faint">{written ? 'Nothing was said or typed that minutes could be written from.' : 'This meeting was not written down, so there are no minutes. The chat and the register are below.'}</p>;
   const heard = m.actions.filter((a) => !a.logged);
   return (
     <div className="recap-minutes">
+      {aiBar}
       <p className="rm-overview" translate="no">{m.overview}</p>
       {m.speakers.length > 1 && (
         <div className="rm-speakers" aria-label="Who spoke how much">
@@ -39,13 +49,26 @@ export function MinutesView({ m, written }: { m: Minutes; written: boolean }) {
         </>
       )}
       {m.questions.length > 0 && <><h4>Open questions</h4><Points list={m.questions} /></>}
-      <p className="rm-note"><Icon name="info" size={12} /> Written on the office hub from what was said and typed, without an AI service. Check a point against the transcript below.</p>
+      <p className="rm-note"><Icon name="info" size={12} /> {m.ai ? 'Written on the office hub by its own language model; nothing left the office. Every point cites what was said: check it against the transcript below.' : 'Written on the office hub from what was said and typed, by rules. Check a point against the transcript below.'}</p>
     </div>
   );
 }
 
 /** What was said aloud, a page at a time; a search asks the hub for the whole of it. */
-export function TranscriptView({ r, meId, around }: { r: MeetRecap; meId: string; around?: number | null }) {
+export function TranscriptView({ r, meId, around, keeper, onDeleted }: { r: MeetRecap; meId: string; around?: number | null; /** may delete anyone's lines (organiser, note-taker, administrator) */ keeper?: boolean; onDeleted?: () => void }) {
+  const [picking, setPicking] = useState(false);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const mayPick = (l: TranscriptLine) => keeper || l.userId === meId;
+  const del = async () => {
+    if (!picked.size || !(await confirmAction({ title: picked.size === 1 ? 'Delete this line from the transcript?' : `Delete these ${picked.size} lines from the transcript?`, body: 'They are gone for good. The minutes are written again from what is left.', confirm: 'Delete', danger: true }))) return;
+    try {
+      const res = await window.dex.request('meet.transcript.delete', { occurrenceId: r.occurrence.id, ids: [...picked] });
+      setLines((ls) => ls.filter((x) => !picked.has(x.id)));
+      setTotal((t) => t - res.deleted);
+      setPicked(new Set()); setPicking(false);
+      onDeleted?.();
+    } catch (e) { setProblem((e as Error).message); }
+  };
   const first = r.transcript!;
   const [open, setOpen] = useState(false);
   const [lines, setLines] = useState<TranscriptLine[]>(first.lines);
@@ -82,13 +105,15 @@ export function TranscriptView({ r, meId, around }: { r: MeetRecap; meId: string
       <div className="row-actions" style={{ justifyContent: 'flex-start' }}>
         <input className="input sm" type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search what was said, or a name" aria-label="Search the transcript" />
         <button className="btn sm ghost" onClick={() => void copy().catch((e: Error) => setProblem(e.message))}><Icon name="copy" size={13} />Copy it all</button>
+        <button className="btn sm ghost" aria-pressed={picking} onClick={() => { setPicking(!picking); setPicked(new Set()); }}><Icon name="trash" size={13} />{picking ? 'Cancel' : 'Delete lines'}</button>
+        {picking && <button className="btn sm danger" disabled={!picked.size} onClick={() => void del()}>{picked.size ? `Delete ${picked.size}` : 'Pick lines'}</button>}
       </div>
       {q && <p className="faint small">{total === 1 ? '1 line matches' : `${total} lines match`}</p>}
       {problem && <p className="recap-problem small" role="alert"><Icon name="warning" size={13} />{problem}</p>}
       <ol className="recap-lines" aria-live="polite">
         {lines.map((l) => (
           <li key={l.id} className={around && Math.abs(l.at - around) < 15_000 ? 'hit' : undefined}>
-            <span className="mono faint">{hm(l.at)}</span>
+            {picking && mayPick(l) ? <input type="checkbox" aria-label={`Pick the line at ${hm(l.at)}`} checked={picked.has(l.id)} onChange={(e) => setPicked((s) => { const n = new Set(s); if (e.target.checked) n.add(l.id); else n.delete(l.id); return n; })} /> : <span className="mono faint">{hm(l.at)}</span>}
             <span className="rl-who" translate="no">{l.userId === meId ? 'You' : l.name}</span>
             {l.guest ? <span className="tag mono">GUEST</span> : <span />}
             <span />

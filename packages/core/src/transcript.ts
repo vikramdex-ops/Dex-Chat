@@ -146,6 +146,8 @@ declare module './protocol.ts' {
     'meet.suggestions': { req: { occurrenceId: string }; res: { suggestions: SpokenSuggestion[] } };
     /** Logged as an action point (its id), or dismissed. */
     'meet.suggestion.answer': { req: { id: string; state: 'logged' | 'dismissed'; actionId?: string | null }; res: SpokenSuggestion };
+    /** Delete lines from a saved transcript: anyone their own words; the organiser, note-taker and administrators any. The minutes are written again from what is left. */
+    'meet.transcript.delete': { req: { occurrenceId: string; ids: string[] }; res: { deleted: number } };
     /** The office's vocabulary (everyone reads it; administrators change it through policy.set). */
     'speech.vocabulary': { req: Record<string, never>; res: { words: string[] } };
   }

@@ -60,6 +60,8 @@ export class Policies {
       peerFallback: this.meta('policy_peer') !== '0',
       allowRecording: this.meta('policy_recording') !== '0',
       allowTranscription: this.meta('policy_transcription') !== '0',
+      aiMinutes: this.meta('policy_ai_minutes') !== '0',
+      aiModel: this.meta('policy_ai_model') ?? undefined,
       vocabulary: this.json('policy_vocabulary', []),
       cameraConsent: this.meta('policy_camera_consent') === '1',
       requireE2E: this.meta('policy_require_e2e') === '1',
@@ -198,6 +200,8 @@ export class Policies {
         if (typeof d.peerFallback === 'boolean') this.setMeta('policy_peer', d.peerFallback ? '1' : '0');
         if (typeof d.allowRecording === 'boolean') this.setMeta('policy_recording', d.allowRecording ? '1' : '0');
         if (typeof d.allowTranscription === 'boolean') this.setMeta('policy_transcription', d.allowTranscription ? '1' : '0');
+        if (typeof d.aiMinutes === 'boolean') this.setMeta('policy_ai_minutes', d.aiMinutes ? '1' : '0');
+        if (typeof d.aiModel === 'string' && /^[a-z0-9.-]{2,40}$/.test(d.aiModel)) this.setMeta('policy_ai_model', d.aiModel);
         if (d.vocabulary !== undefined) {
           if (!Array.isArray(d.vocabulary)) throw new PolicyError('List the words one per line.');
           const words = [...new Set(d.vocabulary.map((w) => String(w).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim()).filter((w) => w.length >= 2 && w.length <= 60))].slice(0, 2000);

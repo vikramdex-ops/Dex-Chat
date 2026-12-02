@@ -133,7 +133,22 @@ export class Speech {
       return this.ask<string>({ type: 'run', pcm, budget: !!m.budget, language: this.saved.language, multilingual: !!m.multilingual });
     });
     this.chain = run.catch(() => {});
+    this.idleLater();
     return run;
+  }
+
+  /** Unused for a quarter of an hour: the model's process ends and its memory comes back (it loads again when needed). */
+  private idle: ReturnType<typeof setTimeout> | null = null;
+  private idleLater(): void {
+    if (this.idle) clearTimeout(this.idle);
+    this.idle = setTimeout(() => {
+      if (this.waiting.size) { this.idleLater(); return; }
+      appLog.info('main', 'speech model unloaded after 15 minutes unused');
+      this.stop();
+      this.loaded = ''; this.loading = null;
+      this.emit();
+    }, 15 * 60_000);
+    this.idle.unref?.();
   }
 
   async choose(id: string): Promise<SpeechState> {

@@ -265,13 +265,21 @@ export class MeetThreads {
   }
 
   /** What the minutes are written from besides speech: the agenda, the meeting chat as typed, the register. */
-  minutesInputs(me: PublicUser, occId: string): { agenda: AgendaItem[]; chat: Array<{ userId: string; name: string; at: number; text: string }>; actions: ActionPoint[] } {
+  minutesInputs(me: PublicUser | null, occId: string): { agenda: AgendaItem[]; chat: Array<{ userId: string; name: string; at: number; text: string }>; actions: ActionPoint[] } {
     const o = this.occ(occId)!;
     const agenda = (this.db.prepare('SELECT * FROM meet_agenda WHERE occ_id = ? ORDER BY n').all(o.id) as Array<{ id: string; n: number; text: string; minutes: number | null; done_at: number | null }>).map((r) => ({ id: r.id, n: r.n, text: r.text, minutes: r.minutes, doneAt: r.done_at }));
     const chat = (this.db.prepare(`SELECT l.user_id, l.name, l.at, m.body FROM meet_lines l JOIN messages m ON m.id = l.message_id WHERE l.occ_id = ? AND m.deleted = 0 ORDER BY l.at LIMIT 3000`).all(o.id) as Array<{ user_id: string; name: string; at: number; body: string }>)
       .filter((r) => !isSealed(r.body) && !r.body.startsWith('→ ')).map((r) => ({ userId: r.user_id, name: r.name, at: r.at, text: r.body }));
-    const actions = this.listActions(me, { occurrenceId: o.id }).actions.filter((a) => !a.carried);
+    // without a reader (the hub writing minutes itself): the occurrence's own register
+    const actions = me ? this.listActions(me, { occurrenceId: o.id }).actions.filter((a) => !a.carried)
+      : (this.db.prepare(`SELECT a.* FROM action_points a JOIN messages m ON m.id = a.message_id WHERE a.occ_id = ? AND m.deleted = 0 AND a.status != 'dropped' ORDER BY a.n`).all(o.id) as unknown as ApRow[]).map((r) => this.apView(r));
     return { agenda, chat, actions };
+  }
+
+  /** May read this occurrence's recap. */
+  canRead(me: PublicUser, occId: string): boolean {
+    const o = this.occ(occId);
+    return !!o && this.mayRead(o, me);
   }
 
   /** May log an action point in this occurrence's thread (a member who is not a guest or a bot). */
@@ -374,7 +382,11 @@ export class MeetThreads {
     }
     if (ended.start_msg && this.d.messaging.row(ended.start_msg)) this.d.messaging.pushUpdate(ended.start_msg);
     this.push(this.occ(o.id)!);
+    try { this.onEnded?.(o.id); } catch (err) { this.d.log('warn', 'after the meeting ended', { error: (err as Error).message }); }
   }
+
+  /** An occurrence ended (its minutes are written next). */
+  onEnded?: (occId: string) => void;
 
   private counts(o: OccRow): { people: number; lines: number; actions: number; open: number; done: number; files: number; decisions: number } {
     const rooms = this.roomIds(o.id);

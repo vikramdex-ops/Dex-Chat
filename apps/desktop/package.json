@@ -69,6 +69,10 @@
       {
         "from": "build/speech-models",
         "to": "speech-models"
+      },
+      {
+        "from": "../../THIRD-PARTY-NOTICES.md",
+        "to": "THIRD-PARTY-NOTICES.md"
       }
     ],
     "protocols": [

@@ -3,7 +3,7 @@
 // main). The vocabulary (the office's list, this person's own words, and colleagues' names) puts
 // names the way the office writes them.
 import { useSyncExternalStore } from 'react';
-import { applyVocab, prepareVocab } from '@dex/core';
+import { applyVocab, prepareVocab, removeFillers, spokenFormatting } from '@dex/core';
 import type { Vocab } from '@dex/core';
 import type { SpeechState } from '../../shared/speech-models.ts';
 import { Segmenter, worthKeeping } from './segment.ts';
@@ -75,12 +75,13 @@ export interface Tap { stop(): void }
  * Follow a voice and hand each stretch of speech to `onStretch`. The track's own state is
  * respected: a muted microphone (a disabled track) is silence, so nothing is written.
  */
-export async function tapVoice(track: MediaStreamTrack, onStretch: (s: Stretch) => void): Promise<Tap> {
+export async function tapVoice(track: MediaStreamTrack, onStretch: (s: Stretch) => void, onPiece?: (rms: number) => void): Promise<Tap> {
   const c = await context();
   const src = c.createMediaStreamSource(new MediaStream([track]));
   const node = new AudioWorkletNode(c, 'dex-speech-tap', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] });
   const seg = new Segmenter();
   node.port.onmessage = (e: MessageEvent<Float32Array>) => {
+    if (onPiece) { let q = 0; for (let i = 0; i < e.data.length; i++) q += e.data[i] * e.data[i]; onPiece(Math.sqrt(q / e.data.length)); }
     const s = seg.push(e.data, Date.now());
     if (s) onStretch(s);
   };
@@ -101,16 +102,33 @@ export async function tapVoice(track: MediaStreamTrack, onStretch: (s: Stretch) 
   return { stop };
 }
 
+// ------------------------------------------------------------------ dictation clean-up (Hex's Labs: spoken formatting, filler words)
+const pref = (key: string): boolean => { try { return localStorage.getItem(`dex.speech.${key}`) !== '0'; } catch { return true; } };
+export const dictationPrefs = () => ({ formatting: pref('formatting'), fillers: pref('fillers') });
+export function setDictationPref(key: 'formatting' | 'fillers', on: boolean): void { try { localStorage.setItem(`dex.speech.${key}`, on ? '1' : '0'); } catch { /* kept for this session only */ } }
+/** "new line" and "open quote" said aloud become the marks; "um" and "uh" go (English only). */
+export function tidyDictation(text: string): string {
+  const p = dictationPrefs();
+  const english = !speechStateNow()?.language || speechStateNow()?.language === 'en';
+  let t = text;
+  if (p.fillers && english) t = removeFillers(t);
+  if (p.formatting) t = spokenFormatting(t);
+  return t;
+}
+
 /** Record from the microphone until stopped (dictation, the composer's mic button). */
-export async function dictate(onText: (text: string) => void, onLevel?: (on: boolean) => void): Promise<() => Promise<void>> {
+export async function dictate(onText: (text: string) => void, onLevel?: (on: boolean) => void, onError?: (message: string) => void, onMeter?: (level: number) => void): Promise<() => Promise<void>> {
+  // Hex's meter auto-levels: fast attack, slow release, so a quiet voice still moves it
+  let peak = 0.02;
+  const meter = (rms: number) => { peak = Math.max(rms, peak * 0.97, 0.02); onMeter?.(Math.sqrt(Math.min(1, rms / peak))); };
   const mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
   const track = mic.getAudioTracks()[0];
   let pending = Promise.resolve();
   const v = await vocabulary([]);
   const tap = await tapVoice(track, (s) => {
     onLevel?.(true);
-    pending = pending.then(async () => { const t = await transcribe(s, v).catch(() => ''); if (t) onText(t); onLevel?.(false); });
-  });
+    pending = pending.then(async () => { const t = await transcribe(s, v).catch((e: Error) => { onError?.(e.message); return ''; }); if (t) onText(tidyDictation(t)); onLevel?.(false); });
+  }, meter);
   return async () => { tap.stop(); for (const t of mic.getTracks()) t.stop(); await pending; };
 }
 

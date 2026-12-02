@@ -1,0 +1,217 @@
+// AI minutes: what the office's language model is asked (a numbered transcript, a JSON schema)
+// and the checks every answer goes through before anyone sees it. The model only proposes:
+// a point must cite a transcript line whose words support it, a person must be someone in the
+// meeting or named in the lines it cites, a date must have been said, and a decision marked
+// approved must have been agreed to in the lines around it. What fails is dropped and counted.
+import { dueFrom, findPerson } from './nib.ts';
+import type { NibPerson } from './nib.ts';
+import { subjectWords } from './decisions.ts';
+import type { Minutes, MinutesAction, MinutesPoint, MinutesTopic } from './minutes.ts';
+
+export interface AiLine { n: number; at: number; speaker: string; userId: string; text: string; typed?: boolean }
+
+export const AI_MINUTES_SYSTEM = `You write the minutes of an engineering office's meeting from its numbered transcript.
+Rules:
+- Use ONLY what the transcript says. Never invent people, numbers, dates, documents or facts.
+- Every item cites the number of the transcript line where it was said or settled ("line").
+- A decision is a proposal the meeting accepted ("approved"), turned down ("rejected"), or left open ("deferred"). Say who proposed it and who approved or turned it down, by the names in the transcript; use null when nobody did.
+- An action point is work someone was asked to do or offered to do; give its owner and its due date exactly as said, or null.
+- Leave out small talk, greetings and talk about the call itself.
+- Write in plain English, third person, past tense ("Ravi proposed…", "It was agreed…").`;
+
+const nullable = (t: string) => ({ type: [t, 'null'] });
+const point = { type: 'object', properties: { text: { type: 'string' }, line: { type: 'integer' } }, required: ['text', 'line'], additionalProperties: false };
+export const AI_MINUTES_SCHEMA = {
+  type: 'object',
+  properties: {
+    overview: { type: 'string' },
+    summary: { type: 'array', items: point, maxItems: 6 },
+    topics: { type: 'array', maxItems: 8, items: { type: 'object', properties: { title: { type: 'string' }, points: { type: 'array', items: point, maxItems: 5 } }, required: ['title', 'points'], additionalProperties: false } },
+    decisions: { type: 'array', maxItems: 12, items: { type: 'object', properties: { decision: { type: 'string' }, status: { type: 'string', enum: ['approved', 'rejected', 'deferred'] }, proposed_by: nullable('string'), approved_by: nullable('string'), line: { type: 'integer' } }, required: ['decision', 'status', 'proposed_by', 'approved_by', 'line'], additionalProperties: false } },
+    actions: { type: 'array', maxItems: 20, items: { type: 'object', properties: { task: { type: 'string' }, owner: nullable('string'), due: nullable('string'), line: { type: 'integer' } }, required: ['task', 'owner', 'due', 'line'], additionalProperties: false } },
+    open_questions: { type: 'array', maxItems: 8, items: { type: 'object', properties: { question: { type: 'string' }, line: { type: 'integer' } }, required: ['question', 'line'], additionalProperties: false } },
+  },
+  required: ['overview', 'summary', 'topics', 'decisions', 'actions', 'open_questions'],
+  additionalProperties: false,
+} as const;
+
+/** The answer as the model gives it. */
+export interface AiDraft {
+  overview: string;
+  summary: Array<{ text: string; line: number }>;
+  topics: Array<{ title: string; points: Array<{ text: string; line: number }> }>;
+  decisions: Array<{ decision: string; status: 'approved' | 'rejected' | 'deferred'; proposed_by: string | null; approved_by: string | null; line: number }>;
+  actions: Array<{ task: string; owner: string | null; due: string | null; line: number }>;
+  open_questions: Array<{ question: string; line: number }>;
+}
+
+/** The prompt for one part of a meeting. */
+export function aiMinutesPrompt(title: string, people: string[], lines: AiLine[], part?: { n: number; of: number }): string {
+  return `Meeting: ${title}${part && part.of > 1 ? ` (part ${part.n} of ${part.of})` : ''}\nPeople: ${people.join(', ')}\nTranscript:\n`
+    + lines.map((l) => `${l.n}. ${l.speaker}${l.typed ? ' (typed)' : ''}: ${l.text}`).join('\n');
+}
+
+/** Parts of about `maxChars` each, cut between lines, each with a little of the part before for context. */
+export function chunkLines(lines: AiLine[], maxChars = 18_000): AiLine[][] {
+  const out: AiLine[][] = [];
+  let cur: AiLine[] = [];
+  let size = 0;
+  for (const l of lines) {
+    const len = l.text.length + l.speaker.length + 8;
+    if (cur.length && size + len > maxChars) {
+      out.push(cur);
+      cur = cur.slice(-3);
+      size = cur.reduce((a, x) => a + x.text.length + x.speaker.length + 8, 0);
+    }
+    cur.push(l);
+    size += len;
+  }
+  if (cur.length) out.push(cur);
+  return out;
+}
+
+const APPROVE = /\b(?:agree[ds]?|approv\w*|decid\w*|go (?:ahead )?with|go ahead|fine|okay|ok|yes|yeah|sounds good|makes sense|let's|let us|we will|we'll|done|confirm\w*|settled|final\w*|accept\w*|sure|right|correct)\b/i;
+const STRONG_NO = /^(?:no|nope)\b|\b(?:don't agree|do not agree|disagree|let's not|let us not|rather not|not now|i object)\b/i;
+const REJECT = /\b(?:no|not|don't|do not|won't|reject\w*|rather|instead|keep|disagree|against|let's not|not now|later|next week|hold)\b/i;
+
+export interface CheckContext { lines: AiLine[]; people: NibPerson[]; today: string }
+
+/**
+ * The model's answer, checked against the transcript. Returns minutes and how many items were
+ * dropped. `speakers` comes from the transcript itself (who spoke how much).
+ */
+export function checkAiDraft(drafts: AiDraft[], ctx: CheckContext, meta: { model: string; at: number; speakers: Minutes['speakers'] }): Minutes {
+  const byN = new Map(ctx.lines.map((l) => [l.n, l]));
+  let checked = 0, dropped = 0;
+  const near = (n: number, r: number) => ctx.lines.filter((l) => Math.abs(l.n - n) <= r);
+  const nearText = (n: number, r: number) => near(n, r).map((l) => l.text).join(' ');
+  /** Its words appear in the lines around the one it cites. */
+  const supported = (text: string, n: number): boolean => {
+    if (!byN.has(n)) return false;
+    const want = subjectWords(text);
+    if (!want.length) return false;
+    const have = new Set(subjectWords(nearText(n, 2)));
+    const hits = want.filter((w) => have.has(w)).length;
+    return hits >= Math.min(3, Math.max(1, Math.ceil(want.length * 0.4)));
+  };
+  /** A person in the meeting, or a name said in the cited lines; else nobody. */
+  const person = (name: string | null, n: number): string | null => {
+    if (!name || /^(?:null|none|nobody|n\/a|unknown|team|everyone|all)$/i.test(name.trim())) return null;
+    const p = findPerson(name, ctx.people);
+    if (p) return p.name;
+    if (new RegExp(`\\b${name.trim().split(/\s+/)[0].replace(/[^\p{L}]/gu, '')}\\b`, 'iu').test(nearText(n, 3))) return name.trim();
+    return null;
+  };
+  const accept = <T>(ok: boolean, v: T): T | null => { checked++; if (!ok) { dropped++; return null; } return v; };
+  const pt = (p: { text: string; line: number }): MinutesPoint | null => {
+    const l = byN.get(p.line);
+    return accept(!!l && supported(p.text, p.line), l ? { text: p.text.trim(), at: l.at, by: l.speaker } : null as never);
+  };
+  const same = (a: string, b: string) => { const A = new Set(subjectWords(a)); const B = subjectWords(b); return B.length > 0 && B.filter((w) => A.has(w)).length / Math.max(A.size, B.length) >= 0.6; };
+
+  const summary: MinutesPoint[] = [];
+  const topics: MinutesTopic[] = [];
+  const decisions: MinutesPoint[] = [];
+  const actions: MinutesAction[] = [];
+  const questions: MinutesPoint[] = [];
+  for (const d of drafts) {
+    for (const s of d.summary ?? []) { const p = pt(s); if (p && !summary.some((x) => same(x.text, p.text))) summary.push(p); }
+    for (const t of d.topics ?? []) {
+      const points = (t.points ?? []).map(pt).filter((p): p is MinutesPoint => !!p);
+      if (!points.length) continue;
+      const at = points.map((p) => p.at);
+      const had = topics.find((x) => same(x.title, t.title));
+      if (had) { had.points.push(...points); had.to = Math.max(had.to, ...at); continue; }
+      topics.push({ title: t.title.trim(), from: Math.min(...at), to: Math.max(...at), speakers: [...new Set(points.map((p) => p.by))], points });
+    }
+    for (const x of d.decisions ?? []) {
+      const l = byN.get(x.line);
+      if (!accept(!!l && supported(x.decision, x.line), true)) continue;
+      const around = near(x.line, 4);
+      const proposed = person(x.proposed_by, x.line);
+      const approved = person(x.approved_by, x.line);
+      // "approved" needs someone agreeing nearby; "rejected" needs someone saying no
+      let status = x.status;
+      if (status === 'approved' && !around.some((a) => APPROVE.test(a.text))) status = 'deferred';
+      // someone said no to it: never shown as approved; a person decides
+      if (status === 'approved' && around.some((a) => a.n > x.line - 2 && STRONG_NO.test(a.text))) status = 'deferred';
+      if (status === 'rejected' && !around.some((a) => REJECT.test(a.text))) status = 'deferred';
+      if (decisions.some((y) => same(y.text, x.decision))) continue;
+      decisions.push({ text: x.decision.trim(), at: l!.at, by: l!.speaker, status, proposedBy: proposed, approvedBy: status === 'deferred' ? null : approved });
+    }
+    for (const a of d.actions ?? []) {
+      const l = byN.get(a.line);
+      if (!accept(!!l && supported(a.task, a.line), true)) continue;
+      // a date only when it was said there
+      let due: string | null = null;
+      if (a.due) {
+        const said = nearText(a.line, 2).toLowerCase();
+        const dueWords = a.due.toLowerCase().split(/[\s,]+/).filter((w) => w.length > 2 && !/^(?:by|the|end|of|on|before)$/.test(w));
+        if (dueWords.some((w) => said.includes(w))) due = dueFrom(`by ${a.due}`, ctx.today)?.due ?? dueFrom(a.due, ctx.today)?.due ?? a.due;
+      }
+      if (actions.some((y) => same(y.task, a.task))) continue;
+      actions.push({ task: a.task.trim().replace(/\.$/, ''), owner: person(a.owner, a.line), due, at: l!.at, by: l!.speaker, logged: null, done: false });
+    }
+    for (const q of d.open_questions ?? []) { const p = pt({ text: q.question, line: q.line }); if (p && !questions.some((x) => same(x.text, p.text))) questions.push(p); }
+  }
+  const overview = drafts.map((d) => d.overview?.trim()).filter(Boolean)[0] ?? '';
+  const empty = !summary.length && !topics.length && !decisions.length && !actions.length;
+  return {
+    overview, summary: summary.slice(0, 7), topics, decisions, actions, questions: questions.slice(0, 10), speakers: meta.speakers, empty,
+    ai: { model: meta.model, at: meta.at, checked, dropped },
+  };
+}
+
+/** For a long meeting written in parts: one opening line and summary from the parts' own. */
+export const AI_MERGE_SCHEMA = {
+  type: 'object',
+  properties: { overview: { type: 'string' }, summary: { type: 'array', items: point, maxItems: 7 } },
+  required: ['overview', 'summary'], additionalProperties: false,
+} as const;
+export const aiMergePrompt = (title: string, parts: AiDraft[]): string =>
+  `Meeting: ${title}. It was written in ${parts.length} parts. Write one overview sentence and at most 7 summary points for the whole meeting, using only these points and keeping their line numbers:\n`
+  + parts.flatMap((p, i) => [`Part ${i + 1}: ${p.overview}`, ...p.summary.map((s) => `- (line ${s.line}) ${s.text}`)]).join('\n');
+
+/** The office language model as an administrator sees it. */
+export interface AiStatus {
+  engine: boolean;
+  model: string;
+  ready: boolean;
+  downloading: { received: number; total: number } | null;
+  running: boolean;
+  queued: number;
+  error: string | null;
+  models: Array<{ id: string; name: string; params: string; license: string; size: number }>;
+}
+export type AiMinutesState = 'queued' | 'running' | 'done' | 'failed' | 'off';
+
+declare module './protocol.ts' {
+  interface OfficePolicy {
+    /** The office language model writes meetings' minutes and drafts their decisions (on the hub, nothing leaves it). */
+    aiMinutes?: boolean;
+    /** Which model (llm.ts on the hub). */
+    aiModel?: string;
+  }
+  interface Ops {
+    /** Write the minutes again (the organiser, the note-taker, administrators). */
+    'meet.minutes.redo': { req: { occurrenceId: string }; res: { state: AiMinutesState } };
+    'admin.ai.get': { req: Record<string, never>; res: AiStatus };
+    /** Download the chosen model to the hub (checked against its SHA-256). */
+    'admin.ai.download': { req: Record<string, never>; res: AiStatus };
+    'admin.ai.remove': { req: { id: string }; res: AiStatus };
+  }
+  interface Events {
+    'admin.ai': AiStatus;
+  }
+}
+
+declare module './meet-threads.ts' {
+  interface MeetRecap {
+    /** Whether the minutes shown were written by the office model, are being written, or are the rules'. */
+    aiState?: AiMinutesState;
+    /** The rule-written minutes, when the model's are shown. */
+    minutesRules?: import('./minutes.ts').Minutes;
+    decisionRecords?: import('./decisions.ts').DecisionRecord[];
+    decisionDrafts?: import('./decisions.ts').DecisionDraft[];
+  }
+}

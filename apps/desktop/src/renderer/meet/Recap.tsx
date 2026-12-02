@@ -15,6 +15,7 @@ import { emailDraft } from './GuestLink.tsx';
 import { RecordingPlayer, hms } from './Recordings.tsx';
 import { MinutesView, TranscriptView } from './Minutes.tsx';
 import { HeardCard, useHeard } from './Heard.tsx';
+import { DecisionCard, DraftCard, openRegister, useDecisions } from './Decisions.tsx';
 import './recap.css';
 import { formatTime } from '../time.ts';
 
@@ -64,6 +65,9 @@ export default function RecapSheet({ occurrenceId, users, meId, onClose, jump }:
   const copy = () => { if (r) void navigator.clipboard.writeText(recapText(r, RECAP_PARTS_ALL, (id) => users.get(id)?.displayName ?? 'Someone')).then(() => toast('Recap copied')).catch((e: Error) => toast(`The recap could not be copied: ${e.message}`, true)); };
   const done = r ? r.actions.filter((a) => a.status === 'done').length : 0;
   const heard = useHeard(r ? occurrenceId : null, r?.suggestions);
+  const dna = useDecisions(occurrenceId, { records: r?.decisionRecords, drafts: r?.decisionDrafts });
+  const [rulesView, setRulesView] = useState(false);
+  const redo = () => void window.dex.request('meet.minutes.redo', { occurrenceId }).then(() => { toast('The office model is writing the minutes again'); setR((x) => (x ? { ...x, aiState: 'queued' } : x)); }).catch((e: Error) => toast(e.message, true));
 
   return createPortal(
     <div className="recap-scrim" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
@@ -97,7 +101,9 @@ export default function RecapSheet({ occurrenceId, users, meId, onClose, jump }:
 
               {r.minutes && (
                 <Section no="01" title="Minutes" meta={r.minutes.empty ? '' : `${r.minutes.topics.length || 1} ${r.minutes.topics.length === 1 ? 'topic' : 'topics'}`}>
-                  <MinutesView m={r.minutes} written={!!r.transcript?.total} />
+                  <MinutesView m={rulesView && r.minutesRules ? r.minutesRules : r.minutes} written={!!r.transcript?.total} aiState={r.aiState}
+                    onRules={r.minutesRules ? () => setRulesView(!rulesView) : undefined} showingRules={rulesView}
+                    onRedo={r.viewer.organiser || o.noteTakerId === meId ? redo : undefined} />
                 </Section>
               )}
 
@@ -152,8 +158,16 @@ export default function RecapSheet({ occurrenceId, users, meId, onClose, jump }:
                 </div>
               </Section>
 
-              <Section no="05" title="Decisions" meta={r.decisions.length ? `${r.decisions.length}` : ''}>
-                {!r.decisions.length && <p className="faint">No decisions were taken here.</p>}
+              <Section no="05" title="Decisions" meta={r.decisions.length + dna.records.length ? `${r.decisions.length + dna.records.length}` : ''}>
+                {!r.decisions.length && !dna.records.length && !dna.drafts.length && <p className="faint">No decisions were taken here.</p>}
+                {dna.records.length > 0 && <div className="dna-list">{dna.records.map((x) => <DecisionCard key={x.id} r={x} />)}</div>}
+                {r.viewer.member && dna.drafts.length > 0 && (
+                  <div className="recap-heard" aria-label="Decisions heard, not recorded yet">
+                    <span className="cap mono">DECISIONS HEARD · RECORD THEM FOR THE OFFICE REGISTER</span>
+                    {dna.drafts.map((d) => <DraftCard key={d.id} d={d} files={r.files} actions={r.actions.filter((a) => !a.carried)} people={r.attendance.map((p) => p.name)} />)}
+                  </div>
+                )}
+                <button className="link sm" onClick={() => openRegister()}>The office's decision register</button>
                 {r.decisions.map((d) => (
                   <div key={d.messageId} className="recap-decision">
                     <Icon name="decision" size={15} /><b translate="no">{d.question}</b>
@@ -215,7 +229,7 @@ export default function RecapSheet({ occurrenceId, users, meId, onClose, jump }:
 
               {r.transcript && (
                 <Section no="11" title="Transcript" meta={r.transcript.total === 1 ? '1 line' : `${r.transcript.total} lines`}>
-                  <TranscriptView r={r} meId={meId} />
+                  <TranscriptView r={r} meId={meId} keeper={r.viewer.organiser || o.noteTakerId === meId} onDeleted={() => { toast('Deleted. The minutes are being written again.'); setTimeout(load, 800); }} />
                 </Section>
               )}
             </div>
