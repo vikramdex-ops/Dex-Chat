@@ -27,7 +27,7 @@ END;
 `;
 
 /** Meaning: a line or decision this close to the question (cosine) counts even when its words differ. */
-const NEAR = 0.62;
+const NEAR = 0.52;
 
 export interface GraphDeps {
   db: DatabaseSync;

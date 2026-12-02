@@ -75,3 +75,23 @@ test('decision numbers, implementation and subjects', () => {
   const a = 'Submit FST isometrics through the client portal with a transmittal';
   assert.ok(subjectScore(a, 'FST isometric submission goes through the portal', df, 10) > subjectScore(a, 'Cooling water header to 10 inch', df, 10));
 });
+
+test('AI minutes: a "no" about one thing does not unsettle another decision, or the speaker\'s own counter-proposal', () => {
+  const ls: AiLine[] = [
+    ['Ravi Kumar', 'I think we should go from 8 inch to 10 inch schedule 40 on the header.'],
+    ['Priya Raman', 'Agreed, we change the cooling water header to 10 inch schedule 40.'],
+    ['Ravi Kumar', 'Should we put the new fire water line on the north rack second tier?'],
+    ['Priya Raman', 'No, the north rack is reserved for future expansion. Let us keep fire water on the south rack.'],
+    ['Ravi Kumar', 'Okay, south rack then.'],
+  ].map(([speaker, text], i) => ({ n: i + 1, at: t0 + i * 8000, speaker, userId: `u${i}`, text }));
+  const ppl = [{ id: 'r', name: 'Ravi Kumar' }, { id: 'p', name: 'Priya Raman' }];
+  const m = checkAiDraft([{ overview: '', summary: [], topics: [], actions: [], open_questions: [], decisions: [
+    { decision: 'Change the cooling water header to 10 inch schedule 40', status: 'approved', proposed_by: 'Ravi Kumar', approved_by: 'Priya Raman', line: 2 },
+    { decision: 'Keep the fire water line on the south rack', status: 'approved', proposed_by: 'Priya Raman', approved_by: 'Ravi Kumar', line: 4 },
+    { decision: 'Put the fire water line on the north rack second tier', status: 'approved', proposed_by: 'Ravi Kumar', approved_by: 'Priya Raman', line: 3 },
+  ] }], { lines: ls, people: ppl, today: '2026-12-02' }, meta);
+  const st = Object.fromEntries(m.decisions.map((d) => [d.text.split(' ').slice(0, 3).join(' '), d.status]));
+  assert.equal(st['Change the cooling'], 'approved');
+  assert.equal(st['Keep the fire'], 'approved', 'her own "No, … let us keep" approves her proposal');
+  assert.equal(st['Put the fire'], 'deferred', 'the north rack was turned down: never shown as approved');
+});

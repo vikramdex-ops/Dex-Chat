@@ -190,6 +190,8 @@ async function samplesOf(url: string): Promise<Float32Array> {
  * speaker pauses, the same way a live voice is; kept for the session so it is written once.
  */
 export async function transcribeFile(key: string, url: string, onLine?: (l: { at: number; text: string }) => void): Promise<Array<{ at: number; text: string }>> {
+  // written again when another speech model is chosen (Hex's Labs: keep recordings, write them again)
+  key = `${speechStateNow()?.model ?? ""}:${key}`;
   const cached = fileTexts.get(key);
   if (cached !== undefined) return JSON.parse(cached) as Array<{ at: number; text: string }>;
   await window.dex.speech!.ensure();

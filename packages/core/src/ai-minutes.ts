@@ -114,6 +114,22 @@ export function checkAiDraft(drafts: AiDraft[], ctx: CheckContext, meta: { model
   const decisions: MinutesPoint[] = [];
   const actions: MinutesAction[] = [];
   const questions: MinutesPoint[] = [];
+  // each "no" goes to the one proposal it is about: one just before it, not the speaker's own, with the most words in common
+  const vetoed = new Set<AiDraft['decisions'][number]>();
+  const all = drafts.flatMap((d) => d.decisions ?? []);
+  for (const l of ctx.lines) {
+    if (!STRONG_NO.test(l.text)) continue;
+    const said = new Set(subjectWords(l.text));
+    let best: AiDraft['decisions'][number] | null = null, bestN = 0;
+    for (const x of all) {
+      if (l.n < x.line - 1 || l.n > x.line + 3) continue;
+      const by = x.proposed_by ? findPerson(x.proposed_by, ctx.people)?.name ?? x.proposed_by : null;
+      if (by && (findPerson(l.speaker, ctx.people)?.name ?? l.speaker) === by) continue;
+      const n = subjectWords(x.decision).filter((w) => said.has(w)).length;
+      if (n > bestN) { bestN = n; best = x; }
+    }
+    if (best) vetoed.add(best);
+  }
   for (const d of drafts) {
     for (const s of d.summary ?? []) { const p = pt(s); if (p && !summary.some((x) => same(x.text, p.text))) summary.push(p); }
     for (const t of d.topics ?? []) {
@@ -134,7 +150,8 @@ export function checkAiDraft(drafts: AiDraft[], ctx: CheckContext, meta: { model
       let status = x.status;
       if (status === 'approved' && !around.some((a) => APPROVE.test(a.text))) status = 'deferred';
       // someone said no to it: never shown as approved; a person decides
-      if (status === 'approved' && around.some((a) => a.n > x.line - 2 && STRONG_NO.test(a.text))) status = 'deferred';
+      // someone said no to it: never shown as approved; a person decides
+      if (status === 'approved' && vetoed.has(x)) status = 'deferred';
       if (status === 'rejected' && !around.some((a) => REJECT.test(a.text))) status = 'deferred';
       if (decisions.some((y) => same(y.text, x.decision))) continue;
       decisions.push({ text: x.decision.trim(), at: l!.at, by: l!.speaker, status, proposedBy: proposed, approvedBy: status === 'deferred' ? null : approved });

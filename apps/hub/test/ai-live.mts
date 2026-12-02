@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { CalEvent, MeetRecap, MeetingInfo, RoomInfo } from '@dex/core';
-import { LLM_MODELS } from '../src/llm.ts';
+import { EMBED_MODELS, LLM_MODELS } from '../src/llm.ts';
 import { cleanups, me, office } from './office.ts';
 
 const gguf = process.env.DEX_AI_GGUF!;
@@ -20,6 +20,8 @@ const { priya, ravi, owner, dir } = o;
 fs.mkdirSync(path.join(dir, 'models'), { recursive: true });
 fs.linkSync(gguf, path.join(dir, 'models', m.file));
 fs.writeFileSync(path.join(dir, 'models', `${m.file}.ok`), m.sha256);
+const embed = process.env.DEX_EMBED_GGUF;
+if (embed) { const e = EMBED_MODELS[0]; fs.linkSync(embed, path.join(dir, 'models', e.file)); fs.writeFileSync(path.join(dir, 'models', `${e.file}.ok`), e.sha256); }
 await owner.request('admin.policy.set', { aiModel: id, aiMinutes: true });
 const st = await owner.request('admin.ai.get', {});
 assert.equal(st.ready, true, JSON.stringify(st));
@@ -58,7 +60,17 @@ for (let i = 0; i < 1800; i++) {
 }
 console.log('AI STATE', r!.aiState, 'after', Math.round((Date.now() - began) / 1000), 's');
 console.log('MINUTES', JSON.stringify(r!.minutes, (k, v) => (k === 'at' || k === 'from' || k === 'to' ? undefined : v), 1));
+if (embed) {
+  const t1 = Date.now();
+  let n = 0;
+  for (let i = 0; i < 20; i++) { const k = await o.hub.graph.indexSome(); n += k; if (!k) break; }
+  console.log('INDEXED', n, 'in', Date.now() - t1, 'ms');
+  const g = await ravi.request('graph.ask', { q: 'pipe sizes for the pumps' });
+  console.log('MEANING', JSON.stringify(g.meetings.map((m) => m.hits.map((h) => h.text))));
+}
+for (let i = 0; i < 120 && !(r!.decisionDrafts?.length); i++) { await new Promise((res) => setTimeout(res, 1000)); r = await priya.request('meet.recap', { occurrenceId: room.occurrenceId! }) as MeetRecap; }
+console.log('VECTORS', (o.hub.store.db.prepare('SELECT kind, COUNT(*) AS n FROM graph_vec GROUP BY kind').all() as Array<{ kind: string; n: number }>).map((x) => `${x.kind}:${x.n}`).join(' '));
+console.log('DECISIONS', JSON.stringify(r!.minutes?.decisions.map((d) => [d.text, d.status, d.proposedBy, d.approvedBy])));
 console.log('DRAFTS', JSON.stringify(r!.decisionDrafts?.map((d) => ({ s: d.statement, st: d.status, p: d.proposedBy?.name, a: d.approvedBy?.name })), null, 1));
 for (const c of cleanups.splice(0)) await c();
-await o.hub.stop();
 process.exit(0);
