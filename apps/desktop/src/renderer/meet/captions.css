@@ -1,0 +1,15 @@
+/* captions at the foot of the stage, and chapters so far: only on the PC that turned them on */
+.cc-layer { position: absolute; inset: auto 16px 56px 16px; z-index: 5; display: grid; justify-items: center; gap: 8px; pointer-events: none; }
+.cc-strip { display: grid; gap: 4px; max-width: min(860px, 100%); }
+.cc-line { margin: 0; padding: 6px 12px; background: rgba(12, 24, 26, .82); color: #f3f7f7; font-size: 16px; line-height: 1.4; border-left: 3px solid var(--accent); opacity: calc(1 - var(--age, 0) * .55); animation: cc-in .22s cubic-bezier(.30,.40,.15,1) both; overflow-wrap: anywhere; }
+.cc-line b { color: #9fd9de; font-weight: 600; margin-right: 6px; }
+.cc-chapters-btn { pointer-events: auto; justify-self: end; padding: 3px 8px; border: 1px solid var(--stroke-strong); background: var(--layer-solid); color: var(--text-2); font-size: 10.5px; cursor: pointer; }
+.cc-chapters-btn.on { color: var(--accent-ink); border-color: var(--accent); }
+.cc-chapters { pointer-events: auto; justify-self: end; width: min(340px, 100%); max-height: 260px; overflow: auto; padding: 8px 10px; background: var(--layer-solid); border: 1px solid var(--stroke-strong); border-top: 2px solid var(--accent); box-shadow: var(--shadow-2); }
+.cc-chapters .cap { color: var(--accent-ink); }
+.cc-chapters ol { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 6px; }
+.cc-chapters li { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; font-size: 12.5px; }
+.cc-chapters li .small { grid-column: 2; }
+@keyframes cc-in { from { opacity: 0; transform: translateY(4px); filter: blur(2px); } }
+@media (max-width: 640px) { .cc-layer { inset: auto 8px 48px 8px; } .cc-line { font-size: 14px; } }
+@media (prefers-reduced-motion: reduce) { .cc-line { animation: none; } }

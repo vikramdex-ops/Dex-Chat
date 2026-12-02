@@ -149,6 +149,19 @@ export class Rooms {
   /** People a host let in before the meeting's Room was open, by meeting ID: user ID to when. */
   private readonly preAdmitted = new Map<string, Map<string, number>>();
   private readonly limits = new Limiter();
+  /** Devices with captions on, by main Room. */
+  private readonly captionsOn = new Map<string, Set<string>>();
+
+  /** A line was written in a Room: the devices there with captions on get it. */
+  caption(roomId: string, line: unknown): void {
+    const r = this.rooms.get(roomId);
+    if (!r) return;
+    const main = this.breakouts.main(r);
+    const set = this.captionsOn.get(main.id);
+    if (!set?.size) return;
+    const here = new Set(this.breakouts.family(main).flatMap((x) => x.participants.map((p) => p.deviceId)));
+    for (const dev of [...set]) { if (here.has(dev)) this.host.deliverToDevice(dev, 'room.caption', { roomId: main.id, line }); else set.delete(dev); }
+  }
   readonly breakouts: Breakouts;
   /** "Give control": who uses the presenter's mouse and keyboard in each Room (meet-control.ts). */
   readonly control: MeetControl;
@@ -944,6 +957,14 @@ export class Rooms {
       }
 
       // ------------------------------------------------------------ what was said aloud
+      case 'room.captions': {
+        const r = this.mine(d.roomId, me, deviceId);
+        const main = this.breakouts.main(r);
+        const set = this.captionsOn.get(main.id) ?? new Set<string>();
+        if (d.on === true && this.transcribes(r)) set.add(deviceId); else set.delete(deviceId);
+        if (set.size) this.captionsOn.set(main.id, set); else this.captionsOn.delete(main.id);
+        return { ok: true };
+      }
       case 'room.heard': {
         const r = this.mine(d.roomId, me, deviceId);
         const main = this.breakouts.main(r);

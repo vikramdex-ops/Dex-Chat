@@ -98,6 +98,7 @@ export class MeetTranscripts {
       const id = ulid();
       insert.run(id, occId, occ.convId, roomId, who.userId, name, isWebGuest(who.userId) ? 1 : 0, at, endAt, text, myDevice, t);
       saved++;
+      try { this.onSaved?.(roomId, this.lineView(this.db.prepare('SELECT * FROM meet_transcript WHERE id = ?').get(id) as unknown as LineRow)); } catch { /* captions only */ }
       this.suggest(occ, { id, user_id: who.userId, name, at, text }, people, notify);
     }
     return saved;
@@ -120,6 +121,9 @@ export class MeetTranscripts {
     }
     return null;
   }
+
+  /** A line was kept (live captions: hub.ts sends it to the devices that asked). */
+  onSaved?: (roomId: string, line: TranscriptLine) => void;
 
   people(occId: string): NibPerson[] {
     const guests = this.db.prepare('SELECT DISTINCT user_id, name FROM meet_transcript WHERE occ_id = ? AND guest = 1').all(occId) as Array<{ user_id: string; name: string }>;

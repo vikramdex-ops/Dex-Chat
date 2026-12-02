@@ -867,3 +867,7 @@ Delivered December 2026 (`core/graph.ts`, `apps/hub/src/office-graph.ts`, `meet/
 - With the office model on, "Write me an answer" writes a short answer from the sources found; every point must cite numbered sources whose words carry it, or it is left out (and counted).
 - It opens from the Meet lens (Office memory), a recap (Office memory) and a decision's page (Everything on this subject).
 - Words and meaning: a full-text index finds the words (stems, codes and numbers count); with the office model on, an embedding model on the same engine (nomic-embed-text v1.5, 146 MB, Apache-2.0) also finds lines and decisions that mean the subject in other words (cosine 0.52 or closer: measured answers scored 0.53 to 0.69, unrelated lines 0.49 and below). Lines and decisions are indexed a batch a minute in the background.
+
+## Captions and live chapters
+
+Delivered December 2026 (`meet/Captions.tsx`; the hub's `room.captions` and `room.caption`). Each person can turn on Captions on the stage, for their own PC only: the meeting's lines appear at the foot of the stage as the PCs write them (the latest line of each person speaking), and Chapters lists the subjects the meeting has moved through so far, from the minutes' own topic rules (what was said before captions were turned on is read from the transcript). It is remembered on that PC and starts off. Nobody else's screen changes, and the hub sends lines only to devices that asked. Speech models still download straight to each PC; a copy on the hub is for later, if an office needs it.

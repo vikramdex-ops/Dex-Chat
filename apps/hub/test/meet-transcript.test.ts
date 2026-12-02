@@ -98,3 +98,23 @@ test('two people in one cabin: the same words at the same moment are kept once, 
   assert.deepEqual(lines.map((l) => l.userId), [me(priya), me(ravi)], JSON.stringify(lines.map((l) => [l.name, l.text])));
   assert.match(lines[0].text, /new pumps/);
 });
+
+test('captions: only a device that turned them on gets the lines as they are written', async () => {
+  const { priya, ravi } = await office();
+  const start = Date.now() + 10 * 60_000;
+  const ev = await priya.request('cal.create', { title: 'Captions', startAt: start, endAt: start + HOUR, attendees: [me(ravi)], online: true }) as CalEvent;
+  const m = await priya.request('meet.event', { eventId: ev.id }) as MeetingInfo;
+  const room = (await priya.request('meet.join', { id: m.id }) as { room: RoomInfo }).room;
+  await ravi.request('meet.join', { id: m.id });
+  await ravi.request('room.captions', { roomId: room.id, on: true });
+  let priyaGot = 0;
+  priya.on('event', (name: string) => { if (name === 'room.caption') priyaGot++; });
+  const got = nextEvent<{ roomId: string; line: { text: string; name: string } }>(ravi, 'room.caption');
+  await priya.request('room.heard', { roomId: room.id, lines: [{ at: Date.now() - 4000, endAt: Date.now(), text: 'The header is undersized for the new pumps.' }] });
+  const c = await got;
+  assert.equal(c.line.text, 'The header is undersized for the new pumps.');
+  assert.equal(c.roomId, room.id);
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(priyaGot, 0, 'captions off: nothing arrives');
+  await ravi.request('room.captions', { roomId: room.id, on: false });
+});

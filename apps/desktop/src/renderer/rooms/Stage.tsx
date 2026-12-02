@@ -28,6 +28,7 @@ import { LobbySheet } from '../meet/Lobby.tsx';
 import { HostExtras, SoundMenu, useRoomUsers } from '../meet/RoomExtras.tsx';
 import { BreakoutBanner } from '../meet/Breakouts.tsx';
 import { MeetingAids } from '../meet/Capture.tsx';
+import { CaptionsLayer, setCaptions, useCaptionsOn } from '../meet/Captions.tsx';
 import { useNoise } from './noise.ts';
 import { useMeetingTranscript } from '../speech/meeting.ts';
 import { RoomPointers } from '../pointers/surfaces.tsx';
@@ -208,6 +209,7 @@ function RoomSheet({ users: officeUsers, title, onOpenConversation, meDevice, me
   // browser guests have no office account: their names come with the Room
   const users = useRoomUsers(officeUsers, room);
   const noiseOn = useNoise().on;
+  const captionsOn = useCaptionsOn();
   const screen = useCall((s) => s.screen);
   const muted = useCall((s) => s.muted);
   const camera = useCall((s) => s.camera);
@@ -389,6 +391,7 @@ function RoomSheet({ users: officeUsers, title, onOpenConversation, meDevice, me
           {isHost && <LobbyStrip room={room} nameOf={nameOf} isGuest={isWebGuest} run={run} />}
           {tab !== 'chat' && <ChatPeek onOpen={() => setTab('chat')} />}
           {room.occurrenceId && <MeetingAids room={room} meId={meId} meDevice={meDevice} users={users} onTab={(t) => setTab(t)} />}
+          {room.transcribe && <CaptionsLayer room={room} />}
           {room.meetingKind === 'webinar' && <Suspense fallback={null}><WebinarBar room={room} meId={meId} meDevice={meDevice} users={users} /></Suspense>}
           {heldByOthers && (
             <div className="room-held-by-others" role="status">
@@ -508,6 +511,11 @@ function RoomSheet({ users: officeUsers, title, onOpenConversation, meDevice, me
                 <button className="held-btn" disabled={otherHeld} onClick={() => run(hold())}
                   title={otherHeld ? 'Another call is on hold: resume or end it first' : 'Put the call on hold: your seat is kept, your mic, camera and screen stop, and you hear nothing until you resume'}>
                   <Icon name="hold" size={18} /><span>Hold</span>
+                </button>
+              )}
+              {room.transcribe && (
+                <button className={captionsOn ? 'on' : ''} aria-pressed={captionsOn} onClick={() => setCaptions(!captionsOn)} title={captionsOn ? 'Hide captions (only on this PC)' : 'Captions and chapters as the meeting goes (only on this PC)'}>
+                  <Icon name="textsize" size={18} /><span>{captionsOn ? 'Captions on' : 'Captions'}</span>
                 </button>
               )}
               {/* the sound menu: a small tab on the mic's cell (kept last, so the grid's cells stay as they are) */}

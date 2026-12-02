@@ -136,6 +136,8 @@ declare module './protocol.ts' {
     vocabulary?: string[];
   }
   interface Ops {
+    /** Captions on this device: the Room's lines as they are written reach it (room.caption). Nobody else sees a change. */
+    'room.captions': { req: { roomId: string; on: boolean }; res: { ok: true } };
     /** Lines heard in a Room: this device's own person, or (the scribe) people with no desktop app. */
     'room.heard': { req: { roomId: string; lines: HeardLine[] }; res: { ok: true; saved: number } };
     /** A page of an occurrence's transcript (search by words or speaker). */
@@ -152,6 +154,8 @@ declare module './protocol.ts' {
     'speech.vocabulary': { req: Record<string, never>; res: { words: string[] } };
   }
   interface Events {
+    /** To a device with captions on: a line was written. */
+    'room.caption': { roomId: string; line: TranscriptLine };
     /** To the host, co-hosts and note-taker in the Room: an action point was heard. */
     'meet.suggestion': SpokenSuggestion;
     /** A suggestion was logged or dismissed (the others' cards go). */

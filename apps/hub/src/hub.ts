@@ -753,6 +753,7 @@ export class Hub {
       model: () => this.policies.get().aiModel ?? DEFAULT_LLM,
     });
     this.meetThreads.onEnded = (occId) => this.meetAi.queue(occId);
+    this.transcripts.onSaved = (roomId, line) => this.rooms.caption(roomId, line);
     this.transcripts.onLinesDeleted = (occId) => { if (this.meetThreads.occurrence(occId)?.state === 'ended') this.meetAi.queue(occId); };
     this.meetings.occurrenceOf = (roomId) => this.meetThreads.occurrenceOf(roomId);
     this.nib.onMeetingItem = (itemId, status, by) => this.meetThreads.nibChanged(itemId, status, by);
