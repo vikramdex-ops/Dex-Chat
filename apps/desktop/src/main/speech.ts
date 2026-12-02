@@ -49,7 +49,7 @@ export class Speech {
 
   state(): SpeechState {
     const installed = SPEECH_MODELS.filter((m) => (m.bundled && bundledDir()) || this.saved.installed.includes(m.id)).map((m) => m.id);
-    return { model: this.saved.model, installed, downloading: this.downloading, ready: this.loaded === this.saved.model, error: this.error, vocabulary: this.saved.vocabulary, language: this.saved.language };
+    return { model: this.saved.model, installed, downloading: this.downloading, ready: this.loaded === this.saved.model, loading: !!this.loading && !this.downloading, error: this.error, vocabulary: this.saved.vocabulary, language: this.saved.language };
   }
 
   private save(): void {
@@ -101,6 +101,7 @@ export class Speech {
     const m = speechModel(this.saved.model);
     if (this.loaded === m.id) return Promise.resolve();
     this.loading ??= (async () => {
+      queueMicrotask(() => this.emit());
       const needsDownload = !this.state().installed.includes(m.id);
       if (needsDownload) { this.downloading = { id: m.id, received: 0, total: m.sizeMb * 1e6 }; this.emit(); }
       try {

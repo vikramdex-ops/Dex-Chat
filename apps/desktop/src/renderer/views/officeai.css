@@ -1,0 +1,24 @@
+/* the office language model in the Control room: cards to choose from, steps that tick off */
+.oai-models { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; padding: 4px 16px 14px; }
+.oai-card { display: grid; gap: 4px; align-content: start; padding: 12px 14px; text-align: left; background: var(--layer-solid); color: var(--text); border: 1px solid var(--stroke); border-radius: 6px; font: inherit; font-size: 13px; cursor: pointer; transition: border-color .15s, background .2s, transform .2s cubic-bezier(.30,.40,.15,1); }
+.oai-card:hover { border-color: var(--stroke-strong); transform: translateY(-1px); }
+.oai-card.sel { border-color: var(--accent); background: var(--layer-alt, rgba(28, 118, 128, .07)); box-shadow: inset 0 0 0 1px var(--accent); }
+.oai-card b { font-size: 14px; }
+.oai-tag { min-height: 15px; font-size: 11.5px; color: var(--accent-ink); }
+.oai-meta { font-size: 11px; color: var(--text-3); }
+.oai-found { margin-top: 4px; font-weight: 600; font-size: 12.5px; line-height: 1.4; }
+.oai-note { font-size: 12px; line-height: 1.4; }
+.oai-steps { list-style: none; margin: 0; padding: 4px 16px 8px; display: grid; gap: 0; }
+.oai-step { display: grid; grid-template-columns: 22px 1fr auto; gap: 10px; align-items: start; padding: 10px 0; border-top: 1px solid var(--stroke); font-size: 13px; }
+.oai-mark { width: 18px; height: 18px; margin-top: 1px; display: grid; place-items: center; border: 1.5px solid var(--stroke-strong); border-radius: 50%; color: var(--on-accent, #fff); transition: background .2s, border-color .2s; }
+.oai-step.done .oai-mark { background: var(--accent); border-color: var(--accent); animation: oai-pop .26s cubic-bezier(.30,.40,.15,1); }
+.oai-step.busy .oai-mark { border-color: var(--accent); border-top-color: transparent; animation: oai-spin 1s linear infinite; }
+.oai-step-text { display: grid; gap: 2px; }
+.oai-bar { display: block; height: 4px; margin-top: 6px; background: var(--stroke); overflow: hidden; }
+.oai-bar i { display: block; height: 100%; background: var(--accent); transition: width .4s cubic-bezier(.30,.40,.15,1); }
+.oai-pct { font-size: 12px; padding-top: 2px; }
+.oai-act { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 4px 16px 14px; }
+.oai-problem { margin: 0 16px 12px; font-size: 12.5px; color: #b3472f; }
+@keyframes oai-pop { 0% { transform: scale(.6); } 70% { transform: scale(1.12); } 100% { transform: none; } }
+@keyframes oai-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .oai-card, .oai-step.done .oai-mark, .oai-step.busy .oai-mark, .oai-bar i { animation: none; transition: none; } }

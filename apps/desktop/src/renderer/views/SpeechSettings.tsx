@@ -2,12 +2,10 @@
 // dictation), chosen the way you compare drawings: three side by side, more behind a row. Speeds
 // are measured on an office PC; the one in use ships with the app, the others download once.
 import { useState } from 'react';
-import { DEFAULT_SPEECH_MODEL, SPEECH_MODELS, sizeLabel, waitLabel } from '../../shared/speech-models.ts';
-import type { SpeechModel } from '../../shared/speech-models.ts';
-import { Dialog, Icon, useToast } from '../ui.tsx';
+import { DEFAULT_SPEECH_MODEL, SPEECH_MODELS } from '../../shared/speech-models.ts';
+import { Icon, Toggle, useToast } from '../ui.tsx';
 import { dictationPrefs, setDictationPref, speechAvailable, useSpeechState } from '../speech/engine.ts';
-import { Toggle } from '../ui.tsx';
-import { confirmAction } from '../confirm.tsx';
+import { ModelChooser } from './SpeechModels.tsx';
 import { VocabFileButtons } from '../speech/vocabfile.tsx';
 
 const LANGS: Array<[string, string]> = [['', 'Detect'], ['en', 'English'], ['hi', 'Hindi'], ['ta', 'Tamil'], ['mr', 'Marathi'], ['te', 'Telugu'], ['kn', 'Kannada'], ['bn', 'Bengali'], ['gu', 'Gujarati'], ['ar', 'Arabic'], ['de', 'German'], ['fr', 'French'], ['es', 'Spanish']];
@@ -60,67 +58,6 @@ export function SpeechSettings() {
       <DictationPrefs />
       {choosing && <ModelChooser onClose={() => setChoosing(false)} />}
     </section>
-  );
-}
-
-function ModelChooser({ onClose }: { onClose: () => void }) {
-  const s = useSpeechState();
-  const toast = useToast();
-  const [more, setMore] = useState(false);
-  const list = more ? SPEECH_MODELS : SPEECH_MODELS.filter((m) => m.featured);
-  const installed = new Set(s?.installed ?? []);
-  const use = (m: SpeechModel) => {
-    void window.dex.speech!.choose(m.id).then(() => toast(`${m.name} is in use`)).catch((e: Error) => toast(e.message, true));
-  };
-  const remove = (m: SpeechModel) => void confirmAction({ title: `Remove ${m.name} from this PC? It can be downloaded again.`, confirm: 'Remove', danger: true }).then((ok) => {
-    if (ok) void window.dex.speech!.remove(m.id).catch((e: Error) => toast(e.message, true));
-  });
-  return (
-    <Dialog title="Speech model" onClose={onClose}>
-      <div className="speech-models" role="table" aria-label="Speech models" style={{ ["--cols" as string]: list.length }}>
-        <div role="row" className="sm-row sm-head">
-          <span role="columnheader" />
-          {list.map((m) => (
-            <span role="columnheader" key={m.id} className={m.id === s?.model ? 'in-use' : ''}>
-              {m.recommended ? <span className="sm-tag">Recommended</span> : m.multilingual ? <span className="sm-tag faint">Many languages</span> : <span className="sm-tag" />}
-              <b>{m.name}</b>
-              <span className="faint">{m.blurb}</span>
-            </span>
-          ))}
-        </div>
-        <Row label="Wait when you stop" list={list} cell={(m) => waitLabel(m.rtf)} />
-        <Row label="Speed (per second of speech)" list={list} cell={(m) => `${m.rtf.toFixed(2)} s`} />
-        <Row label="Languages" list={list} cell={(m) => m.languages} />
-        <Row label="Size" list={list} cell={(m) => (m.bundled ? `${sizeLabel(m.sizeMb)} · comes with the app` : sizeLabel(m.sizeMb))} />
-        <div role="row" className="sm-row">
-          <span role="rowheader" />
-          {list.map((m) => {
-            const dl = s?.downloading?.id === m.id ? s.downloading : null;
-            return (
-              <span role="cell" key={m.id} className={m.id === s?.model ? 'in-use' : ''}>
-                {m.id === s?.model && !dl ? <span className="sm-inuse"><i />{s?.ready ? 'In use' : 'Loading'}</span>
-                  : dl ? <span className="mono">{Math.round((dl.received / Math.max(1, dl.total)) * 100)}%</span>
-                  : installed.has(m.id) ? <button className="btn sm" onClick={() => use(m)}>Use</button>
-                  : <button className="btn sm" disabled={!!s?.downloading} onClick={() => use(m)}>Download {sizeLabel(m.sizeMb)}</button>}
-                {installed.has(m.id) && !m.bundled && m.id !== s?.model && <button className="link sm" onClick={() => remove(m)}>Remove</button>}
-              </span>
-            );
-          })}
-        </div>
-      </div>
-      <button className="link" style={{ marginTop: 10 }} onClick={() => setMore(!more)}>{more ? 'Fewer models' : `${SPEECH_MODELS.length - list.length} more models`}</button>
-      <p className="faint small" style={{ marginTop: 8 }}>Speeds were measured on an office PC's processor; a faster PC writes sooner. Downloads come once from Hugging Face and stay on this PC.</p>
-    </Dialog>
-  );
-}
-
-function Row({ label, list, cell }: { label: string; list: SpeechModel[]; cell: (m: SpeechModel) => string }) {
-  const s = useSpeechState();
-  return (
-    <div role="row" className="sm-row">
-      <span role="rowheader" className="faint">{label}</span>
-      {list.map((m) => <span role="cell" key={m.id} className={m.id === s?.model ? 'in-use' : ''}>{cell(m)}</span>)}
-    </div>
   );
 }
 

@@ -63,6 +63,8 @@ export interface SpeechState {
   downloading: { id: string; received: number; total: number } | null;
   /** The model is loaded and writes. */
   ready: boolean;
+  /** It is being loaded now (a model loads when first needed). */
+  loading?: boolean;
   error: string | null;
   /** The person's own words for the models (names, terms), besides the office's list. */
   vocabulary: string[];
