@@ -9,6 +9,8 @@
 // ("um", "umm", "uh", "uhh", "erm", "er", "ah") leave, with the comma or ellipsis that came with
 // them; a filler that began a sentence hands its capital to the next word.
 
+import { soundKey } from './vocab.ts';
+
 type Command = { kind: 'break'; text: string } | { kind: 'open' } | { kind: 'close' };
 const COMMANDS: Array<[string[], Command]> = [
   [['new', 'paragraph'], { kind: 'break', text: '\n\n' }],
@@ -146,4 +148,41 @@ export function removeFillers(text: string): string {
   }
   if (removed) trimEnd(out, [',']);
   return out.join('');
+}
+
+// ---------------------------------------------------------------- learning from corrections
+// (Hex's "learn from corrections"): what dictation typed and what was sent differ by a word
+// swapped for one that sounds alike ("Mira" → "Meera"): that pair is a correction. Only single
+// words, only sound-alikes (so a change of mind is not learnt), only words not everyone uses.
+
+const COMMON_WORD = /^(?:a|an|the|and|or|but|to|of|in|on|at|for|with|by|is|are|was|were|be|it|this|that|we|you|i|he|she|they|will|can|not|no|yes)$/i;
+function edit(a: string, b: string): number {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...new Array<number>(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return d[a.length][b.length];
+}
+
+/** Word pairs [heard, written] where the sent text corrects what dictation typed. */
+export function correctionsIn(dictated: string, sent: string): Array<[string, string]> {
+  const A = dictated.match(/[\p{L}\p{N}][\p{L}\p{N}'/-]*/gu) ?? [];
+  const B = sent.match(/[\p{L}\p{N}][\p{L}\p{N}'/-]*/gu) ?? [];
+  if (!A.length || !B.length || Math.abs(A.length - B.length) > 3) return [];
+  // longest common subsequence, then single words swapped between matching neighbours
+  const L = Array.from({ length: A.length + 1 }, () => new Array<number>(B.length + 1).fill(0));
+  for (let i = A.length - 1; i >= 0; i--) for (let j = B.length - 1; j >= 0; j--) L[i][j] = A[i].toLowerCase() === B[j].toLowerCase() ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+  const out: Array<[string, string]> = [];
+  let i = 0, j = 0;
+  while (i < A.length && j < B.length) {
+    if (A[i].toLowerCase() === B[j].toLowerCase()) { i++; j++; continue; }
+    const swap = L[i + 1][j + 1] === L[i][j] - 0 && (i + 1 >= A.length || j + 1 >= B.length || A[i + 1].toLowerCase() === B[j + 1].toLowerCase());
+    if (swap) {
+      const h = A[i], w = B[j];
+      const alike = soundKey(h) === soundKey(w) || edit(h.toLowerCase(), w.toLowerCase()) <= Math.max(1, Math.floor(w.length / 3));
+      if (alike && !COMMON_WORD.test(w) && w.length >= 3 && h.toLowerCase() !== w.toLowerCase()) out.push([h, w]);
+      i++; j++; continue;
+    }
+    if (L[i + 1][j] >= L[i][j + 1]) i++; else j++;
+  }
+  return out;
 }

@@ -9,6 +9,7 @@ export function DictateButton({ onText, disabled }: { onText: (text: string) => 
   const [on, setOn] = useState<'off' | 'starting' | 'on'>('off');
   const [hearing, setHearing] = useState(false);
   const [level, setLevel] = useState(0);
+  const [partial, setPartial] = useState('');
   const stopper = useRef<(() => Promise<void>) | null>(null);
   const textRef = useRef(onText);
   textRef.current = onText;
@@ -24,7 +25,7 @@ export function DictateButton({ onText, disabled }: { onText: (text: string) => 
       await window.dex.speech!.ensure();
       // a failure says why, once, instead of words silently not arriving (Hex's Labs: failure notices)
       let told = false;
-      stopper.current = await dictate((t) => textRef.current(t), setHearing, (m) => { if (!told) { told = true; toast(`Dictation could not write that down: ${m}`, true); } }, setLevel);
+      stopper.current = await dictate((t) => textRef.current(t), setHearing, (m) => { if (!told) { told = true; toast(`Dictation could not write that down: ${m}`, true); } }, setLevel, setPartial);
       setOn('on');
     } catch (e) { setOn('off'); toast(`Dictation could not start: ${(e as Error).message}`, true); }
   };
@@ -45,6 +46,7 @@ export function DictateButton({ onText, disabled }: { onText: (text: string) => 
         <span className="dictate-pill" aria-live="polite" style={{ ['--lv' as string]: level }}>
           <span className="dictate-meter" aria-hidden="true"><i /><i /><i /></span>
           <span>{hearing ? 'Writing…' : 'Listening'}</span>
+          {partial && <span className="dictate-live" translate="no">{partial.length > 60 ? `…${partial.slice(-60)}` : partial}</span>}
         </span>
       )}
     </button>

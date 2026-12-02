@@ -1518,12 +1518,13 @@ kbd { display: inline-grid; place-items: center; min-width: 24px; height: 22px; 
 .icon-btn.dictate.on { width: auto; padding: 0 8px; gap: 6px; display: inline-flex; align-items: center; }
 /* the listening pill grows out of the mic (Hex's morph: 0.30 s, a little bounce) */
 .dictate-pill { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; white-space: nowrap; animation: dictate-grow .3s cubic-bezier(.30,.40,.15,1) both; }
+.dictate-live { max-width: 260px; overflow: hidden; text-overflow: ellipsis; color: var(--text-3); font-style: italic; }
 .dictate-meter { display: inline-flex; align-items: center; gap: 2px; height: 14px; }
 .dictate-meter i { width: 3px; border-radius: 1px; background: currentColor; height: calc(3px + var(--lv, 0) * 11px); transition: height .08s linear; }
 .dictate-meter i:nth-child(2) { height: calc(3px + var(--lv, 0) * 11px * .7 + 2px); }
 .dictate-meter i:nth-child(3) { height: calc(3px + var(--lv, 0) * 11px * .5); }
 .icon-btn.dictate.hearing .dictate-pill span:last-child { background: linear-gradient(90deg, currentColor 40%, transparent 50%, currentColor 60%) 0 0 / 300% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: dictate-band 1.2s linear infinite; }
-@keyframes dictate-grow { from { opacity: 0; transform: scale(.9); filter: blur(3px); max-width: 0; } to { opacity: 1; transform: none; filter: none; max-width: 160px; } }
+@keyframes dictate-grow { from { opacity: 0; transform: scale(.9); filter: blur(3px); max-width: 0; } to { opacity: 1; transform: none; filter: none; max-width: 420px; } }
 @keyframes dictate-band { to { background-position: -300% 0; } }
 @keyframes dictate-pulse { 50% { opacity: .55; } }
 @media (prefers-reduced-motion: reduce) { .icon-btn.dictate.hearing, .dictate-pill, .icon-btn.dictate.hearing .dictate-pill span:last-child { animation: none; } .icon-btn.dictate.hearing .dictate-pill span:last-child { color: inherit; background: none; } .dictate-meter i { transition: none; } }

@@ -3,7 +3,7 @@
 // main). The vocabulary (the office's list, this person's own words, and colleagues' names) puts
 // names the way the office writes them.
 import { useSyncExternalStore } from 'react';
-import { applyVocab, prepareVocab, removeFillers, spokenFormatting } from '@dex/core';
+import { applyVocab, correctionsIn, prepareVocab, removeFillers, spokenFormatting } from '@dex/core';
 import type { Vocab } from '@dex/core';
 import type { SpeechState } from '../../shared/speech-models.ts';
 import { Segmenter, worthKeeping } from './segment.ts';
@@ -69,7 +69,7 @@ async function context(): Promise<AudioContext> {
   return ctx;
 }
 
-export interface Tap { stop(): void }
+export interface Tap { stop(): void; /** What is being said now, so far. */ peek?(): Float32Array | null }
 
 /**
  * Follow a voice and hand each stretch of speech to `onStretch`. The track's own state is
@@ -99,7 +99,7 @@ export async function tapVoice(track: MediaStreamTrack, onStretch: (s: Stretch) 
     if (--taps === 0) { const old = ctx; ctx = null; workletReady = null; sink = null; void old?.close().catch(() => {}); }
   };
   track.addEventListener('ended', stop);
-  return { stop };
+  return { stop, peek: () => seg.open() };
 }
 
 // ------------------------------------------------------------------ dictation clean-up (Hex's Labs: spoken formatting, filler words)
@@ -117,7 +117,7 @@ export function tidyDictation(text: string): string {
 }
 
 /** Record from the microphone until stopped (dictation, the composer's mic button). */
-export async function dictate(onText: (text: string) => void, onLevel?: (on: boolean) => void, onError?: (message: string) => void, onMeter?: (level: number) => void): Promise<() => Promise<void>> {
+export async function dictate(onText: (text: string) => void, onLevel?: (on: boolean) => void, onError?: (message: string) => void, onMeter?: (level: number) => void, onPartial?: (text: string) => void): Promise<() => Promise<void>> {
   // Hex's meter auto-levels: fast attack, slow release, so a quiet voice still moves it
   let peak = 0.02;
   const meter = (rms: number) => { peak = Math.max(rms, peak * 0.97, 0.02); onMeter?.(Math.sqrt(Math.min(1, rms / peak))); };
@@ -127,9 +127,45 @@ export async function dictate(onText: (text: string) => void, onLevel?: (on: boo
   const v = await vocabulary([]);
   const tap = await tapVoice(track, (s) => {
     onLevel?.(true);
-    pending = pending.then(async () => { const t = await transcribe(s, v).catch((e: Error) => { onError?.(e.message); return ''; }); if (t) onText(tidyDictation(t)); onLevel?.(false); });
+    pending = pending.then(async () => { const t = await transcribe(s, v).catch((e: Error) => { onError?.(e.message); return ''; }); onPartial?.(''); if (t) onText(tidyDictation(t)); onLevel?.(false); });
   }, meter);
-  return async () => { tap.stop(); for (const t of mic.getTracks()) t.stop(); await pending; };
+  // live text (Hex's Labs): the words so far, written again about once a second while someone speaks
+  let peeking = false;
+  const live = onPartial ? setInterval(() => {
+    const pcm = tap.peek?.();
+    if (peeking || !pcm || pcm.length < 16000) return;
+    peeking = true;
+    void window.dex.speech!.transcribe(pcm).then((t) => { if (tap.peek?.()) onPartial(applyVocab(t, v)); }).catch(() => {}).finally(() => { peeking = false; });
+  }, 1000) : null;
+  return async () => { if (live) clearInterval(live); onPartial?.(''); tap.stop(); for (const t of mic.getTracks()) t.stop(); await pending; };
+}
+
+// ------------------------------------------------------------------ learning from corrections (Hex's Labs)
+/** What dictation typed into a composer, until it is sent. */
+const dictated = new Map<string, string>();
+export function noteDictated(key: string, text: string): void { dictated.set(key, `${dictated.get(key) ?? ''} ${text}`.trim().slice(-4000)); }
+/**
+ * A message is sent: a word dictation wrote that the sender swapped for one that sounds alike is a
+ * correction; the second time the same one is made, the written word joins their vocabulary.
+ */
+export function learnFromSent(key: string, sent: string): void {
+  const said = dictated.get(key);
+  dictated.delete(key);
+  if (!said || !window.dex.speech) return;
+  const pairs = correctionsIn(said, sent);
+  if (!pairs.length) return;
+  let seen: Record<string, number> = {};
+  try { seen = JSON.parse(localStorage.getItem('dex.speech.learn') ?? '{}') as Record<string, number>; } catch { seen = {}; }
+  const learn: string[] = [];
+  for (const [h, w] of pairs) {
+    const k = `${h.toLowerCase()}→${w}`;
+    seen[k] = (seen[k] ?? 0) + 1;
+    if (seen[k] === 2) learn.push(w);
+  }
+  try { localStorage.setItem('dex.speech.learn', JSON.stringify(Object.fromEntries(Object.entries(seen).slice(-512)))); } catch { /* this session only */ }
+  const mine = speechStateNow()?.vocabulary ?? [];
+  const add = learn.filter((w) => !mine.includes(w));
+  if (add.length) void window.dex.speech.setWords([...mine, ...add], null).catch(() => {});
 }
 
 // ------------------------------------------------------------------ recordings and voice notes

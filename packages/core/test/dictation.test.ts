@@ -29,3 +29,11 @@ test('filler words', () => {
   for (const [a, b] of cases) assert.equal(removeFillers(a), b, a);
   for (const t of ['umbrella ahead error', 'Uhura said uh-huh', 'ER is open']) assert.equal(removeFillers(t), t);
 });
+
+test('learning from corrections: sound-alike single words only', async () => {
+  const { correctionsIn } = await import('../src/dictation.ts');
+  assert.deepEqual(correctionsIn('Mira will check the nozzle loads', 'Meera will check the nozzle loads'), [['Mira', 'Meera']]);
+  assert.deepEqual(correctionsIn('send it to fst p12513 today', 'send it to FST/P12513 today').length, 0, 'two words into one is not learnt');
+  assert.deepEqual(correctionsIn('Ravi will send it Monday', 'Ravi will send it Friday'), [], 'a change of mind is not a correction');
+  assert.deepEqual(correctionsIn('the cooling water header', 'the cooling water header is fine'), []);
+});

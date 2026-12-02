@@ -65,6 +65,14 @@ export class Segmenter {
     return null;
   }
 
+  /** What is being said now, so far (live text while dictating), or null between sentences. */
+  open(): Float32Array | null {
+    if (!this.speaking || !this.parts.length) return null;
+    const pcm = new Float32Array(this.parts.length * 1600);
+    this.parts.forEach((p, i) => pcm.set(p.x, i * 1600));
+    return pcm;
+  }
+
   /** The voice stopped (left, muted for good, the meeting ended): what was being said, if anything. */
   flush(at: number): Stretch | null {
     return this.speaking ? this.finish(at, this.parts.length) : null;
