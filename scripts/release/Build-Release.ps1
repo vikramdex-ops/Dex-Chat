@@ -58,7 +58,10 @@ if ($android) {
   $jdk = $null
   foreach ($c in @($env:JAVA_HOME, (Join-Path $env:USERPROFILE 'scoop\apps\temurin21-jdk\current')) + @(Get-ChildItem 'C:\Program Files\Eclipse Adoptium', 'C:\Program Files\Microsoft' -Directory -Filter 'jdk-21*' -ErrorAction SilentlyContinue | ForEach-Object FullName)) {
     if ($c -and (Test-Path (Join-Path $c 'bin\java.exe'))) {
+      # java prints its version on stderr: Windows PowerShell 5.1 would stop the script on it with ErrorActionPreference Stop
+      $was = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
       $v = & (Join-Path $c 'bin\java.exe') -version 2>&1 | Select-Object -First 1
+      $ErrorActionPreference = $was
       if ("$v" -match '"21\.') { $jdk = $c; break }
     }
   }
