@@ -23,7 +23,14 @@ test('a machine id is its P-256 key hashed; only that key signs for it', () => {
 
 test('pictures: sizes and base64 checked, bounded', () => {
   const ok = { t: 'm.frame', s: 'S1', w: 1920, h: 1080, seq: 3, d: Buffer.from([0xff, 0xd8, 1, 2]).toString('base64') };
-  assert.deepEqual(decodeFrame(ok), { s: 'S1', w: 1920, h: 1080, seq: 3, d: ok.d });
+  // an older service: one picture of all its monitors
+  assert.deepEqual(decodeFrame(ok), { s: 'S1', w: 1920, h: 1080, seq: 3, d: ok.d, view: -1, mons: [] });
+  // one monitor of two, which the viewer can switch between
+  const two = { ...ok, view: 1, mons: [[0, 0, 1920, 1080], [1920, 0, 1920, 1080]] };
+  assert.deepEqual(decodeFrame(two), { s: 'S1', w: 1920, h: 1080, seq: 3, d: ok.d, view: 1, mons: [{ x: 0, y: 0, w: 1920, h: 1080 }, { x: 1920, y: 0, w: 1920, h: 1080 }] });
+  assert.equal(decodeFrame({ ...two, view: 2 })?.view, -1);
+  assert.equal(decodeFrame({ ...two, mons: [[0, 0, 0, 1080]] }), null);
+  assert.equal(decodeFrame({ ...two, mons: [[0, 0, '1920', 1080]] }), null);
   assert.equal(decodeFrame({ ...ok, w: 0 }), null);
   assert.equal(decodeFrame({ ...ok, h: 1.5 }), null);
   assert.equal(decodeFrame({ ...ok, d: '' }), null);

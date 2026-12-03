@@ -258,6 +258,13 @@ export class Machines {
         this.host.store.audit(me.id, 'help.elevated.sas', s.ticketId, { session: s.id, machine: s.hostname });
         return { ok: true };
       }
+      case 'machine.view': {
+        const s = this.mine(me, d.s);
+        const view = typeof d.view === 'number' && Number.isInteger(d.view) && d.view >= -1 && d.view < 32 ? d.view : null;
+        if (view === null) throw new MachineError('No such monitor.');
+        this.online.get(s.machineId)?.conn.send({ t: 'm.view', s: s.id, view });
+        return { ok: true };
+      }
       case 'machine.ack': {
         const s = this.mine(me, d.s);
         s.inFlight = Math.max(0, s.inFlight - 1);

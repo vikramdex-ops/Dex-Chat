@@ -545,6 +545,8 @@ namespace DexSupport {
     uint workerSession = uint.MaxValue;
     // the session with IT, and the ones the person at the PC stopped (never taken up again)
     volatile string session;
+    /** The monitor IT chose in this session ("-1" all of them), for a worker started later; null: the main one. */
+    volatile string view;
     readonly HashSet<string> stoppedHere = new HashSet<string>();
     string tech;
     int credits;
@@ -704,7 +706,7 @@ namespace DexSupport {
           Post(Json.Write(d));
           return;
         }
-        session = s; credits = 2;
+        session = s; credits = 2; view = null;
         tech = (Json.Str(m, "tech") ?? "IT").Replace('\t', ' ') + "\t" + (Json.Str(m, "ticket") ?? "").Replace('\t', ' ') + "\t" + s
           + "\t" + ((long)Json.Num(m, "since")).ToString(System.Globalization.CultureInfo.InvariantCulture) + "\t" + (Json.Bool(m, "privacy") ? "1" : "0");
         Log.Write("IT connected: " + tech + " (" + s + ")");
@@ -717,6 +719,9 @@ namespace DexSupport {
       } else if (t == "m.ack") {
         Interlocked.Increment(ref credits);
         Tell('A', "");
+      } else if (t == "m.view") {
+        view = ((int)Json.Num(m, "view")).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        Tell('V', view);
       } else if (t == "m.sas") {
         Log.Write("Ctrl+Alt+Del from " + tech);
         try { Native.SendSAS(false); } catch (Exception ex) { Log.Write("SendSAS: " + ex.Message); }
@@ -785,7 +790,7 @@ namespace DexSupport {
             if (!wait.Wait(15000)) { Log.Write("the worker did not connect"); lock (workerGate) { KillWorker(); } }
             else {
               pipe = p;
-              if (session != null) Tell('S', tech);
+              if (session != null) { Tell('S', tech); if (view != null) Tell('V', view); }
               ReadWorker(p);
             }
           }
@@ -806,9 +811,18 @@ namespace DexSupport {
           string s = session;
           if (s == null || Interlocked.Decrement(ref credits) < 0) { Interlocked.Increment(ref credits); continue; }
           int w = BitConverter.ToInt32(data, 0), h = BitConverter.ToInt32(data, 4);
-          var sb = new StringBuilder(data.Length * 4 / 3 + 128);
+          int shown = BitConverter.ToInt32(data, 8), count = BitConverter.ToInt32(data, 12);
+          if (count < 0 || count > 32 || 16 + 16 * count > data.Length) continue;
+          int head = 16 + 16 * count;
+          var sb = new StringBuilder(data.Length * 4 / 3 + 256);
           sb.Append("{\"t\":\"m.frame\",\"s\":\"").Append(s).Append("\",\"seq\":").Append(Interlocked.Increment(ref seq))
-            .Append(",\"w\":").Append(w).Append(",\"h\":").Append(h).Append(",\"d\":\"").Append(Convert.ToBase64String(data, 8, data.Length - 8)).Append("\"}");
+            .Append(",\"w\":").Append(w).Append(",\"h\":").Append(h).Append(",\"view\":").Append(shown).Append(",\"mons\":[");
+          for (int i = 0; i < count; i++) {
+            if (i > 0) sb.Append(',');
+            sb.Append('[').Append(BitConverter.ToInt32(data, 16 + 16 * i)).Append(',').Append(BitConverter.ToInt32(data, 20 + 16 * i))
+              .Append(',').Append(BitConverter.ToInt32(data, 24 + 16 * i)).Append(',').Append(BitConverter.ToInt32(data, 28 + 16 * i)).Append(']');
+          }
+          sb.Append("],\"d\":\"").Append(Convert.ToBase64String(data, head, data.Length - head)).Append("\"}");
           Post(sb.ToString());
         } else if (type == 'E') {
           EndSession(Encoding.UTF8.GetString(data), false);
@@ -850,6 +864,11 @@ namespace DexSupport {
     [DllImport("user32.dll")] static extern uint MapVirtualKey(uint code, uint type);
     [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr v);
     [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+    delegate bool MonitorEnum(IntPtr mon, IntPtr dc, IntPtr rect, IntPtr data);
+    [DllImport("user32.dll")] static extern bool EnumDisplayMonitors(IntPtr dc, IntPtr clip, MonitorEnum cb, IntPtr data);
+    [DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr mon, ref MONITORINFO mi);
+    [StructLayout(LayoutKind.Sequential)] struct RECT { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)] struct MONITORINFO { public int cbSize; public RECT rcMonitor, rcWork; public int dwFlags; }
 
     [StructLayout(LayoutKind.Sequential)] struct POINT { public int X, Y; }
     [StructLayout(LayoutKind.Sequential)] struct CURSORINFO { public int cbSize; public int flags; public IntPtr hCursor; public POINT pt; }
@@ -870,6 +889,35 @@ namespace DexSupport {
     static readonly HashSet<string> heldButtons = new HashSet<string>();
     static readonly Queue<DateTime> recent = new Queue<DateTime>();
     static Banner banner;
+    /** Which monitor IT sees and uses: -2 the main one (where a session starts), -1 all of them, 0.. one of them (left to right). */
+    static volatile int view = -2;
+    /** The part of the virtual screen in the last picture: IT's pointer positions (0..1) are on it. */
+    static Rectangle area = Rectangle.Empty;
+
+    /** The monitors, left to right (then top to bottom), and which one is the main one. */
+    static List<Rectangle> Monitors(out int primary) {
+      var list = new List<KeyValuePair<Rectangle, bool>>();
+      EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, delegate(IntPtr mon, IntPtr dc, IntPtr rect, IntPtr data) {
+        var mi = new MONITORINFO(); mi.cbSize = Marshal.SizeOf(typeof(MONITORINFO));
+        if (GetMonitorInfo(mon, ref mi)) list.Add(new KeyValuePair<Rectangle, bool>(Rectangle.FromLTRB(mi.rcMonitor.Left, mi.rcMonitor.Top, mi.rcMonitor.Right, mi.rcMonitor.Bottom), (mi.dwFlags & 1) != 0));
+        return true;
+      }, IntPtr.Zero);
+      list.Sort((a, b) => a.Key.X != b.Key.X ? a.Key.X.CompareTo(b.Key.X) : a.Key.Y.CompareTo(b.Key.Y));
+      primary = 0;
+      var r = new List<Rectangle>();
+      for (int i = 0; i < list.Count; i++) { r.Add(list[i].Key); if (list[i].Value) primary = i; }
+      return r;
+    }
+
+    static Rectangle Virtual() { return new Rectangle(GetSystemMetrics(76), GetSystemMetrics(77), GetSystemMetrics(78), GetSystemMetrics(79)); }
+
+    /** What to take a picture of now, and which monitor that is (-1: all of them). */
+    static Rectangle Area(List<Rectangle> mons, int primary, out int shown) {
+      int v = view;
+      if (mons.Count <= 1 || v == -1) { shown = -1; return Virtual(); }
+      shown = v == -2 ? primary : Math.Min(v, mons.Count - 1);
+      return mons[shown];
+    }
 
     static void Dpi() {
       try { if (!SetProcessDpiAwarenessContext(new IntPtr(-4))) SetProcessDPIAware(); } catch (EntryPointNotFoundException) { SetProcessDPIAware(); }
@@ -902,7 +950,8 @@ namespace DexSupport {
       var js = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
       while (Wire.Read(pipe, out type, out data)) {
         string text = Encoding.UTF8.GetString(data);
-        if (type == 'S') { tech = text; Interlocked.Exchange(ref credits, 2); banner.Show(text, StopPressed); }
+        if (type == 'S') { if (tech == null) view = -2; tech = text; Interlocked.Exchange(ref credits, 2); banner.Show(text, StopPressed); }
+        else if (type == 'V') { int v; if (int.TryParse(text, out v) && v >= -2 && v < 32) view = v; }
         else if (type == 'P') banner.SetPrivacy(text == "1");
         else if (type == 'X') { tech = null; banner.Hide(); inputs.Enqueue(null); }
         else if (type == 'A') Interlocked.Increment(ref credits);
@@ -946,14 +995,24 @@ namespace DexSupport {
         // IT's input reaches the PC only while the notice is up and the arrival screen has been seen
         while (inputs.TryDequeue(out c)) { if (c == null) Release(); else if (tech != null && banner.Up && !Banner.Arriving) Inject(c); }
         if (tech != null && banner.Up && credits > 0 && DateTime.UtcNow >= next) {
-          next = DateTime.UtcNow.AddMilliseconds(110);
+          next = DateTime.UtcNow.AddMilliseconds(70);
           try {
-            byte[] jpeg; int w, h;
-            if (Capture(out jpeg, out w, out h)) {
+            byte[] jpeg; int w, h, primary, shown;
+            var mons = Monitors(out primary);
+            var at = Area(mons, primary, out shown);
+            if (Capture(at, out jpeg, out w, out h)) {
+              area = at;
               Interlocked.Decrement(ref credits);
-              var data = new byte[8 + jpeg.Length];
+              // w, h, the monitor shown (-1: all), how many monitors, each one's x, y, w, h; then the picture
+              int head = 16 + 16 * mons.Count;
+              var data = new byte[head + jpeg.Length];
               BitConverter.GetBytes(w).CopyTo(data, 0); BitConverter.GetBytes(h).CopyTo(data, 4);
-              Buffer.BlockCopy(jpeg, 0, data, 8, jpeg.Length);
+              BitConverter.GetBytes(shown).CopyTo(data, 8); BitConverter.GetBytes(mons.Count).CopyTo(data, 12);
+              for (int i = 0; i < mons.Count; i++) {
+                BitConverter.GetBytes(mons[i].X).CopyTo(data, 16 + 16 * i); BitConverter.GetBytes(mons[i].Y).CopyTo(data, 20 + 16 * i);
+                BitConverter.GetBytes(mons[i].Width).CopyTo(data, 24 + 16 * i); BitConverter.GetBytes(mons[i].Height).CopyTo(data, 28 + 16 * i);
+              }
+              Buffer.BlockCopy(jpeg, 0, data, head, jpeg.Length);
               Send('F', data);
             }
           } catch (Exception e) { Say("capture: " + e.Message); }
@@ -964,10 +1023,10 @@ namespace DexSupport {
 
     static ImageCodecInfo jpegCodec;
 
-    /** The whole virtual screen (every monitor) with the pointer, at most 1920 wide, as JPEG. */
-    static bool Capture(out byte[] jpeg, out int outW, out int outH) {
+    /** One part of the virtual screen (a monitor, or all of them) with the pointer, at most 2560 x 1600, as JPEG. */
+    static bool Capture(Rectangle at, out byte[] jpeg, out int outW, out int outH) {
       jpeg = null; outW = outH = 0;
-      int x = GetSystemMetrics(76), y = GetSystemMetrics(77), w = GetSystemMetrics(78), h = GetSystemMetrics(79);
+      int x = at.X, y = at.Y, w = at.Width, h = at.Height;
       if (w <= 0 || h <= 0) return false;
       IntPtr screen = GetDC(IntPtr.Zero);
       IntPtr mem = CreateCompatibleDC(screen);
@@ -984,7 +1043,7 @@ namespace DexSupport {
         }
         SelectObject(mem, old);
         using (var full = Image.FromHbitmap(bmp)) {
-          double scale = Math.Min(1.0, Math.Min(1920.0 / w, 1920.0 / h));
+          double scale = Math.Min(1.0, Math.Min(2560.0 / w, 1600.0 / h));
           outW = Math.Max(1, (int)(w * scale)); outH = Math.Max(1, (int)(h * scale));
           using (var small = new Bitmap(outW, outH, PixelFormat.Format24bppRgb)) {
             using (var g = Graphics.FromImage(small)) { g.InterpolationMode = InterpolationMode.HighQualityBilinear; g.DrawImage(full, 0, 0, outW, outH); }
@@ -1019,8 +1078,10 @@ namespace DexSupport {
     static void MoveTo(double fx, double fy) {
       if (fx < 0 || fy < 0) return;
       int vx = GetSystemMetrics(76), vy = GetSystemMetrics(77), vw = Math.Max(2, GetSystemMetrics(78)), vh = Math.Max(2, GetSystemMetrics(79));
-      int px = vx + Math.Min(vw - 1, Math.Max(0, (int)Math.Floor(Math.Min(1, fx) * vw)));
-      int py = vy + Math.Min(vh - 1, Math.Max(0, (int)Math.Floor(Math.Min(1, fy) * vh)));
+      // positions are on the picture IT sees: one monitor, or all of them
+      var a = area.Width > 0 && area.Height > 0 ? area : new Rectangle(vx, vy, vw, vh);
+      int px = a.X + Math.Min(a.Width - 1, Math.Max(0, (int)Math.Floor(Math.Min(1, fx) * a.Width)));
+      int py = a.Y + Math.Min(a.Height - 1, Math.Max(0, (int)Math.Floor(Math.Min(1, fy) * a.Height)));
       Mouse((int)Math.Round((px - vx) * 65535.0 / (vw - 1)), (int)Math.Round((py - vy) * 65535.0 / (vh - 1)), 0, 0x0001 | 0x8000 | 0x4000);
       SetCursorPos(px, py);
     }
@@ -1080,7 +1141,8 @@ namespace DexSupport {
     public static int SelfTest(string path) {
       Dpi();
       byte[] jpeg; int w, h;
-      if (!Capture(out jpeg, out w, out h)) { Console.Error.WriteLine("capture failed"); return 1; }
+      area = Virtual();
+      if (!Capture(area, out jpeg, out w, out h)) { Console.Error.WriteLine("capture failed"); return 1; }
       File.WriteAllBytes(path, jpeg);
       POINT before; GetCursorPos(out before);
       MoveTo(0.5, 0.5);
@@ -1167,7 +1229,12 @@ namespace DexSupport {
       form = null;
       thread = null;
       if (f != null) { try { f.BeginInvoke(new Action(delegate { f.Close(); })); } catch { } }
-      if (t != null && t != Thread.CurrentThread && !t.Join(3000)) Log.Write("banner: the notice did not close in time");
+      if (t != null && t != Thread.CurrentThread && !t.Join(2000)) {
+        // windows that will not close must never stay on the person's screen after IT has gone: the
+        // worker ends, and every window it drew goes with it (the service starts a fresh one)
+        Log.Write("banner: the notice did not close in time; the worker restarts to take it down");
+        Environment.Exit(3);
+      }
     }
 
     void Restart() {
@@ -1184,6 +1251,10 @@ namespace DexSupport {
       Action privacyFailed = PrivacyFailed;
       var t = new Thread(delegate() {
         IntPtr d = OpenDesktop(name, 0, false, 0x10000000);
+        // an error in the notice is logged, never shown as .NET's "Unhandled exception" dialog: that
+        // dialog stops this thread, and the frame and panel would stay up after IT has gone
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException, true);
+        Application.ThreadException += (sender, ev) => Log.Write("banner: " + ev.Exception);
         try {
           if (d != IntPtr.Zero) SetThreadDesktop(d);
           // the privacy screen first, not owned by the panel: the panel (Stop), frame and arrival stay above it
@@ -1230,7 +1301,9 @@ namespace DexSupport {
       public static readonly Color Amber = Color.FromArgb(0xf7, 0xaf, 0x44);     // brand amber
       public static readonly Color AmberHi = Color.FromArgb(0xff, 0xc4, 0x6b);
       public static readonly Color Red = Color.FromArgb(0xb2, 0x36, 0x28);
-      static Image mark;
+      // one copy per UI thread: GDI+ images cannot be drawn from two threads at once ("Object is
+      // currently in use elsewhere"), and a notice being made again on another desktop overlaps the old one
+      [ThreadStatic] static Image mark;
       public static Image Mark {
         get {
           if (mark == null) {
@@ -1281,6 +1354,12 @@ namespace DexSupport {
         }
       }
       protected override bool ShowWithoutActivation { get { return true; } }
+      protected virtual void Draw(PaintEventArgs e) { }
+      // a paint that throws must never leave WinForms' red cross on the person's screen, nor a dialog:
+      // that paint is skipped and the next one tries again
+      protected override void OnPaint(PaintEventArgs e) {
+        try { Draw(e); } catch (Exception x) { Log.Write("banner paint: " + x.Message); }
+      }
     }
 
     // ---------------------------------------------------------------- the amber frame
@@ -1301,7 +1380,7 @@ namespace DexSupport {
         breath.Start();
         FormClosed += delegate { breath.Dispose(); };
       }
-      protected override void OnPaint(PaintEventArgs e) {
+      protected override void Draw(PaintEventArgs e) {
         // a slow breath between brand amber and a lighter amber: alive, never flashing
         double k = (Math.Sin(phase) + 1) / 2;
         var c = Color.FromArgb((int)(Look.Amber.R + (Look.AmberHi.R - Look.Amber.R) * k), (int)(Look.Amber.G + (Look.AmberHi.G - Look.Amber.G) * k), (int)(Look.Amber.B + (Look.AmberHi.B - Look.Amber.B) * k));
@@ -1376,7 +1455,7 @@ namespace DexSupport {
         down = false; Invalidate();
       }
 
-      protected override void OnPaint(PaintEventArgs e) {
+      protected override void Draw(PaintEventArgs e) {
         var g = e.Graphics;
         Look.Smooth(g);
         g.ScaleTransform(Look.K, Look.K);
@@ -1444,7 +1523,7 @@ namespace DexSupport {
         // WDA_EXCLUDEFROMCAPTURE (Windows 10 2004 and later): never in IT's picture
         OutOfCapture = SetWindowDisplayAffinity(Handle, 0x11);
       }
-      protected override void OnPaint(PaintEventArgs e) {
+      protected override void Draw(PaintEventArgs e) {
         var g = e.Graphics;
         Look.Smooth(g);
         g.ScaleTransform(Look.K, Look.K);
@@ -1473,7 +1552,7 @@ namespace DexSupport {
         this.tech = tech;
         Bounds = bounds; BackColor = Look.Ink; Opacity = 0.93;
       }
-      protected override void OnPaint(PaintEventArgs e) {
+      protected override void Draw(PaintEventArgs e) {
         var g = e.Graphics;
         Look.Smooth(g);
         g.ScaleTransform(Look.K, Look.K);
@@ -1535,7 +1614,7 @@ namespace DexSupport {
         else if (stop.Contains(L(e))) { var a = v.Stop; Close(); if (a != null) a(); }
       }
 
-      protected override void OnPaint(PaintEventArgs e) {
+      protected override void Draw(PaintEventArgs e) {
         var g = e.Graphics;
         Look.Smooth(g);
         g.ScaleTransform(Look.K, Look.K);

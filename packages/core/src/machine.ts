@@ -51,7 +51,10 @@ export interface ElevatedSession {
 }
 
 /** A picture of the PC's screen, relayed to the technician. */
-export interface MachineFrame { s: string; w: number; h: number; d: string; seq: number }
+/** A monitor of the PC, in its virtual-screen pixels. */
+export interface MachineMonitor { x: number; y: number; w: number; h: number }
+/** A picture from the PC: `view` is the monitor shown (index in `mons`, left to right) or -1 for all of them. */
+export interface MachineFrame { s: string; w: number; h: number; d: string; seq: number; view: number; mons: MachineMonitor[] }
 
 /** The service's hello. `sig` is ECDSA P-256 / SHA-256 as r||s (IEEE P1363, what .NET's ECDsaCng makes) over authPayload(nonce, hub fingerprint, id). */
 export interface MachineHello {
@@ -92,7 +95,15 @@ export function decodeFrame(raw: unknown): MachineFrame | null {
   const int = (n: unknown, max: number) => (typeof n === 'number' && Number.isInteger(n) && n > 0 && n <= max ? n : null);
   const w = int(v.w, 16384); const h = int(v.h, 16384); const seq = int(v.seq, Number.MAX_SAFE_INTEGER);
   if (typeof v.s !== 'string' || !w || !h || !seq || typeof v.d !== 'string' || !v.d.length || v.d.length > FRAME_MAX || !/^[A-Za-z0-9+/=]+$/.test(v.d.slice(0, 64))) return null;
-  return { s: v.s, w, h, d: v.d, seq };
+  const mons: MachineMonitor[] = [];
+  if (Array.isArray(v.mons)) for (const m of v.mons.slice(0, 32)) {
+    if (!Array.isArray(m) || m.length !== 4 || !m.every((n) => typeof n === 'number' && Number.isInteger(n) && Math.abs(n) <= 65536)) return null;
+    if (m[2] <= 0 || m[3] <= 0) return null;
+    mons.push({ x: m[0], y: m[1], w: m[2], h: m[3] });
+  }
+  // an older service sends neither: one picture of all its monitors
+  const view = typeof v.view === 'number' && Number.isInteger(v.view) && v.view >= 0 && v.view < mons.length ? v.view : -1;
+  return { s: v.s, w, h, d: v.d, seq, view, mons };
 }
 
 /** One input command for the service: pointer positions 0..1 on its screen picture, keys as virtual-key codes. */
