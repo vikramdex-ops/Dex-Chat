@@ -102,6 +102,12 @@ if (-not $SkipTests) {
 }
 
 Step 'Windows app (installer)'
+# the office hub the IT Support service is tied to in every install for all users (installer.nsh)
+$nsh = Get-Content apps/desktop/build/installer.nsh -Raw
+$supportHub = [regex]::Match($nsh, '!define DEX_SUPPORT_HUB "([^"]+)"').Groups[1].Value
+$supportFp = [regex]::Match($nsh, '!define DEX_SUPPORT_FP "((?:[0-9A-F]{2}:){31}[0-9A-F]{2})"').Groups[1].Value
+if (-not $supportHub -or -not $supportFp) { throw 'apps/desktop/build/installer.nsh needs DEX_SUPPORT_HUB (host:port) and DEX_SUPPORT_FP (the hub certificate''s SHA-256, AA:BB:...)' }
+Write-Host "IT Support service built in for hub $supportHub, certificate $supportFp" -ForegroundColor Yellow
 Run npm @('version', $Version, '--no-git-tag-version', '-w', '@dex/desktop', '--allow-same-version')
 Run npm @('run', 'build', '-w', '@dex/desktop')
 # the IT Support service (elevated control), shipped in resources/support

@@ -209,6 +209,7 @@
 .wb-act .btn + .btn { margin-left: 4px; }
 .wb-plan { display: grid; gap: 8px; width: 100%; }
 .wb-plan textarea.input { resize: vertical; }
+.wb-plan .dialog-cols > * { gap: 8px; }
 .wb-plan-when { display: grid; grid-template-columns: 1.3fr 1fr 1fr; gap: 10px; }
 .wb-plan-when label { display: grid; gap: 4px; }
 .wb-plan-opts { display: grid; gap: 8px; }

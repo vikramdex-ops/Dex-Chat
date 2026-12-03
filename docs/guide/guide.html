@@ -1919,7 +1919,7 @@
     <tr><td>Reconnect</td><td>If the network drops or a PC restarts, the session waits up to 10 minutes and both apps join it again. After a network drop your screen is shared again as before, and you are told; after a restart you choose again (unless the session is unattended).</td></tr>
   </table>
   <p>Without the IT Support service, administrator windows, Windows security prompts (UAC), <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Del</kbd> and the sign-in screen still need you at the PC.</p>
-  <div class="note tip"><b>For administrators.</b> Install the service on a PC from <b>Control room → Policies → Remote support → Install on this PC</b> (Windows asks for administrator approval), or on many PCs at once by running the setup as an administrator with <b>/S /SUPPORTHUB=</b><i>hub:port</i> <b>/SUPPORTFP=</b><i>fingerprint</i>. Turn on <b>IT can use office PCs with administrator rights</b> in the same place. <b>Remove</b> takes a PC off the list for good.</div>
+  <div class="note tip"><b>For administrators.</b> The Dexterity Connect setup installs the service with the app, for everyone on the PC (Windows asks for administrator approval once, also for each update). A PC with an older install for one person gets it with the next update, or right away by running the setup again. <b>Control room → Policies → Remote support → Reinstall on this PC</b> puts it back if it stopped working. For many PCs at once, run the setup as an administrator with <b>/S</b>. Turn on <b>IT can use office PCs with administrator rights</b> in the same place. <b>Remove</b> takes a PC off the list for good.</div>
 </section>
 <!-- ===================================================== 15 -->
 <section class="sec">

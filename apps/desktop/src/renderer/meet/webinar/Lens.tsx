@@ -145,6 +145,7 @@ function PlanWebinar({ session, onClose, onDone }: { session: Session; onClose: 
   return (
     <Dialog title="Plan a webinar" onClose={onClose}>
       <form className="wb-plan" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+        <div className="dialog-cols"><div>
         <label className="field-label" htmlFor="wb-title">Title</label>
         <input id="wb-title" className="input" autoFocus maxLength={80} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Pump skid design review" />
         <label className="field-label" htmlFor="wb-desc">What it is about <span className="faint">(on the registration page)</span></label>
@@ -167,6 +168,7 @@ function PlanWebinar({ session, onClose, onDone }: { session: Session; onClose: 
             {candidates.map((u: PublicUser) => <button type="button" key={u.id} role="option" aria-selected="false" onClick={() => { setPanelists([...panelists, u.id]); setQ(''); }}><Avatar user={u} presence={presenceFor(u.id)} size="sm" />{u.displayName}<span className="faint">{u.title}</span></button>)}
           </div>
         )}
+        </div><div>
         <div className="wb-plan-opts">
           <label className="meet-opt"><span className="label">Registration</span>
             <select className="input" value={approval} onChange={(e) => setApproval(e.target.value as 'auto' | 'manual')}><option value="auto">Everyone who registers gets a place</option><option value="manual">I approve each registrant</option></select>
@@ -175,6 +177,7 @@ function PlanWebinar({ session, onClose, onDone }: { session: Session; onClose: 
         </div>
         <span className="field-label">Questions on the registration page <span className="faint">(besides name and email)</span></span>
         <FieldsEditor value={fields} onChange={setFields} />
+        </div></div>
         <div className="dialog-actions"><span /><button type="button" className="btn ghost" onClick={onClose}>Cancel</button><button className="btn primary" disabled={saving || !title.trim()}>{saving ? <span className="spinner" /> : <Icon name="calendar" size={15} />}Plan webinar</button></div>
       </form>
     </Dialog>
