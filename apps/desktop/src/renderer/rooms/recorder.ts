@@ -89,7 +89,7 @@ function drawCover(ctx: CanvasRenderingContext2D, v: HTMLVideoElement, x: number
   ctx.restore();
 }
 
-const MONO = '"Cascadia Mono", "JetBrains Mono", Consolas, monospace';
+const MONO = '"Martian Mono Variable", "Cascadia Mono", Consolas, monospace';
 const STRIP = 30; // the title strip along the bottom of the video
 
 function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
@@ -186,7 +186,7 @@ export async function startRecording(nameOf: (userId: string) => string, meId: s
         roundRect(ctx, x + (w - side) / 2, y + (h - side) / 2, side, side, side * 0.3);
         ctx.fill();
         ctx.fillStyle = '#ffffff';
-        ctx.font = `600 ${Math.round(side * 0.38)}px "Outfit Variable", sans-serif`;
+        ctx.font = `600 ${Math.round(side * 0.38)}px "Chakra Petch", "Segoe UI", sans-serif`;
         ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
         ctx.fillText(initials(t.name), x + w / 2, y + h / 2 + 1);
       }

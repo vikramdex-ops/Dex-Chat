@@ -39,7 +39,7 @@ function draw(ctx: CanvasRenderingContext2D, m: Mark): void {
   ctx.strokeStyle = m.color;
   ctx.fillStyle = m.color;
   if (m.t === 'text') {
-    ctx.font = `600 ${m.size}px "Segoe UI", system-ui, sans-serif`;
+    ctx.font = `600 ${m.size}px "IBM Plex Sans Variable", "Segoe UI", system-ui, sans-serif`;
     m.text.split('\n').forEach((line, i) => ctx.fillText(line, m.x, m.y + i * m.size * 1.25));
     return;
   }

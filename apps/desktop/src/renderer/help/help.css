@@ -347,7 +347,7 @@ body:has(.sup-dock) .scrim, body:has(.sup-stage) .scrim { z-index: 40; }
 .el-bar button:disabled { opacity: .45; cursor: default; }
 .el-bar button.end { color: #ff8a7a; font-weight: 600; }
 .el-mons { display: flex; gap: 2px; padding-right: 4px; margin-right: 2px; border-right: 1px solid rgba(255, 255, 255, .16); }
-.el-mons button { min-width: 34px; justify-content: center; font-family: var(--mono, monospace); border: 1px solid rgba(255, 255, 255, .25); }
+.el-mons button { min-width: 34px; justify-content: center; font-family: var(--font-mono); border: 1px solid rgba(255, 255, 255, .25); }
 .el-mons button.on { background: var(--amber); color: #2b1a00; border-color: var(--amber); font-weight: 700; }
 .el-mons button.wait { animation: el-wait .8s ease-in-out infinite alternate; }
 @keyframes el-wait { from { opacity: 1; } to { opacity: .45; } }

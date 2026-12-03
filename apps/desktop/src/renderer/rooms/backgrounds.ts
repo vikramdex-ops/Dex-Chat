@@ -9,7 +9,7 @@ export const OFFICE_BACKGROUNDS: Array<{ id: Exclude<BackgroundId, 'none' | 'blu
 ];
 
 const W = 1280, H = 720;
-const MONO = '"Cascadia Mono", "JetBrains Mono", Consolas, monospace';
+const MONO = '"Martian Mono Variable", "Cascadia Mono", Consolas, monospace';
 const CUSTOM_KEY = 'dex.room.background.image';
 
 function grid(ctx: CanvasRenderingContext2D, w: number, h: number, step: number, color: string): void {

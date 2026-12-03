@@ -667,7 +667,8 @@ function pageHeaders(url: URL, media: boolean): Record<string, string> {
 }
 
 const A = (name: string) => `/assets/${name}`;
-const outfit = Object.keys(SITE_FILES).find((n) => n.startsWith('outfit-')) ?? '';
+// the landing page's big light heading is the first text shown, so its face is fetched before the CSS asks
+const display = Object.keys(SITE_FILES).find((n) => n.startsWith('chakra-petch-latin-300-')) ?? '';
 
 /**
  * /<meeting ID or name> (and / for the site's front page): the same small shell for every
@@ -678,7 +679,7 @@ function landingPage(ref: string, url: URL): Response {
 <meta name="color-scheme" content="light dark"><meta name="robots" content="noindex, nofollow, noarchive"><meta name="referrer" content="no-referrer"><meta name="format-detection" content="telephone=no">
 <meta name="theme-color" content="#eef3f3" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#0e1b1d" media="(prefers-color-scheme: dark)">
 <title>Dexterity Meet</title><meta name="description" content="A meeting with Dexterity Design Services. Join from your browser.">
-<link rel="icon" href="${A(SITE_NAMES.mark)}" type="image/svg+xml">${outfit ? `<link rel="preload" href="${A(outfit)}" as="font" type="font/woff2" crossorigin>` : ''}
+<link rel="icon" href="${A(SITE_NAMES.mark)}" type="image/svg+xml">${display ? `<link rel="preload" href="${A(display)}" as="font" type="font/woff2" crossorigin>` : ''}
 <link rel="stylesheet" href="${A(SITE_NAMES.landingCss)}"></head>
 <body><div id="app" data-ref="${ref}" data-mark="${A(SITE_NAMES.mark)}" data-room-js="${A(SITE_NAMES.roomJs)}" data-room-css="${A(SITE_NAMES.roomCss)}"><noscript>This meeting page needs JavaScript. Switch it on for this site, or join from the Dexterity Connect app.</noscript></div><script src="${A(SITE_NAMES.landingJs)}" defer></script></body></html>`;
   return new Response(html, { headers: pageHeaders(url, true) });
