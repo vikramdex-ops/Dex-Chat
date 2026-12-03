@@ -54,7 +54,7 @@ export async function serviceStatus(): Promise<{ available: boolean; installed: 
 
 /** Run DexSupport.exe with these arguments as administrator (Windows asks); resolves with its exit code. */
 async function elevated(args: string[]): Promise<{ ok: boolean; error: string | null }> {
-  if (!trustedExe(supportExe(), await programFiles(), app.isPackaged)) return { ok: false, error: 'Dexterity Connect is installed for one person on this PC, so its files can be changed without administrator rights. Install the IT Support service with the setup run as an administrator instead: DexterityConnect-Setup.exe /S /SUPPORTHUB=hub:port /SUPPORTFP=fingerprint (Control room shows both).' };
+  if (!trustedExe(supportExe(), await programFiles(), app.isPackaged)) return { ok: false, error: 'Dexterity Connect is installed for one person on this PC, so its files can be changed without administrator rights and the service cannot be installed from it. Run the latest Dexterity Connect setup and click Yes when Windows asks: it installs the app for everyone on this PC with the IT Support service. The next update does the same.' };
   const quote = (s: string) => `'${s.replace(/'/g, "''")}'`;
   // a declined prompt (or a missing file) is an error from Start-Process, never "success"
   // declined: Win32 error 1223 (ERROR_CANCELLED) in any language of Windows

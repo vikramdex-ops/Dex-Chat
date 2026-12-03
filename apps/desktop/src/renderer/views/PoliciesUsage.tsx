@@ -150,7 +150,7 @@ function SupportServiceAdmin() {
   return (
     <div className="setting" style={{ display: 'block' }}>
       <div className="txt"><div>IT Support service</div>
-        <div className="faint">On this PC: {!st ? '…' : !st.available ? 'not available (Windows only)' : st.unknown ? 'cannot be checked here (Windows is not in C:\\Windows); use the setup switch' : st.installed ? (st.running ? 'installed and running' : 'installed, not running') : 'not installed'}. Installing asks Windows for administrator approval and ties the service to this office hub. To put it on many PCs at once, run the setup with <span className="mono">/SUPPORTHUB=host:port /SUPPORTFP=fingerprint</span> as an administrator.</div>
+        <div className="faint">On this PC: {!st ? '…' : !st.available ? 'not available (Windows only)' : st.unknown ? 'cannot be checked here (Windows is not in C:\\Windows); use the setup switch' : st.installed ? (st.running ? 'installed and running' : 'installed, not running') : 'not installed'}. The Dexterity Connect setup installs it with the app, for everyone on the PC, and every update keeps it current. A PC with an older install for one person gets it with the next update, or by running the setup again. Install here ties it to this office hub (Windows asks for administrator approval).</div>
       </div>
       {svc && st?.available && !st.unknown && (
         <div style={{ display: 'flex', gap: 8, margin: '8px 0' }}>

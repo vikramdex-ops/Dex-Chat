@@ -4,23 +4,83 @@
 ; This succeeds when the installer runs as administrator; otherwise Windows asks the first
 ; time the app is used in that mode.
 !include "FileFunc.nsh"
+
+; The office hub the IT Support service is tied to (elevated control, docs/HELP-DESK.md). Every
+; install for all users installs the service for this hub. The fingerprint is the hub certificate's
+; SHA-256, as the hub's admin console shows it. Change both here if the hub moves or gets a new
+; certificate; Build-Release.ps1 prints them so each release says which hub it carries.
+!define DEX_SUPPORT_HUB "192.168.0.12:47900"
+!define DEX_SUPPORT_FP "A8:0E:E8:27:38:BB:38:05:28:4A:D9:98:7B:51:16:58:81:98:4A:77:8E:40:B2:E4:23:C3:C2:92:D7:2E:28:27"
+
+; For everyone who uses this PC (Program Files), by default: the IT Support service needs it, and
+; nobody without administrator rights can change the app's files. The setup keeps asking for no
+; rights itself (so the app's updater can start it), and asks Windows for them here, once, in a
+; first install and in every update alike. /currentuser keeps an install for one person only.
+!macro customInit
+  ${GetParameters} $R0
+  ClearErrors
+  ${GetOptions} $R0 "/currentuser" $R1
+  ${if} ${Errors}
+    ${ifNot} ${UAC_IsAdmin}
+      !insertmacro UAC_RunElevated
+      ${if} $0 == 0
+      ${andIf} $1 == 1
+        ; the copy with administrator rights did the work
+        SetErrorLevel $2
+        Quit
+      ${endIf}
+      MessageBox MB_OK|MB_ICONEXCLAMATION "Dexterity Connect is installed for everyone who uses this PC, so Windows has to allow it.$\r$\n$\r$\nRun the setup again and click Yes when Windows asks for permission (an administrator may have to sign in)."
+      ; an update the person did not allow: open the version they have again
+      ${if} ${FileExists} "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+        Exec '"$INSTDIR\${APP_EXECUTABLE_FILENAME}"'
+      ${endif}
+      SetErrorLevel 2
+      Quit
+    ${endIf}
+    StrCpy $hasPerMachineInstallation "1"
+    StrCpy $hasPerUserInstallation "0"
+    !insertmacro setInstallModePerAllUsers
+  ${endIf}
+!macroend
+
+; the "for everyone / only for me" page: for everyone, unless the setup was started with /currentuser
+!macro customInstallMode
+  !ifndef BUILD_UNINSTALLER
+    ${GetParameters} $R0
+    ClearErrors
+    ${GetOptions} $R0 "/currentuser" $R1
+    ${if} ${Errors}
+      StrCpy $isForceMachineInstall "1"
+    ${endIf}
+  !endif
+!macroend
+
 !macro customInstall
   nsExec::Exec 'netsh advfirewall firewall delete rule name="Dexterity Connect (office network)"'
   nsExec::Exec 'netsh advfirewall firewall add rule name="Dexterity Connect (office network)" dir=in action=allow program="$INSTDIR\${APP_EXECUTABLE_FILENAME}" enable=yes profile=private,domain'
-  ; IT pushing the app to office PCs can install the IT Support service in the same go (elevated
-  ; control, docs/HELP-DESK.md): setup /S /SUPPORTHUB=host:port /SUPPORTFP=AA:BB:..., run as an
-  ; administrator. The service copies itself to Program Files; removing the app leaves it in place.
+  ; The IT Support service, installed (or updated) with the app for everyone, tied to the office hub
+  ; above. /SUPPORTHUB=host:port and /SUPPORTFP=AA:BB:... tie it to another hub; /NOSUPPORT leaves
+  ; it out. The service copies itself to Program Files; removing the app leaves it in place.
   ${GetParameters} $R4
   ClearErrors
-  ${GetOptions} $R4 "/SUPPORTHUB=" $R5
-  ${ifNot} ${Errors}
+  ${GetOptions} $R4 "/NOSUPPORT" $R5
+  ${if} ${Errors}
+  ${andIf} $installMode == "all"
+    StrCpy $R5 "${DEX_SUPPORT_HUB}"
+    StrCpy $R6 "${DEX_SUPPORT_FP}"
     ClearErrors
-    ${GetOptions} $R4 "/SUPPORTFP=" $R6
+    ${GetOptions} $R4 "/SUPPORTHUB=" $R7
     ${ifNot} ${Errors}
-      nsExec::ExecToLog '"$INSTDIR\resources\support\DexSupport.exe" --install --hub "$R5" --fingerprint "$R6"'
-      Pop $R7
-      DetailPrint "IT Support service setup finished with code $R7"
+      StrCpy $R5 $R7
     ${endif}
+    ClearErrors
+    ${GetOptions} $R4 "/SUPPORTFP=" $R7
+    ${ifNot} ${Errors}
+      StrCpy $R6 $R7
+    ${endif}
+    nsExec::ExecToLog '"$INSTDIR\resources\support\DexSupport.exe" --install --hub "$R5" --fingerprint "$R6"'
+    Pop $R7
+    DetailPrint "IT Support service setup finished with code $R7"
   ${endif}
 !macroend
 

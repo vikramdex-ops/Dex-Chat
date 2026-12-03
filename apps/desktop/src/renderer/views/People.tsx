@@ -388,7 +388,7 @@ function ProfileEditor({ u, people, onClose }: { u: PublicUser; people: PublicUs
   );
   return (
     <Dialog title={`${u.displayName}'s details`} onClose={onClose}>
-      <div className="form-row">
+      <div className="form-row three pe-grid">
         {input('title', 'Designation', { maxLength: 80, placeholder: 'Senior Piping Designer' })}
         <div className="field"><label htmlFor="pe-dept">Department</label>
           <select id="pe-dept" className="input" value={f.departmentId} onChange={set('departmentId')}>
@@ -396,40 +396,27 @@ function ProfileEditor({ u, people, onClose }: { u: PublicUser; people: PublicUs
             {org.departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
           </select>
         </div>
-      </div>
-      <div className="field"><label htmlFor="pe-mgr">Line manager</label>
-        <select id="pe-mgr" className="input" value={f.managerId} onChange={set('managerId')}>
-          <option value="">None</option>
-          {people.filter((p) => p.id !== u.id).sort((a, b) => a.displayName.localeCompare(b.displayName)).map((p) => <option key={p.id} value={p.id}>{p.displayName}{p.title ? ` · ${p.title}` : ''}</option>)}
-        </select>
-      </div>
-      <div className="form-row">
+        <div className="field"><label htmlFor="pe-mgr">Line manager</label>
+          <select id="pe-mgr" className="input" value={f.managerId} onChange={set('managerId')}>
+            <option value="">None</option>
+            {people.filter((p) => p.id !== u.id).sort((a, b) => a.displayName.localeCompare(b.displayName)).map((p) => <option key={p.id} value={p.id}>{p.displayName}{p.title ? ` · ${p.title}` : ''}</option>)}
+          </select>
+        </div>
         {input('extension', 'Extension', { maxLength: 12 })}
         {input('phone', 'Phone', { maxLength: 40 })}
-      </div>
-      <div className="form-row">
         {input('email', 'Email', { maxLength: 120, type: 'email' })}
         {u.profile.seatId
           ? <div className="field"><label htmlFor="pe-location">Seat</label><input id="pe-location" className="input mono" value={u.profile.location ?? u.profile.seatId} readOnly aria-describedby="pe-seat-note" /><span id="pe-seat-note" className="faint field-note">From the floor plan. Move them on Org chart ▸ Floor.</span></div>
           : input('location', 'Seat or location', { maxLength: 80 })}
-      </div>
-      <div className="form-row">
         {input('employeeId', 'Employee ID', { maxLength: 40 })}
         {input('joinedOn', 'Joined on', { type: 'date' })}
-      </div>
-      <div className="form-row">
         {input('birthday', 'Birthday (MM-DD)', { maxLength: 5, placeholder: '06-30' })}
-        <span />
+        {org.fields.map((fd) => (
+          <div key={fd.id} className="field"><label htmlFor={`pe-f-${fd.id}`}>{fd.label}</label>
+            <input id={`pe-f-${fd.id}`} className="input" maxLength={200} value={f.fields[fd.id] ?? ''} onChange={(e) => setF({ ...f, fields: { ...f.fields, [fd.id]: e.target.value } })} />
+          </div>
+        ))}
       </div>
-      {org.fields.length > 0 && (
-        <div className="form-row">
-          {org.fields.map((fd) => (
-            <div key={fd.id} className="field"><label htmlFor={`pe-f-${fd.id}`}>{fd.label}</label>
-              <input id={`pe-f-${fd.id}`} className="input" maxLength={200} value={f.fields[fd.id] ?? ''} onChange={(e) => setF({ ...f, fields: { ...f.fields, [fd.id]: e.target.value } })} />
-            </div>
-          ))}
-        </div>
-      )}
       <div className="dialog-actions">
         <span className="faint">{u.account}</span>
         <button className="btn ghost" onClick={onClose}>Cancel</button>

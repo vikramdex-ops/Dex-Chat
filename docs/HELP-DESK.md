@@ -233,20 +233,34 @@ service** (`apps/desktop/support-service/DexSupport.cs`), not through the app.
 
 **Installing it** needs administrator rights on the PC, once:
 
+- **With the app, by default.** The Dexterity Connect setup installs for everyone who uses the PC
+  (Program Files) and installs or updates the service in the same go, tied to the office hub built
+  into the release (`DEX_SUPPORT_HUB` and `DEX_SUPPORT_FP` at the top of
+  `apps/desktop/build/installer.nsh`; `Build-Release.ps1` prints them and stops if they are missing).
+  The setup itself asks Windows for no rights, so the app's updater can start it; it asks for
+  administrator rights once (UAC) in a first install and in every update. If Windows does not give
+  them, the setup says so and opens the version already there again. An older install for one
+  person is removed by the first install for everyone, so the next update moves such a PC over.
+  Switches: `/currentuser` installs for one person only, without the service; `/NOSUPPORT` leaves
+  the service out; `/SUPPORTHUB=host:port /SUPPORTFP=AA:BB:…` ties it to another hub. Every update
+  runs `--install` again, so it puts the service back if it was removed and ties it to the built-in
+  hub again (unless the update is started with these switches). Change the built-in hub and make a
+  release when the hub moves or gets a new certificate.
 - **Control room ▸ Policies ▸ Remote support ▸ Install on this PC** (on that PC, signed in to the
   office hub over the office network). Windows asks for administrator approval; the app never runs
   anything elevated without that prompt. It is offered only when the app is installed for everyone
   (Program Files): a copy installed for one person lives in their own folder, where anything running
   as them could swap `DexSupport.exe` before the administrator approves, so the app refuses and
-  points to the setup switch below (Program Files is read from HKLM, not from environment variables).
+  points to the setup (Program Files is read from HKLM, not from environment variables).
   A declined prompt is reported as declined (Windows error 1223, in any language), never as installed.
   Before Windows asks, the app shows the administrator the hub the service will obey (name, address,
   certificate fingerprint) and installs only when they confirm it is their office's. The programs it
   starts for this (PowerShell, reg.exe, sc.exe) come from C:\Windows, never from the SystemRoot the
   app was started with, and run with a clean environment.
 - **For many PCs at once**: run the setup as an administrator (GPO, PsExec, Intune):
-  `DexterityConnect-Setup-x.y.z.exe /S /SUPPORTHUB=hub-host:47900 /SUPPORTFP=AA:BB:…` (the hub's
-  certificate fingerprint, shown in the hub's admin console).
+  `DexterityConnect-Setup-x.y.z.exe /S` (the built-in hub), or with
+  `/SUPPORTHUB=hub-host:47900 /SUPPORTFP=AA:BB:…` for another one (the hub's certificate
+  fingerprint, shown in the hub's admin console).
 - Either way `DexSupport.exe --install --hub HOST:PORT --fingerprint FP` copies itself to
   `%ProgramFiles%\Dexterity Connect Support\` (only administrators can change it, so nobody can swap
   the program a SYSTEM service runs), writes `%ProgramFiles%\Dexterity Connect Support\data\config.json`

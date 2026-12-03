@@ -435,105 +435,106 @@ export function EventDialog({ session, ev, startAt, allDay: initialAllDay, conv,
 
   return (
     <Dialog title={evNow ? 'Edit meeting' : 'New meeting'} onClose={onClose}>
-      <div className="field">
-        <label htmlFor="ev-title">Title</label>
-        <input id="ev-title" className="input" autoFocus maxLength={140} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Design review: P-12 isometrics" />
-      </div>
-      <div className="form-row">
-        <div className="field">
-          <label htmlFor="ev-start">{allDay ? 'Day' : 'Starts'}</label>
-          {allDay
-            ? <input id="ev-start" className="input" type="date" value={toLocalInput(start).slice(0, 10)} onChange={(e) => { const t = new Date(`${e.target.value}T00:00:00`).getTime(); if (Number.isFinite(t)) setStart(t); }} />
-            : <input id="ev-start" className="input" type="datetime-local" step={300} value={toZoneInput(start, zone)} onChange={(e) => { const t = fromZoneInput(e.target.value, zone); if (Number.isFinite(t)) setStart(t); }} />}
-        </div>
-        <div className="field">
-          <label htmlFor="ev-len">{allDay ? 'Days' : 'Length'}</label>
-          {allDay
-            ? <select id="ev-len" className="input" value={Math.max(1, Math.round(minutes / 1440))} onChange={(e) => setMinutes(Number(e.target.value) * 1440)}>{[1, 2, 3, 4, 5, 7, 10, 14].map((n) => <option key={n} value={n}>{n === 1 ? '1 day' : `${n} days`}</option>)}</select>
-            : <select id="ev-len" className="input" value={minutes} onChange={(e) => setMinutes(Number(e.target.value))}>
-                {[...new Set([...DURATIONS, minutes])].sort((a, b) => a - b).map((m) => <option key={m} value={m}>{m < 60 ? `${m} min` : m === 60 ? '1 hour' : `${m / 60} hours`} · until {zone ? timeIn(start + m * 60_000, zone, timeOpts()) : hm(start + m * 60_000)}</option>)}
-              </select>}
-        </div>
-      </div>
-      {!allDay && (
-        <div className="field">
-          <label htmlFor="ev-zone">Time zone</label>
-          <ZoneSelect id="ev-zone" value={zone} onChange={setZone} empty={`My time · ${zoneName(localZone())}`} />
-          {zone && zone !== localZone() && <span className="faint" style={{ fontSize: 12 }}>That is {timeIn(start, localZone(), timeOpts())} – {timeIn(start + minutes * 60_000, localZone(), timeOpts())} your time. Invitees see it in their own time and in {zoneName(zone)} time.</span>}
-        </div>
-      )}
-      <div className="form-row">
-        <ToggleRow checked={allDay} onChange={(v) => { setAllDay(v); if (v) setMinutes(1440); else setMinutes(60); }} label="All day" />
-        <ToggleRow checked={online} onChange={setOnline} label="Hold it as a call in Dexterity Connect" />
-      </div>
-      <div className="form-row">
-        <div className="field">
-          <label htmlFor="ev-rep">Repeat</label>
-          <select id="ev-rep" className="input" value={recurrence} onChange={(e) => setRecurrence(e.target.value as Recurrence)}>
-            <option value="none">Does not repeat</option><option value="daily">Every day</option><option value="weekdays">Every weekday</option><option value="weekly">Every week</option><option value="monthly">Every month</option>
-          </select>
-        </div>
-        {recurrence !== 'none'
-          ? <div className="field"><label htmlFor="ev-until">Until (optional)</label><input id="ev-until" className="input" type="date" value={until} onChange={(e) => setUntil(e.target.value)} /></div>
-          : <div className="field"><label htmlFor="ev-rem">Reminder</label>
-              <select id="ev-rem" className="input" value={reminder ?? ''} onChange={(e) => setReminder(e.target.value === '' ? null : Number(e.target.value))}>{REMINDERS.map(([v, l]) => <option key={String(v)} value={v ?? ''}>{l}</option>)}</select></div>}
-      </div>
-      {recurrence !== 'none' && (
-        <div className="field"><label htmlFor="ev-rem2">Reminder</label>
-          <select id="ev-rem2" className="input" value={reminder ?? ''} onChange={(e) => setReminder(e.target.value === '' ? null : Number(e.target.value))}>{REMINDERS.map(([v, l]) => <option key={String(v)} value={v ?? ''}>{l}</option>)}</select></div>
-      )}
-      <div className="field">
-        <label>People</label>
-        <div className="ev-invitees">
-          {people.map((id) => { const u = users.get(id); return u ? <span key={id} className="chip accent">{u.displayName}<button aria-label={`Remove ${u.displayName}`} onClick={() => setPeople(people.filter((x) => x !== id))}><Icon name="x" size={11} /></button></span> : null; })}
-          <input className="input ev-add" placeholder={people.length ? 'Add more people' : 'Invite people'} aria-label="Invite people" value={q} onChange={(e) => setQ(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter' && candidates[0]) { e.preventDefault(); setPeople([...people, candidates[0].id]); setQ(''); } }} />
-        </div>
-        {q && candidates.length > 0 && (
-          <div className="ev-suggest">{candidates.map((u) => <button key={u.id} onClick={() => { setPeople([...people, u.id]); setQ(''); }}><Avatar user={u} presence={presenceFor(u.id)} size="sm" />{u.displayName}<span className="faint">{u.title}</span></button>)}</div>
-        )}
-      </div>
-      <div className="form-row">
-        <div className="field">
-          <label htmlFor="ev-venue">Conference room</label>
-          <select id="ev-venue" className="input" value={venueId} onChange={(e) => setVenueId(e.target.value)}>
-            <option value="">{venues.length ? 'No room' : 'No rooms set up yet'}</option>
-            {venues.map((v) => <option key={v.id} value={v.id}>{v.name}{v.capacity ? ` · seats ${v.capacity}` : ''}</option>)}
-          </select>
-        </div>
-        {venueId ? <div className="field"><label>&nbsp;</label><span className="faint" style={{ fontSize: 12.5, paddingTop: 8 }}>{(venues.find((v) => v.id === venueId)?.capacity ?? 999) < people.length + 1 ? 'More people than seats' : 'Booked when you save'}</span></div>
-          : <div className="field"><label htmlFor="ev-loc">Or a place</label><input id="ev-loc" className="input" maxLength={140} value={location} onChange={(e) => setLocation(e.target.value)} placeholder="Client office, site…" /></div>}
-      </div>
-      <div className="field">
-        <label htmlFor="ev-conv">Conversation</label>
-        <select id="ev-conv" className="input" value={convId} onChange={(e) => { setConvId(e.target.value); const c = conversations.get(e.target.value); if (c && !ev) setPeople([...new Set([...people, ...c.members.filter((u) => u !== meId)])]); }}>
-          <option value="">None</option>
-          {[...conversations.values()].filter((c) => c.joined).map((c) => <option key={c.id} value={c.id}>{convTitle(c, users, meId)}</option>)}
-        </select>
-      </div>
-      <div className="field">
-        <label htmlFor="ev-desc">Agenda (optional)</label>
-        <textarea id="ev-desc" className="input" rows={3} maxLength={4000} value={description} onChange={(e) => setDescription(e.target.value)} />
-      </div>
-      {!evNow && online && (
-        <div className="field ev-page">
-          <label>Meeting page for guests</label>
-          <div className="ev-page-box">
-            <ToggleRow checked={guests} onChange={setGuests} label="Guests from outside can join from a browser" />
-            <SlugField meetingId={null} value={slug} site={site} onSave={setSlug} />
-            {!slug && slugFrom(title) && <button type="button" className="link ev-suggest-slug" onClick={() => setSlug(slugFrom(title))}>Use …/{slugFrom(title)}</button>}
-            <label className="guest-check"><input type="checkbox" checked={showTitle} onChange={(e) => setShowTitle(e.target.checked)} />Show the title on the invitation page</label>
-            <span className="faint guest-hint">{showTitle ? 'Anyone with the address sees the title and your first name before the passcode.' : 'Before the passcode, the page shows only the date, the time and the office.'}</span>
-            <label className="ev-lobby"><span className="label">Lobby</span>
-              <select className="input" value={lobby} onChange={(e) => setLobby(e.target.value as LobbyRule)}>
-                {LOBBY_RULES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
+      <div className="dialog-cols">
+        <div>
+          <div className="field">
+            <label htmlFor="ev-title">Title</label>
+            <input id="ev-title" className="input" autoFocus maxLength={140} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Design review: P-12 isometrics" />
+          </div>
+          <div className={`form-row${allDay ? '' : ' three'}`}>
+            <div className="field">
+              <label htmlFor="ev-start">{allDay ? 'Day' : 'Starts'}</label>
+              {allDay
+                ? <input id="ev-start" className="input" type="date" value={toLocalInput(start).slice(0, 10)} onChange={(e) => { const t = new Date(`${e.target.value}T00:00:00`).getTime(); if (Number.isFinite(t)) setStart(t); }} />
+                : <input id="ev-start" className="input" type="datetime-local" step={300} value={toZoneInput(start, zone)} onChange={(e) => { const t = fromZoneInput(e.target.value, zone); if (Number.isFinite(t)) setStart(t); }} />}
+            </div>
+            <div className="field">
+              <label htmlFor="ev-len">{allDay ? 'Days' : 'Length'}</label>
+              {allDay
+                ? <select id="ev-len" className="input" value={Math.max(1, Math.round(minutes / 1440))} onChange={(e) => setMinutes(Number(e.target.value) * 1440)}>{[1, 2, 3, 4, 5, 7, 10, 14].map((n) => <option key={n} value={n}>{n === 1 ? '1 day' : `${n} days`}</option>)}</select>
+                : <select id="ev-len" className="input" value={minutes} onChange={(e) => setMinutes(Number(e.target.value))}>
+                    {[...new Set([...DURATIONS, minutes])].sort((a, b) => a - b).map((m) => <option key={m} value={m}>{m < 60 ? `${m} min` : m === 60 ? '1 hour' : `${m / 60} hours`} · until {zone ? timeIn(start + m * 60_000, zone, timeOpts()) : hm(start + m * 60_000)}</option>)}
+                  </select>}
+            </div>
+            {!allDay && (
+              <div className="field">
+                <label htmlFor="ev-zone">Time zone</label>
+                <ZoneSelect id="ev-zone" value={zone} onChange={setZone} empty={`My time · ${zoneName(localZone())}`} />
+              </div>
+            )}
+          </div>
+          {!allDay && zone && zone !== localZone() && <span className="faint" style={{ fontSize: 12 }}>That is {timeIn(start, localZone(), timeOpts())} – {timeIn(start + minutes * 60_000, localZone(), timeOpts())} your time. Invitees see it in their own time and in {zoneName(zone)} time.</span>}
+          <div className={`form-row${recurrence !== 'none' ? ' three' : ''}`}>
+            <div className="field">
+              <label htmlFor="ev-rep">Repeat</label>
+              <select id="ev-rep" className="input" value={recurrence} onChange={(e) => setRecurrence(e.target.value as Recurrence)}>
+                <option value="none">Does not repeat</option><option value="daily">Every day</option><option value="weekdays">Every weekday</option><option value="weekly">Every week</option><option value="monthly">Every month</option>
               </select>
-            </label>
-            {guests && <span className="faint guest-hint">The passcode is made when you save; then copy or download the invitation here.</span>}
+            </div>
+            {recurrence !== 'none' && <div className="field"><label htmlFor="ev-until">Until (optional)</label><input id="ev-until" className="input" type="date" value={until} onChange={(e) => setUntil(e.target.value)} /></div>}
+            <div className="field"><label htmlFor="ev-rem">Reminder</label>
+              <select id="ev-rem" className="input" value={reminder ?? ''} onChange={(e) => setReminder(e.target.value === '' ? null : Number(e.target.value))}>{REMINDERS.map(([v, l]) => <option key={String(v)} value={v ?? ''}>{l}</option>)}</select></div>
+          </div>
+          <div className="form-row">
+            <ToggleRow checked={allDay} onChange={(v) => { setAllDay(v); if (v) setMinutes(1440); else setMinutes(60); }} label="All day" />
+            <ToggleRow checked={online} onChange={setOnline} label="Hold it as a call in Dexterity Connect" />
+          </div>
+          <div className="field">
+            <label>People</label>
+            <div className="ev-invitees">
+              {people.map((id) => { const u = users.get(id); return u ? <span key={id} className="chip accent">{u.displayName}<button aria-label={`Remove ${u.displayName}`} onClick={() => setPeople(people.filter((x) => x !== id))}><Icon name="x" size={11} /></button></span> : null; })}
+              <input className="input ev-add" placeholder={people.length ? 'Add more people' : 'Invite people'} aria-label="Invite people" value={q} onChange={(e) => setQ(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter' && candidates[0]) { e.preventDefault(); setPeople([...people, candidates[0].id]); setQ(''); } }} />
+            </div>
+            {q && candidates.length > 0 && (
+              <div className="ev-suggest">{candidates.map((u) => <button key={u.id} onClick={() => { setPeople([...people, u.id]); setQ(''); }}><Avatar user={u} presence={presenceFor(u.id)} size="sm" />{u.displayName}<span className="faint">{u.title}</span></button>)}</div>
+            )}
+          </div>
+          <div className="form-row">
+            <div className="field">
+              <label htmlFor="ev-venue">Conference room</label>
+              <select id="ev-venue" className="input" value={venueId} onChange={(e) => setVenueId(e.target.value)}>
+                <option value="">{venues.length ? 'No room' : 'No rooms set up yet'}</option>
+                {venues.map((v) => <option key={v.id} value={v.id}>{v.name}{v.capacity ? ` · seats ${v.capacity}` : ''}</option>)}
+              </select>
+            </div>
+            {venueId ? <div className="field"><label>&nbsp;</label><span className="faint" style={{ fontSize: 12.5, paddingTop: 8 }}>{(venues.find((v) => v.id === venueId)?.capacity ?? 999) < people.length + 1 ? 'More people than seats' : 'Booked when you save'}</span></div>
+              : <div className="field"><label htmlFor="ev-loc">Or a place</label><input id="ev-loc" className="input" maxLength={140} value={location} onChange={(e) => setLocation(e.target.value)} placeholder="Client office, site…" /></div>}
           </div>
         </div>
-      )}
-      {evNow?.online && !evNow.cancelled && <EventInvite ev={evNow} users={users} meId={meId} office={session.hub.name} />}
+        <div>
+          <div className="field">
+            <label htmlFor="ev-conv">Conversation</label>
+            <select id="ev-conv" className="input" value={convId} onChange={(e) => { setConvId(e.target.value); const c = conversations.get(e.target.value); if (c && !ev) setPeople([...new Set([...people, ...c.members.filter((u) => u !== meId)])]); }}>
+              <option value="">None</option>
+              {[...conversations.values()].filter((c) => c.joined).map((c) => <option key={c.id} value={c.id}>{convTitle(c, users, meId)}</option>)}
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="ev-desc">Agenda (optional)</label>
+            <textarea id="ev-desc" className="input" rows={3} maxLength={4000} value={description} onChange={(e) => setDescription(e.target.value)} />
+          </div>
+          {!evNow && online && (
+            <div className="field ev-page">
+              <label>Meeting page for guests</label>
+              <div className="ev-page-box">
+                <ToggleRow checked={guests} onChange={setGuests} label="Guests from outside can join from a browser" />
+                <SlugField meetingId={null} value={slug} site={site} onSave={setSlug} />
+                {!slug && slugFrom(title) && <button type="button" className="link ev-suggest-slug" onClick={() => setSlug(slugFrom(title))}>Use …/{slugFrom(title)}</button>}
+                <label className="guest-check"><input type="checkbox" checked={showTitle} onChange={(e) => setShowTitle(e.target.checked)} />Show the title on the invitation page</label>
+                <span className="faint guest-hint">{showTitle ? 'Anyone with the address sees the title and your first name before the passcode.' : 'Before the passcode, the page shows only the date, the time and the office.'}</span>
+                <label className="ev-lobby"><span className="label">Lobby</span>
+                  <select className="input" value={lobby} onChange={(e) => setLobby(e.target.value as LobbyRule)}>
+                    {LOBBY_RULES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
+                  </select>
+                </label>
+                {guests && <span className="faint guest-hint">The passcode is made when you save; then copy or download the invitation here.</span>}
+              </div>
+            </div>
+          )}
+          {evNow?.online && !evNow.cancelled && <EventInvite ev={evNow} users={users} meId={meId} office={session.hub.name} />}
+        </div>
+      </div>
       {clashNames.length > 0 && <div className="ev-clash"><Icon name="warning" size={15} />Busy then: {clashNames.join(', ')}</div>}
       <div className="dialog-actions">
         <span className="faint">{describeSpan(allDay ? startOfDay(start) : start, end, allDay)}</span>
