@@ -56,9 +56,9 @@ export const BASE_CSS = `
   --dex-stroke: rgba(19,43,46,.09); --dex-stroke-strong: rgba(19,43,46,.16); --dex-subtle: rgba(19,43,46,.045);
   --dex-accent: #1c7680; --dex-accent-soft: rgba(42,140,152,.12); --dex-accent-text: #ffffff; --dex-accent-ink: #1e6066;
   --dex-amber: #f7af44; --dex-amber-soft: rgba(247,175,68,.18); --dex-ok: #2b8a4b; --dex-danger: #b23628;
-  --dex-font-body: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
-  --dex-font-mono: 'Cascadia Mono', 'JetBrains Mono', Consolas, ui-monospace, monospace;
-  --dex-font-display: 'Outfit Variable', 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif;
+  --dex-font-body: 'IBM Plex Sans Variable', 'IBM Plex Sans', 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+  --dex-font-mono: 'Martian Mono Variable', 'Martian Mono', 'Cascadia Mono', Consolas, ui-monospace, monospace;
+  --dex-font-display: 'Chakra Petch', 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }

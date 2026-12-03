@@ -2,10 +2,22 @@
    Windows 11 native: content layers float on Mica, system light/dark, Dexterity teal as the
    accent and amber reserved for attention (approvals, mentions, unread). */
 
+/* Typefaces, bundled (all SIL OFL 1.1) so every PC, browser guest and phone sees the same:
+   Chakra Petch for display (title-block lettering), IBM Plex Sans for body, Martian Mono for
+   tags, paths and codes. None of them has Devanagari or Tamil; those characters fall through
+   to the Windows Indic fonts (Nirmala UI) after the Segoe UI entries below. */
+@import '@fontsource/chakra-petch/400.css';
+@import '@fontsource/chakra-petch/500.css';
+@import '@fontsource/chakra-petch/600.css';
+@import '@fontsource/chakra-petch/700.css';
+@import '@fontsource-variable/ibm-plex-sans/wght.css';
+@import '@fontsource-variable/ibm-plex-sans/wght-italic.css';
+@import '@fontsource-variable/martian-mono/wght.css';
+
 :root {
-  --font-display: 'Outfit Variable', 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif;
-  --font-body: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif;
-  --font-mono: 'Cascadia Mono', 'JetBrains Mono', Consolas, ui-monospace, monospace;
+  --font-display: 'Chakra Petch', 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif;
+  --font-body: 'IBM Plex Sans Variable', 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --font-mono: 'Martian Mono Variable', 'Cascadia Mono', Consolas, ui-monospace, monospace;
 
   --radius-s: 4px;
   --radius-m: 8px;
@@ -1105,7 +1117,7 @@ select[multiple].input { height: auto; padding: 4px; }
 .board-canvas.tool-erase { cursor: cell; }
 .board-canvas.tool-text { cursor: text; }
 .board-loading { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; }
-.board-text { position: absolute; z-index: 3; min-width: 180px; min-height: 40px; padding: 4px 6px; border: 1.5px dashed var(--accent); border-radius: 4px; background: var(--layer-solid); font: 600 16px "Segoe UI", system-ui, sans-serif; resize: both; }
+.board-text { position: absolute; z-index: 3; min-width: 180px; min-height: 40px; padding: 4px 6px; border: 1.5px dashed var(--accent); border-radius: 4px; background: var(--layer-solid); font: 600 16px var(--font-body); resize: both; }
 .board-hint { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); font-size: 12px; padding: 4px 10px; border-radius: 12px; background: var(--layer-solid); border: 1px solid var(--stroke); }
 
 .voice-rec { display: flex; align-items: center; gap: 10px; flex: 1; padding: 0 6px; min-height: 36px; }

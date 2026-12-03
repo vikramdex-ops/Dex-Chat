@@ -26,5 +26,7 @@ Source: dexteritydesign.co.in (Dexterity International Contractors & Engineers F
 ## Type
 
 The website uses **Outfit** (display/body), **Cormorant Garamond** (editorial accents) and **JetBrains Mono**.
-The app bundles Outfit and JetBrains Mono locally (both SIL OFL) so it renders identically offline; body text
-falls back to Segoe UI Variable to stay native on Windows 11.
+The app (Dexterity Connect and the Dexterity Meet pages) has its own set, bundled locally (all SIL OFL) so it
+renders identically offline and for browser guests: **Chakra Petch** (display: titles, names, initials; squared,
+chamfered letters like a drawing title block), **IBM Plex Sans** (body) and **Martian Mono** (tags, paths, codes).
+Segoe UI Variable stays as the fallback, and covers Devanagari and Tamil through the Windows Indic fonts.

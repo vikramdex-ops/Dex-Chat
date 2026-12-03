@@ -1,4 +1,3 @@
-import '@fontsource-variable/outfit';
 import '../../desktop/src/renderer/styles.css';
 import { createRoot } from 'react-dom/client';
 import { installMobileBridge } from './bridge.ts';

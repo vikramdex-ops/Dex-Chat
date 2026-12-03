@@ -223,8 +223,8 @@ So:
 4. **Headers on every page:**
    - `Content-Security-Policy` with `default-src 'none'`, `script-src 'self'`, `style-src 'self'`,
      `font-src 'self'` and `connect-src 'self' wss://<this host>`. No inline code, no `eval`, and
-     no request to any other host: no fonts CDN, no analytics. The fonts (Outfit, JetBrains Mono)
-     are served by the site.
+     no request to any other host: no fonts CDN, no analytics. The fonts (Chakra Petch, IBM Plex
+     Sans, Martian Mono) are served by the site.
    - `frame-ancestors 'none'` and `X-Frame-Options: DENY`.
    - `Referrer-Policy: no-referrer`.
    - HSTS for a year.

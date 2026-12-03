@@ -1,9 +1,13 @@
-Fonts served by the Dexterity Meet pages (apps/gateway/meet/fonts), both under the SIL Open Font License 1.1:
+Fonts served by the Dexterity Meet pages (apps/gateway/meet/fonts), all under the SIL Open Font License 1.1:
 
-outfit-latin-wght-normal.woff2       Outfit (variable, Latin subset, via Fontsource @fontsource-variable/outfit)
-                                     Copyright 2021 The Outfit Project Authors (https://github.com/Outfitio/Outfit-Fonts)
-jetbrains-mono-latin-500.woff2        JetBrains Mono 500 (Latin subset, as served by Hopper's Dexterity Share page)
-                                     Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
+chakra-petch-latin-{300,400,500,600,700}-normal.woff2
+                                     Chakra Petch (Latin subset, via Fontsource @fontsource/chakra-petch)
+                                     Copyright 2018 The Chakra Petch Project Authors (https://github.com/m4rc1e/Chakra-Petch.git)
+ibm-plex-sans-latin-wght-normal.woff2, ibm-plex-sans-latin-ext-wght-normal.woff2
+                                     IBM Plex Sans (variable, Latin and Latin Extended subsets, via Fontsource @fontsource-variable/ibm-plex-sans)
+                                     Copyright 2019 IBM Corp. All rights reserved.
+martian-mono-latin-wght-normal.woff2 Martian Mono (variable, Latin subset, via Fontsource @fontsource-variable/martian-mono)
+                                     Copyright 2020 The Martian Mono Project Authors (https://github.com/evilmartians/mono)
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:
