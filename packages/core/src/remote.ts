@@ -163,11 +163,18 @@ export const fromUtf8 = (b: Uint8Array) => dec.decode(b);
 
 // ------------------------------------------------------------------ setup codes
 /** Where a device finds its hub from outside the office, and how it knows it is the right one. */
-export interface RemoteInfo { url: string; hubId: string; fp: string; name?: string }
+export interface RemoteInfo {
+  url: string; hubId: string; fp: string; name?: string;
+  /** A guest invite ("DEX-XXXXX-XXXXX"): the device joins as a guest, approved at once, from anywhere. */
+  invite?: string;
+}
+
+/** The shape of a guest invite code, with or without its dashes. */
+export const INVITE_RE = /^DEX-?[A-Z2-9]{5}-?[A-Z2-9]{5}$/;
 
 /** "DXC1-…": everything a new phone or home laptop needs to reach the hub through the gateway. */
 export function setupCode(r: RemoteInfo): string {
-  return `DXC1-${b64(enc.encode(JSON.stringify({ u: r.url, h: r.hubId, f: r.fp, n: r.name ?? '' }))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')}`;
+  return `DXC1-${b64(enc.encode(JSON.stringify({ u: r.url, h: r.hubId, f: r.fp, n: r.name ?? '', ...(r.invite ? { i: r.invite } : {}) }))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')}`;
 }
 
 export function parseSetupCode(raw: string): RemoteInfo | null {
@@ -175,9 +182,10 @@ export function parseSetupCode(raw: string): RemoteInfo | null {
   if (!m) return null;
   try {
     const s = m[1].replace(/-/g, '+').replace(/_/g, '/');
-    const j = JSON.parse(dec.decode(unb64(s + '='.repeat((4 - (s.length % 4)) % 4)))) as { u: string; h: string; f: string; n?: string };
+    const j = JSON.parse(dec.decode(unb64(s + '='.repeat((4 - (s.length % 4)) % 4)))) as { u: string; h: string; f: string; n?: string; i?: unknown };
+    if (j.i !== undefined && (typeof j.i !== 'string' || !INVITE_RE.test(j.i))) return null;
     if (!/^(https:\/\/[^\s/]+|http:\/\/(127\.0\.0\.1|localhost)(:\d+)?)(\/[^\s]*)?$/.test(j.u) || !/^[0-9A-Za-z_-]{6,64}$/.test(j.h) || !/^([0-9A-F]{2}:){31}[0-9A-F]{2}$/.test(j.f)) return null;
-    return { url: j.u.replace(/\/+$/, ''), hubId: j.h, fp: j.f, name: j.n || undefined };
+    return { url: j.u.replace(/\/+$/, ''), hubId: j.h, fp: j.f, name: j.n || undefined, ...(j.i ? { invite: j.i } : {}) };
   } catch { return null; }
 }
 

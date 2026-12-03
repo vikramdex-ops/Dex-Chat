@@ -932,7 +932,11 @@ export interface Ops extends FlowOps, BotOps, MessageKindOps, NibOps {
   'push.test': { req: void; res: { ok: boolean; error: string | null } };
   'push.status': { req: void; res: { subscribed: boolean; lastOk: number | null; lastError: string | null } };
   'admin.guests.invites': { req: void; res: GuestInvite[] };
-  'admin.guests.invite': { req: { spaceIds: string[]; accessDays: number; validDays: number; uses: number; note?: string }; res: GuestInvite & { code: string } };
+  'admin.guests.invite': {
+    req: { spaceIds: string[]; accessDays: number; validDays: number; uses: number; note?: string };
+    /** `outside`: when access from outside the office is on, a code (and browser link) that also carries the way in, so a guest can join from anywhere, in the app or a browser. */
+    res: GuestInvite & { code: string; outside: { code: string; link: string } | null };
+  };
   'admin.guests.revokeInvite': { req: { id: string }; res: { ok: true } };
   'admin.guests.list': { req: void; res: Array<{ user: PublicUser; until: number | null }> };
   'admin.guests.extend': { req: { userId: string; days: number }; res: { until: number } };

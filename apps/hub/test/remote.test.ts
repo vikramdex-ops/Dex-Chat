@@ -1,6 +1,6 @@
 // Outside the office: a real gateway (the Cloudflare Worker, run locally in Cloudflare's workerd
 // runtime by wrangler), the hub connected to it, and devices that cannot reach the office network.
-import { parsePairCode } from '@dex/core/remote';
+import { parsePairCode, parseSetupCode } from '@dex/core/remote';
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
@@ -217,5 +217,51 @@ test('from outside the office: the update mirror through the gateway (feed, then
   const inFlight = phone.c.http({ method: 'GET', path: feed.assets[0].url });
   phone.c.disconnect();
   await assert.rejects(async () => { await read(await inFlight); });
+  await owner.request('admin.remote.set', { enabled: false });
+});
+
+test('from outside the office: a guest joins with the code for outside from the invite, approved at once', async (t) => {
+  if (skip) { t.skip(skip); return; }
+  const { hub, owner, priya } = await office();
+  const space = await owner.request('conv.create', { kind: 'space', name: 'P-12 Client review', members: [me(priya)] });
+  const invite = () => owner.request('admin.guests.invite', { spaceIds: [space.id], accessDays: 7, validDays: 3, uses: 1 });
+  // no way in from outside yet: only the short code, for the office network
+  assert.equal((await invite()).outside, null);
+
+  await owner.request('admin.remote.set', { url: gateway!.url, enabled: true, allowJoin: false });
+  await connected(owner);
+  assert.equal((await invite()).outside, null, 'new devices may not join from outside: no code that cannot work');
+
+  await owner.request('admin.remote.set', { allowJoin: true });
+  const inv = await invite();
+  assert.ok(inv.outside, 'a code for outside');
+  assert.equal(inv.outside.link, `${gateway!.url}/app/#${inv.outside.code}`);
+  const r = parseSetupCode(inv.outside.code)!;
+  assert.deepEqual(r, { url: gateway!.url, hubId: hub.info.id, fp: hub.fingerprint, name: hub.info.name, invite: inv.code });
+
+  // the client engineer, on their own network: the gateway only, the invite from the code
+  const guest = new HubClient({ identity: createIdentity(), account: { username: 'ana', domain: 'CLIENTCO', displayName: 'Ana Client', hostname: 'ANA-LAPTOP' } });
+  cleanups.push(() => guest.disconnect());
+  guest.setInvite(r.invite!);
+  guest.connect({ host: '', port: 0, hubId: r.hubId, fp: r.fp, remote: { url: r.url, hubId: r.hubId } });
+  await until(guest, (s) => s.kind === 'ready', 15000);
+  assert.equal(guest.viaGateway, true);
+  const guests = await owner.request('admin.guests.list');
+  assert.ok(guests.some((g) => g.user.displayName === 'Ana Client' && g.until), 'a guest, with an end date');
+
+  // in the Space the invite names, talking both ways
+  const got = nextEvent<Message>(guest, 'msg.new', (m) => m.convId === space.id, 8000);
+  await send(priya, space.id, 'Welcome, Ana. The isometrics are pinned.');
+  assert.equal((await got).body, 'Welcome, Ana. The isometrics are pinned.');
+  const back = nextEvent<Message>(priya, 'msg.new', (m) => m.convId === space.id, 8000);
+  await send(guest, space.id, 'Thanks, reviewing now');
+  assert.equal((await back).body, 'Thanks, reviewing now');
+
+  // the code is used up
+  const again = new HubClient({ identity: createIdentity(), account: { username: 'bo', domain: 'CLIENTCO', displayName: 'Bo', hostname: 'BO-LAPTOP' } });
+  cleanups.push(() => again.disconnect());
+  again.setInvite(r.invite!);
+  again.connect({ host: '', port: 0, hubId: r.hubId, fp: r.fp, remote: { url: r.url, hubId: r.hubId } });
+  await until(again, (s) => s.kind === 'rejected', 15000);
   await owner.request('admin.remote.set', { enabled: false });
 });

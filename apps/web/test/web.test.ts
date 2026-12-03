@@ -43,6 +43,10 @@ test('joining from an iPhone: always through the gateway, never the office addre
   assert.equal(setup.kind, 'setup');
   assert.equal(setup.pairToken, null);
   assert.equal(setup.target.host, '');
+  assert.equal(setup.invite, null);
+  const guest = webTarget(setupCode({ url: 'https://gw.example.workers.dev', hubId: 'hub1234567', fp: FP, name: 'Office', invite: 'DEX-ABCDE-FGH23' }));
+  assert.equal(guest.invite, 'DEX-ABCDE-FGH23', 'a guest invite carried in the code');
+  assert.equal(guest.target.remote?.url, 'https://gw.example.workers.dev');
   assert.throws(() => webTarget('DXP1-short'), /not complete/);
   assert.throws(() => webTarget('hello'), /not complete/);
 });
