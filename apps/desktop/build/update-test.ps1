@@ -183,14 +183,16 @@ foreach ($case in 'all-users', 'all-users-admin', 'app-as-admin') {
   $b = Get-App
   $updated = [bool] $b -and ($b.Version -eq $newVersion -or $b.Version -eq ($newVersion -replace '\.0$', ''))
   Check ($script:dialog -notmatch 'Failed to uninstall old application files') 'never the bare "Failed to uninstall old application files" error'
-  if ($case -eq 'all-users') {
-    # without administrator rights the setup asks Windows for them; where Windows cannot give them
-    # (this runner has no consent prompt), it says what to do and opens the app the person had
-    Check ($updated -or $script:dialog -match 'Windows has to allow the update') "updated ($($b.Version)), or told what to do ($r)"
+  if ($case -ne 'all-users-admin') {
+    # without administrator rights the setup asks Windows for them (it installs for everyone, also
+    # over an install for one person); where Windows cannot give them (this runner has no consent
+    # prompt), it says what to do and opens the app the person had
+    Check ($updated -or $script:dialog -match 'Windows has to allow') "updated ($($b.Version)), or told what to do ($r)"
     if (-not $updated) { Start-Sleep -Seconds 5; Check ((Get-AppProcesses $a.Dir).Count -gt 0) 'and the app is open again' }
   } else {
     Check ($r -eq 'finished') "the update finished without a dialog ($r)"
     Check $updated "the new version is installed ($($b.Version))"
+    Check ($updated -and $b.Key -like '*HKEY_LOCAL_MACHINE*') "installed for everyone ($($b.Key -replace '^.*::', ''))"
   }
   Save-Screen "after-$case"
 }
