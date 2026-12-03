@@ -21,14 +21,23 @@
   ClearErrors
   ${GetOptions} $R0 "/currentuser" $R1
   ${if} ${Errors}
-    ${ifNot} ${UAC_IsAdmin}
-      !insertmacro UAC_RunElevated
-      ${if} $0 == 0
-      ${andIf} $1 == 1
-        ; the copy with administrator rights did the work
-        SetErrorLevel $2
-        Quit
-      ${endIf}
+    ; administrator rights this process really has (UAC_IsAdmin also says yes for an administrator's
+    ; account running without them, e.g. runas /trustlevel: the setup then removed the install for
+    ; one person and could not write to Program Files). As dexUninstallCheck below: start this setup
+    ; again with them (Windows asks once); --dex-elevated marks that copy, which never asks again.
+    UserInfo::GetAccountType
+    Pop $R1
+    ${if} $R1 != "Admin"
+      ClearErrors
+      ${GetOptions} $R0 "--dex-elevated" $R2
+      ${if} ${Errors}
+        ClearErrors
+        ExecShell "runas" "$EXEPATH" "$R0 --dex-elevated"
+        ${ifNot} ${Errors}
+          SetErrorLevel 0
+          Quit
+        ${endif}
+      ${endif}
       MessageBox MB_OK|MB_ICONEXCLAMATION "Dexterity Connect is installed for everyone who uses this PC, so Windows has to allow it.$\r$\n$\r$\nRun the setup again and click Yes when Windows asks for permission (an administrator may have to sign in)."
       ; an update the person did not allow: open the version they have again
       ${if} ${FileExists} "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
