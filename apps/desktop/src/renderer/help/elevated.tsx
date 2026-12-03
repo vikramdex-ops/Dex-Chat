@@ -106,6 +106,17 @@ function Viewer({ s }: { s: ElevatedSession }) {
   const img = useRef<HTMLImageElement>(null);
   const [size, setSize] = useState<{ w: number; h: number } | null>(null);
   const [controlling, setControlling] = useState(true);
+  // the PC's monitors, which one the picture shows (-1: all of them), and the one asked for until it comes
+  const [mons, setMons] = useState<MachineFrame['mons']>([]);
+  const [view, setView] = useState(-1);
+  const [want, setWant] = useState<number | null>(null);
+  const stage = useRef<HTMLDivElement>(null);
+  const [full, setFull] = useState(false);
+  useEffect(() => {
+    const on = () => setFull(document.fullscreenElement === stage.current && !!stage.current);
+    document.addEventListener('fullscreenchange', on);
+    return () => { document.removeEventListener('fullscreenchange', on); if (document.fullscreenElement) void document.exitFullscreen().catch(() => {}); };
+  }, []);
   const ticket = useHelp(() => ticketById(s.ticketId));
   useEffect(() => {
     // every picture is acknowledged as it arrives (the PC sends at most two ahead), whether it is
@@ -123,14 +134,29 @@ function Viewer({ s }: { s: ElevatedSession }) {
       if (shown) URL.revokeObjectURL(shown);
       shown = url;
       setSize((cur) => (cur?.w === f.w && cur.h === f.h ? cur : { w: f.w, h: f.h }));
+      setMons((cur) => (cur.length === f.mons.length && cur.every((m, i) => m.x === f.mons[i].x && m.y === f.mons[i].y && m.w === f.mons[i].w && m.h === f.mons[i].h) ? cur : f.mons));
+      setView(f.view);
+      setWant((w) => (w === f.view ? null : w));
     };
     frameSubs.add(on);
     return () => { frameSubs.delete(on); if (shown) URL.revokeObjectURL(shown); };
   }, [s.id]);
   const run = (p: Promise<unknown>, ok?: string) => void p.then(() => { if (ok) toast(ok); }).catch((e: Error) => toast(e.message, true));
   const end = () => run(window.dex.request('machine.end', { s: s.id }).then(() => setCurrent(null)));
+  const show = (v: number) => {
+    if (v === (want ?? view)) return;
+    setWant(v);
+    void window.dex.request('machine.view', { s: s.id, view: v }).catch((e: Error) => { setWant(null); toast(e.message, true); });
+  };
+  const fullScreen = () => {
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+    else void stage.current?.requestFullscreen().catch(() => toast('Full screen is not available here.', true));
+  };
+  const sas = () => run(window.dex.request('machine.sas', { s: s.id }), 'Sent Ctrl+Alt+Del');
+  const picked = want ?? view;
+  const mon = view >= 0 ? mons[view] : null;
   return createPortal(
-    <div className="sup-stage elevated" role="dialog" aria-label={`Elevated control of ${s.hostname}`}>
+    <div ref={stage} className={`sup-stage elevated${full ? ' full' : ''}`} role="dialog" aria-label={`Elevated control of ${s.hostname}`}>
       <section className={`sup-field${controlling ? ' controlling' : ''}`} aria-label={`${s.hostname}'s screen`}>
         <figure className="sup-screen">
           <img ref={img} className="sup-frame" alt={`${s.hostname}'s screen`} />
@@ -139,7 +165,23 @@ function Viewer({ s }: { s: ElevatedSession }) {
             <ControlSurface label={`Using ${s.hostname}`} tag={`YOU ARE USING ${s.hostname.toUpperCase()} WITH ADMINISTRATOR RIGHTS`} action="Let go" onAction={() => setControlling(false)}
               send={(msg) => void window.dex.request('machine.input', { s: s.id, msg }).catch(() => {})} />
           )}
-          <figcaption className="room-cap"><b>PC</b><span translate="no">{s.hostname}{size ? ` · ${size.w}×${size.h}` : ''}{s.pausedAt ? ' · WAITING FOR THE PC' : ''}</span></figcaption>
+          <figcaption className="room-cap"><b>PC</b><span translate="no">{s.hostname}{mons.length > 1 ? (mon ? ` · MONITOR ${view + 1} OF ${mons.length} · ${mon.w}×${mon.h}` : ` · ALL ${mons.length} MONITORS`) : size ? ` · ${size.w}×${size.h}` : ''}{s.pausedAt ? ' · WAITING FOR THE PC' : ''}</span></figcaption>
+          {size && (
+            <div className="el-bar" role="toolbar" aria-label="Screen">
+              {mons.length > 1 && (
+                <div className="el-mons" role="radiogroup" aria-label="Monitor">
+                  {mons.map((m, i) => (
+                    <button key={i} role="radio" aria-checked={picked === i} className={`${picked === i ? 'on' : ''}${want === i ? ' wait' : ''}`}
+                      title={`Monitor ${i + 1}: ${m.w}×${m.h}`} onClick={() => show(i)}>{i + 1}</button>
+                  ))}
+                  <button role="radio" aria-checked={picked === -1} className={`all${picked === -1 ? ' on' : ''}${want === -1 ? ' wait' : ''}`} title="All monitors side by side" onClick={() => show(-1)}>All</button>
+                </div>
+              )}
+              <button onClick={fullScreen} title={full ? 'Leave full screen (Esc)' : 'Full screen'}><Icon name={full ? 'minimize' : 'expand'} size={15} /><span>{full ? 'Exit full screen' : 'Full screen'}</span></button>
+              {full && <button onClick={sas} disabled={!!s.pausedAt} title="The real Ctrl+Alt+Del (Windows security screen)"><Icon name="lock" size={15} /><span>Ctrl+Alt+Del</span></button>}
+              {full && <button className="end" onClick={end}><Icon name="phone-off" size={15} /><span>End</span></button>}
+            </div>
+          )}
         </figure>
       </section>
       <aside className="sup-side">
@@ -160,7 +202,7 @@ function Viewer({ s }: { s: ElevatedSession }) {
               <Icon name="lock" size={17} /><span>{s.privacy ? 'Privacy on' : 'Privacy screen'}</span>
             </button>
           )}
-          <button onClick={() => run(window.dex.request('machine.sas', { s: s.id }), 'Sent Ctrl+Alt+Del')} disabled={!!s.pausedAt} title="The real Ctrl+Alt+Del (Windows security screen)"><Icon name="lock" size={17} /><span>Ctrl+Alt+Del</span></button>
+          <button onClick={sas} disabled={!!s.pausedAt} title="The real Ctrl+Alt+Del (Windows security screen)"><Icon name="lock" size={17} /><span>Ctrl+Alt+Del</span></button>
           <button className="end" onClick={end}><Icon name="phone-off" size={17} /><span>End</span></button>
         </div>
       </aside>

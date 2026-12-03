@@ -1187,6 +1187,8 @@ export interface Ops extends FlowOps, BotOps, MessageKindOps, NibOps {
   'machine.input': { req: { s: string; msg: unknown }; res: { ok: true } };
   /** Ctrl+Alt+Del on the PC (the secure attention sequence, sent by the service). */
   'machine.sas': { req: { s: string }; res: { ok: true } };
+  /** Which of the PC's monitors IT sees and uses: an index (left to right), or -1 for all of them. */
+  'machine.view': { req: { s: string; view: number }; res: { ok: true } };
   /** The technician drew a picture: the PC may send the next. */
   'machine.ack': { req: { s: string; seq: number }; res: { ok: true } };
   'machine.end': { req: { s: string }; res: { ok: true } };

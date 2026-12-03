@@ -104,6 +104,10 @@ test('elevated control: IT staff only, policy on, input through the gate, pictur
   assert.equal((chord.e as unknown[]).length, 2, 'Delete with Ctrl+Alt held is dropped');
   await ravi.request('machine.sas', { s: s.id });
   assert.equal((await m.next('m.sas')).s, s.id);
+  // one monitor, or all of them
+  await ravi.request('machine.view', { s: s.id, view: 1 });
+  assert.equal((await m.next('m.view')).view, 1);
+  await assert.rejects(ravi.request('machine.view', { s: s.id, view: 99 }), /monitor/);
   // the ticket is for the person signed in to the PC
   const tickets = await ravi.request('help.queue', { status: 'all' });
   const t = tickets.find((x) => x.id === s.ticketId)!;
