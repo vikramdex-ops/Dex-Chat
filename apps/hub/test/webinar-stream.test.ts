@@ -4,10 +4,13 @@
 // ffmpeg in listen mode), which must receive frames. The stream key never appears in a message.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import net from 'node:net';
 import { spawn, execFile } from 'node:child_process';
 import type { StreamStatus } from '@dex/core';
-import { LiveStream, RTMP_RE, STREAM_KEY_RE, ffmpegCandidates, findFfmpeg, parseProgress, streamTarget } from '../src/webinar-stream.ts';
+import { LiveStream, RTMP_RE, STREAM_KEY_RE, ffmpegCandidates, findFfmpeg, parseProgress, realFfmpeg, streamTarget } from '../src/webinar-stream.ts';
 
 test('ffmpeg is looked for in a configured path, then PATH, then where Windows installers put it', () => {
   const win = ffmpegCandidates('D:\\tools\\ffmpeg.exe', { PATH: 'C:\\Windows;C:\\bin', ProgramFiles: 'C:\\Program Files', LOCALAPPDATA: 'C:\\Users\\hub\\AppData\\Local', ProgramData: 'C:\\ProgramData', USERPROFILE: 'C:\\Users\\hub' }, 'win32');
@@ -108,4 +111,17 @@ test('a stream to an address nobody listens on fails with a message, without the
   assert.ok(failed!.message);
   assert.ok(!JSON.stringify(seen).includes(key));
   stream.stop();
+});
+
+test('a launcher shim (scoop) is followed to the real ffmpeg, so stopping it stops ffmpeg', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dex-shim-'));
+  const shim = path.join(dir, 'ffmpeg.exe');
+  const real = path.join(dir, 'real-ffmpeg.exe');
+  fs.writeFileSync(shim, '');
+  fs.writeFileSync(real, '');
+  assert.equal(realFfmpeg(shim), shim, 'no .shim beside it: itself');
+  fs.writeFileSync(path.join(dir, 'ffmpeg.shim'), `path = "${real}"\r\n`);
+  assert.equal(realFfmpeg(shim), real);
+  fs.writeFileSync(path.join(dir, 'ffmpeg.shim'), `path = "${path.join(dir, 'missing.exe')}"\r\n`);
+  assert.equal(realFfmpeg(shim), shim, 'a shim pointing nowhere: itself');
 });
