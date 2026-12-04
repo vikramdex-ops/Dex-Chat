@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { EmojiPicker } from '../chat/EmojiPicker.tsx';
 import { MAX_STAMPS, STAMPS_DEFAULT, setStampsOnHand, stampsOnHand } from '../chat/quick.ts';
-import type { Session } from '@dex/core';
+import type { Ops, Session } from '@dex/core';
 import type { AppState, MessageSound, Settings, Theme } from '../../shared/bridge.ts';
 import { playSound } from '../sounds.ts';
 import { RemoteSettings } from './Remote.tsx';
@@ -220,6 +220,7 @@ export function SettingsView({ state, session }: { state: AppState; session: Ses
             <div className="txt"><div>Show message text in notifications</div><div className="faint">Turn off if others can see your screen.</div></div>
             <Toggle label="Show message text in notifications" checked={state.settings.showPreviews} onChange={(v) => set({ showPreviews: v })} />
           </div>
+          <ToolNoticeGroups />
         </section>
 
         {state.platform === 'android' && <section>
@@ -408,6 +409,33 @@ function PrefsIndex({ root }: { root: React.RefObject<HTMLDivElement | null> }) 
 }
 
 /** The stamps kept on hand in the Stamp flyout of the spine tool column: up to four. */
+/** "From Dexterity One" and other tools: each kind of notice they send through Nib, on or off (docs/TOOL-NOTICES.md "Groups"). */
+function ToolNoticeGroups() {
+  const toast = useToast();
+  const [groups, setGroups] = useState<Ops['me.toolNotices']['res']>([]);
+  useEffect(() => { void window.dex.request('me.toolNotices', undefined).then(setGroups).catch(() => {}); }, []);
+  const tools = [...new Set(groups.map((g) => g.botId))];
+  const flip = (botId: string, group: string, on: boolean) => {
+    setGroups((gs) => gs.map((g) => (g.botId === botId && g.group === group ? { ...g, muted: !on } : g)));
+    void window.dex.request('me.toolNotices.mute', { botId, group, muted: !on }).catch((e: Error) => {
+      toast(e.message, true);
+      setGroups((gs) => gs.map((g) => (g.botId === botId && g.group === group ? { ...g, muted: on } : g)));
+    });
+  };
+  return <>{tools.map((botId) => {
+    const mine = groups.filter((g) => g.botId === botId);
+    return (
+      <div className="setting tool-groups" key={botId}>
+        <Icon name="bot" className="lead" />
+        <div className="txt"><div>From {mine[0].tool}</div><div className="faint">What it tells you through Nib. Turn off what you do not need here.</div></div>
+        <span className="tool-group-list">
+          {mine.map((g) => <span key={g.group} className="tool-group"><span>{g.group}</span><Toggle label={`${g.group} from ${g.tool}`} checked={!g.muted} onChange={(v) => flip(botId, g.group, v)} /></span>)}
+        </span>
+      </div>
+    );
+  })}</>;
+}
+
 function StampsOnHand() {
   const [list, setList] = useState(stampsOnHand());
   const [editing, setEditing] = useState<number | null>(null);

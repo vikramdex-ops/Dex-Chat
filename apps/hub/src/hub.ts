@@ -1754,6 +1754,15 @@ export class Hub {
           .sort((a, b) => Number(b.current) - Number(a.current) || (b.lastSeen ?? b.createdAt) - (a.lastSeen ?? a.createdAt)) satisfies Ops['me.devices']['res'];
       }
 
+      case 'me.toolNotices':
+        return this.toolNotices.groupsFor(conn.userId!) satisfies Ops['me.toolNotices']['res'];
+
+      case 'me.toolNotices.mute': {
+        if (typeof d.botId !== 'string' || typeof d.group !== 'string') throw new OpError('Say which tool and which notices.');
+        if (!this.toolNotices.setMuted(conn.userId!, d.botId, d.group, d.muted === true)) throw new OpError('You have had no such notices.');
+        return { ok: true } satisfies Ops['me.toolNotices.mute']['res'];
+      }
+
       case 'me.devices.remove': {
         const device = typeof d.deviceId === 'string' ? this.store.device(d.deviceId) : null;
         if (!device || device.userId !== conn.userId) throw new OpError('Device not found.');

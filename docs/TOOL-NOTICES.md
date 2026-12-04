@@ -33,6 +33,8 @@ nothing in Connect has to change when a new tool is added.
 
 Recipients are Windows sign-ins (`priya.raman` or `DEX\priya.raman`), which the office already
 knows from the Directory: nobody links an account, and nobody needs the tool installed to be told.
+A tool that signs people in by email (Dexterity One) can name them by email instead: the hub finds
+the one person whose Directory email it is.
 
 ## The requests
 
@@ -70,16 +72,17 @@ updated.
 
 | Field | Meaning |
 | --- | --- |
-| `to` | Up to 50 Windows sign-ins. A bare name must be one person in the office. |
+| `to` | Up to 50 Windows sign-ins or Directory emails. A bare name, or an email, must be one person in the office. |
 | `space` | Optional. A Space by name: the notice is also posted there, in the integration's own name (Nib speaks in Spaces only for the office's own news). |
 | `key` | Optional, up to 160 characters, yours to choose. The same key for the same person (or Space) is delivered once for 7 days. Make it from the thing that happened (`task:<id>:assigned`), never from the time you sent it. Without a key the same words are not repeated within 10 minutes. |
 | `kind` | Optional word after the tool's name: `task`, `mention`, `alert`, `reminder`, `review`, `update`. Anything else is left out. |
-| `from` | Optional sign-in of the person who caused it; shown as *from Vikram Shah* when the office knows them. |
+| `from` | Optional sign-in (or Directory email) of the person who caused it; shown as *from Vikram Shah* when the office knows them. |
 | `title` | One line, up to 200 characters, shown bold. |
 | `text` | Markdown, up to 2,000 characters. |
 | `lines` | Up to 8 list lines of 300 characters. |
 | `link` | `{ "title", "url" }` or just the address. Web links and the office tools' own (`https`, `http`, `dexconnect`, `projectopener`, `dexterity`, `sleuth`, `datum`); anything else is left out. Tool links are drawn as cards with **Open in…**. |
 | `via` | Optional `"integration"`: send this one in the tool's own name even when Nib is on. |
+| `group` | Optional `{ "name": "Check prints", "title": "{n} check prints waiting for you" }`: the kind of notice, up to 40 characters. Several of one group for one person within 2 minutes are one card, and each person can turn a group off. See [Groups](#groups). |
 
 At least one of `title`, `text`, `lines`, and at least one of `to`, `space`. Up to 64 KB.
 
@@ -105,6 +108,7 @@ The person sees, in their conversation with Nib:
 | --- | --- | --- |
 | `delivered` | Written now; `via` says `nib` or `integration`. | Nothing. |
 | `duplicate` | This key already reached them. | Nothing: it is a success. |
+| `muted` | The person turned this `group` off in Preferences. | Nothing: it is a success. |
 | `unknown` | Not one person in the office (no such sign-in, an ambiguous bare name, a bot, someone who can no longer sign in), or no such Space. | Do not retry. Show it to whoever set the recipient. |
 | `failed` | The hub could not write it. | Send the same request again with the same key. |
 
@@ -122,6 +126,23 @@ who covers. The notice is still delivered; the tool can tell the sender.
 | `429` | More than 120 deliveries in a minute for this integration. Nothing of the request was delivered. `Retry-After` and `retryAfterSec` say when. | Yes, the same request, after that long. |
 | `500` | Nothing got through. | Yes, with the same key. |
 | no answer | Hub away, network down, timeout. | Yes, with the same key. |
+
+## Groups
+
+A tool that sends many notices of a few kinds (Dexterity One: tasks, check prints, leave, comments)
+gives each one a `group`.
+
+- **One card for a burst.** When a second notice of the same group reaches the same person within
+  2 minutes of the last, the hub does not write a new line: it rewrites the earlier card as the
+  group's `title` (`{n}` is the count) with one line per notice, each with its link and who caused
+  it (the last 8 shown). A rewritten card does not ping again. After 2 minutes quiet, the next one
+  starts a new card.
+- **Each person chooses.** Preferences ▸ Notifications shows **From <tool>** with a switch for each
+  group the person has had. A group turned off is answered `muted` and not written.
+- Keys work as before: a retry of a notice already in a card is a `duplicate`.
+
+Inside the hub: the table `tool_notice_groups` (per person, integration and group: the switch and
+the card being added to); operations `me.toolNotices` and `me.toolNotices.mute`.
 
 ## What a well-behaved tool does
 

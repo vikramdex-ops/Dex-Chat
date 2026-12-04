@@ -591,6 +591,9 @@ select.input { padding-right: 6px; }
 .setting { display: flex; align-items: center; gap: 16px; padding: 14px 16px; background: var(--card); border: 1px solid var(--stroke); border-radius: var(--radius-m); }
 .setting + .setting { margin-top: 2px; }
 .setting .txt { flex: 1; min-width: 0; }
+.tool-groups { flex-wrap: wrap; }
+.tool-group-list { display: flex; flex-direction: column; gap: 6px; }
+.tool-group { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 200px; }
 .setting .txt .faint { font-size: 12px; margin-top: 2px; }
 .setting svg.lead { color: var(--text-2); flex: none; }
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; padding: 16px; background: var(--card); border: 1px solid var(--stroke); border-radius: var(--radius-m); }
