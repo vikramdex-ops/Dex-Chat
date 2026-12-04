@@ -148,6 +148,10 @@ numbers, mark items done or blocked, add a note or a blocker, and **Send to Meer
 The button names exactly who receives it. After sending you can still change it; the leads'
 cards follow ("changed after sending").
 
+When the hub is connected to Dexterity One, the sent sheet also goes into the person's daily log in One. One's log
+is the master record. Each item then shows where it stands there, and the wrap-up lists what is already in One.
+Each person can turn this off. See [ONE-DAYLOG.md](ONE-DAYLOG.md).
+
 ### 3.5 The nudge policy (getting it filled without being annoying)
 
 `nudgePolicy()` in `packages/core/src/nib.ts`, called by the hub every minute for each person.

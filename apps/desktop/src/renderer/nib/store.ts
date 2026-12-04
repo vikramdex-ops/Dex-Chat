@@ -116,6 +116,8 @@ export const nibWrap = (payload: import('@dex/core').Ops['nib.wrap']['req']) => 
 export const nibDay = (payload: import('@dex/core').Ops['nib.day']['req']) => act('nib.day', payload);
 export const nibLeave = async (input: NibLeaveInput) => { const r = await req('nib.leave', input); await refreshNib(); return r; };
 export const nibWelcomeSeen = () => act('nib.welcome.seen', undefined as never);
+/** Your own link to Dexterity One's daily log (docs/ONE-DAYLOG.md). */
+export const nibOneLink = (on: boolean) => act('nib.one.link', { on });
 
 // ------------------------------------------------------------------ cards in conversations
 const cards = new Map<string, { at: number; card: NibCard | null; error: string | null; kind: NibCardKind }>();

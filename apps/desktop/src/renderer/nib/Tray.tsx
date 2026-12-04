@@ -3,12 +3,12 @@
 // day sheet with numbers and words, and Nib's skills. Other views replace the body: who gave you
 // work, the wrap-up, the leave note, welcome back, the morning brief and the skills' answers.
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
-import type { NibItem, NibMe, NibParse, NibStatus, PublicUser, Session } from '@dex/core';
+import type { NibItem, NibMe, NibOneEntry, NibOneState, NibParse, NibStatus, PublicUser, Session } from '@dex/core';
 import { useChat } from '../chat/store.ts';
 import { Avatar, Icon, trapTab, useToast } from '../ui.tsx';
 import { NibTile } from './NibMark.tsx';
 import { DimBar, GiverTile, ItemQty, PersonPick, ProjectTag, Stepper } from './parts.tsx';
-import { nibDay, nibDelete, nibMeId, nibNow, nibSave, nibStart, nibWelcomeSeen, nibWrap, openTray, rankGivers, readWords, readWordsSmart, setView, useNib } from './store.ts';
+import { nibDay, nibDelete, nibMeId, nibNow, nibOneLink, nibSave, nibStart, nibWelcomeSeen, nibWrap, openTray, rankGivers, readWords, readWordsSmart, setView, useNib } from './store.ts';
 import type { SkillId, TrayView } from './store.ts';
 import { STATUS_WORD, clockOf, dayLabel, digestTimeText, firstName, greetingLine, qtyWords, wrapTimeText } from './words.ts';
 import { formatTime } from '../time.ts';
@@ -234,7 +234,7 @@ export function SheetList({ items, users, compact }: { items: NibItem[]; users: 
           <button className="nib-item-row" aria-expanded={open === x.id} onClick={() => setOpen(open === x.id ? null : x.id)}>
             <GiverTile id={x.giverId} name={x.giverName} users={users} />
             <span className="nib-item-main">
-              <span className="nib-item-title"><span translate="no">{x.activity}</span><ProjectTag code={x.project} />{x.carried && <span className="nib-carried mono">CARRIED</span>}{x.coverFor && <span className="nib-carried mono">COVER</span>}</span>
+              <span className="nib-item-title"><span translate="no">{x.activity}</span><ProjectTag code={x.project} />{x.carried && <span className="nib-carried mono">CARRIED</span>}{x.coverFor && <span className="nib-carried mono">COVER</span>}<OneChip state={x.one} /></span>
               {x.note && <span className="nib-item-note" translate="no">{x.note}</span>}
             </span>
             <ItemQty x={x} />
@@ -366,6 +366,54 @@ function StartView({ users }: { users: Map<string, PublicUser> }) {
   );
 }
 
+// ------------------------------------------------------------------ Dexterity One's daily log (docs/ONE-DAYLOG.md)
+const ONE_CHIP: Record<NibOneState, [string, string]> = {
+  waiting: ['ONE · WAITING', 'Goes to your daily log in Dexterity One in a moment (or when One is back).'],
+  sent: ['IN ONE', 'In your daily log in Dexterity One.'],
+  unassigned: ['IN ONE · NO JOB', 'In your daily log in Dexterity One without a job: the project is not a One job number. Choose the job in One.'],
+  changed: ['CHANGED IN ONE', 'Someone changed this line in Dexterity One. One’s version stays; changes here no longer reach it.'],
+  refused: ['NOT IN ONE', 'Dexterity One did not take this day. An administrator can see why in Control room ▸ Integrations.'],
+};
+function OneChip({ state }: { state: NibOneState | null | undefined }) {
+  if (!state) return null;
+  const [word, why] = ONE_CHIP[state];
+  return <span className={`nib-carried mono nib-one o-${state}`} title={why}>{word}</span>;
+}
+
+/** In the wrap-up: what is already in One today (typed there, not sent from here), and your own switch. */
+function AlreadyInOne({ me }: { me: NibMe }) {
+  const toast = useToast();
+  const [got, setGot] = useState<{ entries: NibOneEntry[]; error: string | null } | null>(null);
+  const on = !!me.one?.on;
+  useEffect(() => {
+    if (!on) { setGot(null); return; }
+    let live = true;
+    void window.dex.request('nib.one.today').then((r) => { if (live) setGot(r); }).catch(() => {});
+    return () => { live = false; };
+  }, [on]);
+  if (!me.one?.linked) return null;
+  return (
+    <div className="nib-one-box">
+      {on && got?.error && <p className="faint">{got.error}</p>}
+      {on && !!got?.entries.length && (
+        <>
+          <span className="label">Already in your daily log in Dexterity One</span>
+          <ul className="nib-one-list">
+            {got.entries.map((e) => (
+              <li key={e.id}><span translate="no">{e.task ?? e.description ?? 'A line'}</span>{e.job ? <span className="mono faint" translate="no"> · {e.job}</span> : <span className="faint"> · no job</span>}{e.actual !== null ? <span className="faint"> · {e.actual}{e.planned !== null ? ` / ${e.planned}` : ''}</span> : null}</li>
+            ))}
+          </ul>
+          <span className="faint">No need to add these here.</span>
+        </>
+      )}
+      <label className="nib-one-switch">
+        <input type="checkbox" checked={on} onChange={(e) => void nibOneLink(e.target.checked).catch((err: Error) => toast(err.message, true))} />
+        <span>Also put my sheet in my daily log in Dexterity One</span>
+      </label>
+    </div>
+  );
+}
+
 // ------------------------------------------------------------------ the wrap-up
 const wrapRow = (x: NibItem) => ({ id: x.id, done: x.qty?.done ?? (x.status === 'done' ? x.qty?.total ?? 0 : 0), total: x.qty?.total ?? null, status: x.status, note: x.note ?? '' });
 function WrapView({ users }: { users: Map<string, PublicUser> }) {
@@ -435,6 +483,7 @@ function WrapView({ users }: { users: Map<string, PublicUser> }) {
           })}
         </ul>
       )}
+      <AlreadyInOne me={me} />
       <label className="field"><span>Anything else? One per line</span><textarea className="input" rows={2} value={extra} maxLength={1200} placeholder="6 GAs issued for P-14 from Ravi" onChange={(e) => setExtra(e.target.value)} /></label>
       <div className="nib-edit-grid">
         <label className="field"><span>A note for your leads</span><input className="input" value={note} maxLength={600} onChange={(e) => setNote(e.target.value)} /></label>
