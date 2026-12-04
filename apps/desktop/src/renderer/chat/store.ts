@@ -2,6 +2,7 @@
 // drafts. Sends are optimistic (shown instantly, confirmed by the hub, retried with the same
 // clientId so they never duplicate). Components subscribe with useChat(selector).
 import { alertUser, isPopout } from '../alerts.ts';
+import { deliverWithRetry, readUpTo } from './deliver.ts';
 import { readImageText } from '../ocr.ts';
 import { useSyncExternalStore } from 'react';
 import { toShareable } from './sharepaths.ts';
@@ -233,7 +234,11 @@ export async function loadOlder(convId: string): Promise<void> {
 // ------------------------------------------------------------------ actions
 const newClientId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
-export async function sendMessage(convId: string, rawBody: string, parentId?: string | null, files: FileInfo[] = [], opts: { alsoToConv?: boolean } = {}): Promise<void> {
+/**
+ * opts.untilSent: keep trying until the hub is back instead of marking it failed (a reply typed in a
+ * notification, where nobody is looking at the conversation to press Retry).
+ */
+export async function sendMessage(convId: string, rawBody: string, parentId?: string | null, files: FileInfo[] = [], opts: { alsoToConv?: boolean; untilSent?: () => void } = {}): Promise<void> {
   held.delete(convId);
   // share paths are stored as UNC (this PC's mapped letters become \\server\share\…), so the
   // message is right for everyone; each reader, the writer too, sees their own drive letter
@@ -248,27 +253,27 @@ export async function sendMessage(convId: string, rawBody: string, parentId?: st
   const tl = state.timelines.get(key) ?? { messages: [], hasMore: false, loaded: true, loading: false };
   state.timelines.set(key, { ...tl, messages: [...tl.messages, optimistic] });
   changed();
-  await deliver(optimistic);
+  await deliver(optimistic, opts.untilSent);
 }
 
-async function deliver(m: PendingMessage): Promise<void> {
-  for (let attempt = 0; attempt < 3; attempt++) {
-    try {
-      const saved = await window.dex.request('msg.send', { convId: m.convId, body: m.body, parentId: m.parentId ?? undefined, clientId: m.clientId!, files: m.files.map((f) => f.id), ...(m.alsoToConv ? { alsoToConv: true } : {}) });
-      upsertMessage(saved);
-      changed();
-      if (saved.files.length) { const c = state.conversations.get(saved.convId); if (c) readImageText(saved.files, c.kind); }
-      // a question in a Direct of two: Nib may offer to track it if it goes unanswered (the hub gets the id, never the text)
-      const dc = state.conversations.get(saved.convId);
-      if (dc?.kind === 'direct' && dc.members.length === 2 && !saved.parentId && isQuestion(m.body)) void window.dex.request('waiting.question', { messageId: saved.id }).catch(() => undefined);
-      return;
-    } catch (err) {
-      const msg = (err as Error).message;
-      if (!/not connected|timed out|closed/i.test(msg)) { markFailed(m, msg); return; }
-      await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
-    }
-  }
-  markFailed(m, 'Not sent. The hub is unreachable.');
+/** Resolves when the app is connected to the hub again. */
+function hubBack(): Promise<void> {
+  return new Promise((resolve) => {
+    const off = window.dex.onState((s: { phase?: string }) => { if (s?.phase === 'ready') { off(); resolve(); } });
+    void window.dex.getState().then((s) => { if (s.phase === 'ready') { off(); resolve(); } }).catch(() => {});
+  });
+}
+
+async function deliver(m: PendingMessage, untilSent?: () => void): Promise<void> {
+  const r = await deliverWithRetry(() => window.dex.request('msg.send', { convId: m.convId, body: m.body, parentId: m.parentId ?? undefined, clientId: m.clientId!, files: m.files.map((f) => f.id), ...(m.alsoToConv ? { alsoToConv: true } : {}) }), { untilSent, hubBack });
+  if (!r.ok) { markFailed(m, r.error); return; }
+  const saved = r.saved;
+  upsertMessage(saved);
+  changed();
+  if (saved.files.length) { const c = state.conversations.get(saved.convId); if (c) readImageText(saved.files, c.kind); }
+  // a question in a Direct of two: Nib may offer to track it if it goes unanswered (the hub gets the id, never the text)
+  const dc = state.conversations.get(saved.convId);
+  if (dc?.kind === 'direct' && dc.members.length === 2 && !saved.parentId && isQuestion(m.body)) void window.dex.request('waiting.question', { messageId: saved.id }).catch(() => undefined);
 }
 
 function markFailed(m: PendingMessage, failed: string): void {
@@ -330,6 +335,29 @@ export function markRead(convId: string): void {
   void window.dex.request('conv.read', { convId, messageId: last.id }).catch(() => {});
 }
 
+/**
+ * Mark read pressed on a notification: the conversation is read up to that message (later ones
+ * stay unread), without opening the app or loading the conversation.
+ */
+export function markReadUpTo(convId: string, messageId: string): void {
+  const c = state.conversations.get(convId);
+  const next = c ? readUpTo(c, messageId) : null;
+  if (!next) return;
+  putConversation(next);
+  changed();
+  void window.dex.request('conv.read', { convId, messageId }).catch(() => {});
+}
+
+/** A reply typed in a notification: in the conversation, or in the side-track the message was in. */
+export function replyFromNotification(r: { convId: string; messageId: string; parentId: string | null; text: string }): void {
+  if (!state.conversations.has(r.convId)) return;
+  markReadUpTo(r.convId, r.messageId);
+  let told = false;
+  void sendMessage(r.convId, r.text.slice(0, 8000), r.parentId, [], {
+    untilSent: () => { if (!told) { told = true; window.dex.notify('Reply waiting', 'Will send when the office hub is back.'); } },
+  });
+}
+
 export function setDraft(key: string, text: string): void {
   if (text) state.drafts.set(key, text); else state.drafts.delete(key);
   // drafts survive restarts
@@ -372,5 +400,5 @@ function notifyIncoming(m: Message): void {
     : m.parentId ? `Side-track${where ? ` in ${where}` : ''} · ${who}`
       : where ? `${where} · ${who}` : who;
   const personal = mentioned || c?.kind === 'direct' || (!!m.parentId && state.timelines.get(tlKey(m.convId))?.messages.some((p) => p.id === m.parentId && p.authorId === state.meId));
-  alertUser(personal ? 'personal' : 'message', title, plainPreview(m.body, users).slice(0, 200), `dexconnect://conversation/${m.convId}`);
+  alertUser(personal ? 'personal' : 'message', title, plainPreview(m.body, users).slice(0, 200), `dexconnect://conversation/${m.convId}`, { convId: m.convId, messageId: m.id, parentId: m.parentId ?? null });
 }

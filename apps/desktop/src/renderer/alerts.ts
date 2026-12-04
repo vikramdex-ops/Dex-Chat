@@ -30,13 +30,16 @@ export function inQuietHours(now = new Date()): boolean {
 /** True in a popped-out conversation window: the main window notifies. */
 export const isPopout = typeof location !== 'undefined' && location.hash.startsWith('#popout=');
 
-export function alertUser(kind: 'message' | 'personal' | 'reminder', title: string, body: string, link?: string): void {
+/** A message's notification can be answered in place (Windows), unless the person hides message text. */
+export interface AlertMessage { convId: string; messageId: string; parentId: string | null }
+
+export function alertUser(kind: 'message' | 'personal' | 'reminder', title: string, body: string, link?: string, msg?: AlertMessage): void {
   if (isPopout) return;
   if (kind !== 'reminder') {
     if (prefs.notifyFor === 'none' || inQuietHours()) return;
     if (prefs.notifyFor === 'mentions' && kind === 'message') return;
   }
   // a reminder's title is the app's own words (translated); a message's title is a name or conversation, kept as written
-  window.dex.notify(kind === 'reminder' ? tr(title) : title, prefs.showPreviews || kind === 'reminder' ? body : tr('New message'), link);
+  window.dex.notify(kind === 'reminder' ? tr(title) : title, prefs.showPreviews || kind === 'reminder' ? body : tr('New message'), link, msg && kind !== 'reminder' ? { ...msg, reply: prefs.showPreviews } : undefined);
   if (!nativeSound) playSound(prefs.sound);
 }

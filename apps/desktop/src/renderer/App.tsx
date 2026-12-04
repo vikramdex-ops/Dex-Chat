@@ -24,7 +24,7 @@ import { Home } from './views/Home.tsx';
 import { People } from './views/People.tsx';
 import { SettingsView } from './views/Settings.tsx';
 import { ChatView } from './chat/ChatView.tsx';
-import { addConversation, chatState, loadDrafts, startChat, useChat } from './chat/store.ts';
+import { addConversation, chatState, loadDrafts, markReadUpTo, replyFromNotification, startChat, useChat } from './chat/store.ts';
 import { convTitle } from './chat/Switchboard.tsx';
 import type { Chip } from './chat/Switchboard.tsx';
 import { closePane, focusPane, openInPane, panesNow } from './chat/panes.ts';
@@ -607,6 +607,12 @@ function Shell({ state, session }: { state: AppState; session: Session }) {
   useEffect(() => {
     void window.dex.takeShare?.(true).then((u) => { const r = u ? parseShare(u) : null; if (r) setShare(r); }).catch(() => {});
     return () => { void window.dex.takeShare?.(false).catch(() => {}); };
+  }, []);
+
+  // a reply typed in a message notification, or Mark read there (docs/NOTIFICATION-REPLY.md)
+  useEffect(() => {
+    const offs = [window.dex.onNotifyReply?.(replyFromNotification), window.dex.onNotifyRead?.((r) => markReadUpTo(r.convId, r.messageId))];
+    return () => { for (const off of offs) off?.(); };
   }, []);
 
   // links from other apps and notifications (through the main process), and the app's own (phones)

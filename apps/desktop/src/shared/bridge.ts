@@ -275,7 +275,12 @@ export interface DexBridge {
   rescan(): Promise<void>;
   request<K extends OpName>(op: K, data?: Ops[K]['req']): Promise<Ops[K]['res']>;
   setSettings(patch: Partial<Settings>): Promise<Settings>;
-  notify(title: string, body: string, link?: string): void;
+  /** A system notification; for a message, `msg` lets it be answered and marked read from the notification (Windows). */
+  notify(title: string, body: string, link?: string, msg?: { convId: string; messageId: string; parentId: string | null; reply: boolean }): void;
+  /** A reply typed in a message notification (docs/NOTIFICATION-REPLY.md). */
+  onNotifyReply?(cb: (r: { convId: string; messageId: string; parentId: string | null; text: string }) => void): () => void;
+  /** Mark read pressed on a message notification. */
+  onNotifyRead?(cb: (r: { convId: string; messageId: string }) => void): () => void;
   /** Unread attention count for the taskbar / dock badge. */
   setBadge?(count: number): void;
   /** Files (desktop only; absent on phones for now). */

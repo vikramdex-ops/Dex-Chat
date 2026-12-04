@@ -70,6 +70,9 @@ if (!app.requestSingleInstanceLock()) {
 }
 
 app.setAppUserModelId(APP_ID);
+// a fixed toast activator, so a reply typed in a notification (or Mark read) reaches the app even
+// after the notification has gone to the Action Center (docs/NOTIFICATION-REPLY.md)
+if (process.platform === 'win32') { try { app.setToastActivatorCLSID('{5A07BFD7-3DE9-4857-86F4-FECE565521EF}'); } catch { /* older Windows */ } }
 registerFileScheme();
 if (process.defaultApp && process.argv[1]) {
   app.setAsDefaultProtocolClient(PROTOCOL, process.execPath, [path.resolve(process.argv[1])]);
@@ -201,12 +204,30 @@ function routeDeepLink(url: string): void {
 }
 
 const shownNotifications = new Set<Notification>();
-function notify(title: string, body: string, link?: string): void {
+/** A message notification can be answered (a reply box, Windows only) and marked read without opening the app. */
+interface NotifyMessage { convId: string; messageId: string; parentId: string | null; reply: boolean }
+/** Message notifications stay answerable from the Action Center: their objects are kept (the newest 50). */
+const answerable: Notification[] = [];
+function notify(title: string, body: string, link?: string, msg?: NotifyMessage): void {
   if (!Notification.isSupported()) return;
-  const n = new Notification({ title, body, icon: iconPath(), silent: false });
+  const onWindows = process.platform === 'win32';
+  const n = new Notification({
+    title, body, icon: iconPath(), silent: false,
+    ...(msg && onWindows ? { hasReply: msg.reply, replyPlaceholder: 'Reply', actions: [{ type: 'button' as const, text: 'Mark read' }] } : {}),
+  });
   shownNotifications.add(n); // keep a reference so the click handler survives garbage collection
   n.on('click', () => { showWindow(); if (link) routeDeepLink(link); });
   n.on('close', () => shownNotifications.delete(n));
+  if (msg && onWindows) {
+    answerable.push(n);
+    if (answerable.length > 50) answerable.shift();
+    // the window's own send path writes the reply, so an encrypted Direct is sealed as if typed there
+    n.on('reply', (e: { reply?: string }, legacy?: string) => {
+      const text = String(e?.reply ?? legacy ?? '').trim();
+      if (text) win?.webContents.send('app:notifyReply', { convId: msg.convId, messageId: msg.messageId, parentId: msg.parentId, text });
+    });
+    n.on('action', () => win?.webContents.send('app:notifyRead', { convId: msg.convId, messageId: msg.messageId }));
+  }
   n.show();
 }
 
@@ -425,9 +446,13 @@ function wireIpc(c: Controller): void {
   ipcMain.handle('update:download', () => updater?.download());
   ipcMain.handle('update:install', () => { updater?.install(true); });
   ipcMain.handle('update:dismissWhatsNew', () => updater?.dismissWhatsNew());
-  ipcMain.on('app:notify', (_e, title: unknown, body: unknown, link: unknown) => {
+  ipcMain.on('app:notify', (_e, title: unknown, body: unknown, link: unknown, msg: unknown) => {
     if (typeof title === 'string' && typeof body === 'string') {
-      notify(title.slice(0, 120), body.slice(0, 400), typeof link === 'string' && link.startsWith(`${PROTOCOL}://`) ? link : undefined);
+      const m = msg as Partial<NotifyMessage> | null | undefined;
+      const message = m && typeof m.convId === 'string' && typeof m.messageId === 'string'
+        ? { convId: m.convId, messageId: m.messageId, parentId: typeof m.parentId === 'string' ? m.parentId : null, reply: m.reply === true }
+        : undefined;
+      notify(title.slice(0, 120), body.slice(0, 400), typeof link === 'string' && link.startsWith(`${PROTOCOL}://`) ? link : undefined, message);
     }
   });
   ipcMain.on('app:badge', (_e, count: unknown) => { if (typeof count === 'number') setBadge(count); });
