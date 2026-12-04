@@ -33,6 +33,19 @@ export function ffmpegCandidates(configured: string | null, env: NodeJS.ProcessE
   return [...new Set(out)];
 }
 
+/**
+ * The program a launcher stands for. Scoop's shim (ffmpeg.exe beside ffmpeg.shim) starts the real
+ * ffmpeg as its child, and ending the shim leaves that child running, still streaming and holding
+ * our pipes: the real one is started instead.
+ */
+export function realFfmpeg(bin: string): string {
+  try {
+    const m = /^\s*path\s*=\s*"?([^"\r\n]+?)"?\s*$/m.exec(fs.readFileSync(bin.replace(/\.exe$/i, '') + '.shim', 'utf8'));
+    if (m && fs.statSync(m[1]).isFile()) return m[1];
+  } catch { /* not a shim */ }
+  return bin;
+}
+
 const run = (bin: string, args: string[]) => new Promise<string>((resolve, reject) => {
   execFile(bin, args, { timeout: 8000, windowsHide: true, maxBuffer: 4 * 1024 * 1024 }, (err, stdout, stderr) => (err ? reject(err) : resolve(`${stdout}${stderr}`)));
 });
@@ -44,8 +57,9 @@ export async function findFfmpeg(configured: string | null): Promise<FfmpegInfo 
   const key = `${configured ?? ''}|${process.env.DEX_FFMPEG ?? ''}`;
   if (cached && cached.key === key && Date.now() - cached.at < 60_000) return cached.info;
   let info: FfmpegInfo | null = null;
-  for (const bin of ffmpegCandidates(configured)) {
-    try { if (!fs.statSync(bin).isFile()) continue; } catch { continue; }
+  for (const candidate of ffmpegCandidates(configured)) {
+    try { if (!fs.statSync(candidate).isFile()) continue; } catch { continue; }
+    const bin = realFfmpeg(candidate);
     try {
       const version = (await run(bin, ['-hide_banner', '-version'])).split('\n')[0].replace(/^ffmpeg version\s*/, '').split(' ')[0].slice(0, 40);
       const encoders = await run(bin, ['-hide_banner', '-encoders']);
@@ -210,11 +224,19 @@ export class LiveStream {
     const p = this.proc;
     this.proc = null;
     if (!p) return;
+    // the end of its input lets ffmpeg finish the stream properly
     try { p.stdin?.end(); } catch { /* closed */ }
-    const t = setTimeout(() => { try { p.kill('SIGKILL'); } catch { /* gone */ } }, 3000);
+    // then, if it has not gone: on Windows the whole tree (any launcher's child too, which killing
+    // only the launcher would leave running); elsewhere SIGKILL
+    const force = () => {
+      if (process.platform === 'win32' && p.pid) execFile('taskkill', ['/PID', String(p.pid), '/T', '/F'], { windowsHide: true }, () => { /* gone already */ });
+      else { try { p.kill('SIGKILL'); } catch { /* gone */ } }
+    };
+    const t = setTimeout(force, 3000);
     t.unref?.();
     p.once('exit', () => clearTimeout(t));
-    try { p.kill('SIGTERM'); } catch { /* gone */ }
+    // Windows has no SIGTERM: it would end the process at once, before the end of the input is read
+    if (process.platform !== 'win32') { try { p.kill('SIGTERM'); } catch { /* gone */ } }
   }
 
   stop(): void {
