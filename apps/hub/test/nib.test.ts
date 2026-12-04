@@ -307,3 +307,63 @@ test('the bot maker’s Leave note template marks people away through Nib', asyn
   assert.doesNotThrow(() => validateFlow(t.definition));
   assert.throws(() => validateFlow({ ...t.definition, finish: [{ do: 'away', from: 'note' }] }), /date/);
 });
+
+test('the first week: started by an administrator, one card a working day, skipping what is done, quiet while busy', async () => {
+  const { hub, owner, priya, ravi, anil } = await setup();
+  const onDay = (n: number, h = 10) => { const d = new Date(); d.setDate(d.getDate() + n); const t = at(h, 0, localDate(d.getTime())); hub.nib.setClock(t); hub.nib.tick(t); };
+  const fw = async (c: typeof priya) => (await nibCards(c)).filter((x) => x.nib?.kind === 'firstweek');
+  const card = async (c: typeof priya, ref: string) => await c.request('nib.card', { kind: 'firstweek', ref }) as Extract<NibCard, { kind: 'firstweek' }>;
+  for (const c of [priya, ravi, anil]) await c.request('nib.me');
+  // Anil already shared a drawing path: his week does not offer it
+  const dm = await anil.request('conv.create', { kind: 'direct', members: [me(priya)] });
+  await anil.request('msg.send', { convId: dm.id, body: String.raw`GA is at \\dds-fs\projects\P-12\GA-001.pdf`, clientId: nextClientId() });
+  // only administrators start it, and they get a count back, never names
+  await assert.rejects(priya.request('admin.nib.firstweek', { start: true }), /administrators/);
+  const started = await owner.request('admin.nib.firstweek', { start: true });
+  assert.deepEqual(Object.keys(started), ['running']);
+  assert.ok(started.running >= 4);
+  // nothing before the morning prompt (09:45); Ravi on Do not disturb waits
+  await ravi.request('me.update', { availability: 'dnd' });
+  onDay(0, 9);
+  assert.equal((await fw(priya)).length, 0);
+  onDay(0, 10);
+  onDay(0, 11);
+  assert.deepEqual((await fw(priya)).map((x) => x.nib!.ref), ['1'], 'one card a day');
+  assert.equal((await card(priya, '1')).step, 'path');
+  assert.equal((await card(anil, '1')).step, 'reminder');
+  assert.equal((await fw(ravi)).length, 0, 'not on Do not disturb');
+  // nobody else's card
+  await assert.rejects(ravi.request('nib.card', { kind: 'firstweek', ref: '1' }), /not for you/);
+  // Priya makes a reminder and opens Search; the hub sees the first, the app reports the second
+  await priya.request('remind.create', { text: 'Check the GA', dueAt: Date.now() + 86_400_000 });
+  await priya.request('nib.firstweek.did', { step: 'search' });
+  await assert.rejects(priya.request('nib.firstweek.did', { step: 'nonsense' as never }), /not a step/);
+  assert.deepEqual((await card(priya, '1')).done.sort(), ['reminder', 'search']);
+  onDay(1);
+  assert.equal((await card(priya, '2')).step, 'got', 'the reminder and Search are passed over');
+  // Anil skips the rest: no more cards
+  await anil.request('nib.firstweek.skip');
+  onDay(2);
+  assert.equal((await card(priya, '3')).step, 'room');
+  assert.equal((await fw(anil)).length, 2, 'days 1 and 2, then nothing after the skip');
+  assert.equal((await card(anil, '2')).skipped, true);
+  onDay(3);
+  assert.equal((await card(priya, '4')).step, 'popout');
+  // nothing left to offer: the closing card on the next day, and the week is over
+  onDay(4);
+  const last = await card(priya, '5');
+  assert.equal(last.step, null);
+  assert.equal(last.last, true);
+  onDay(5);
+  assert.equal((await fw(priya)).length, 5);
+  // Ravi off Do not disturb gets his first card on the next working day
+  await ravi.request('me.update', { availability: 'available' });
+  onDay(6);
+  assert.equal((await fw(ravi)).length, 1);
+  // an administrator can stop it for everyone
+  await owner.request('admin.nib.firstweek', { stop: true });
+  onDay(7);
+  assert.equal((await fw(ravi)).length, 1);
+  assert.equal((await owner.request('admin.nib.firstweek', {})).running, 0);
+  hub.nib.setClock(null);
+});

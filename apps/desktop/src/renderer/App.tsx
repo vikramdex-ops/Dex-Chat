@@ -60,6 +60,7 @@ import { NetSheetsHost } from './bots/net/host.tsx';
 import { AssistHost, HelpMenuItems, helpCommands, openHelp } from './help/AssistHost.tsx';
 import { tr } from './i18n/index.ts';
 import { NibButton, NibHost, openNib } from './nib/NibHost.tsx';
+import { firstWeekDid } from './nib/store.ts';
 import { NoticeBanner, NoticeHost } from './notices/Host.tsx';
 import { openNotice, startNotices, useNotices, waitingForMe } from './notices/store.ts';
 import { requestFloor } from './orgscape/seating/store.ts';
@@ -407,7 +408,7 @@ function Shell({ state, session }: { state: AppState; session: Session }) {
   const [palette, setPalette] = useState(false);
   const [shortcuts, setShortcuts] = useState(false);
   const [searchInit, setSearchInit] = useState<SearchInit>({});
-  const openSearch = (init: SearchInit) => { setSearchInit(init); setSheet('search'); setPalette(false); };
+  const openSearch = (init: SearchInit) => { setSearchInit(init); setSheet('search'); setPalette(false); firstWeekDid('search'); };
   const [menu, setMenu] = useState(false);
   const meBtn = useRef<HTMLButtonElement>(null);
   const meMenu = useRef<HTMLDivElement>(null);
@@ -625,6 +626,7 @@ function Shell({ state, session }: { state: AppState; session: Session }) {
       else if (target === 'help') { setSheet(null); openHelp(m[2] === 'desk' ? { view: 'desk' } : { view: 'me' }); }
       else if (target === 'nib') { setSheet(null); openNib(m[2] === 'wrap' ? { v: 'wrap' } : m[2] === 'leave' ? { v: 'leave' } : { v: 'home' }); }
       else if (target === 'pulse') { setLens('pulse'); setSheet(null); }
+      else if (target === 'search') openSearch({});
       else if (target === 'floor') { setLens('directory'); setSheet(null); if (m[2]) requestFloor(m[2]); }
       else if (target === 'notices') { setLens('notices'); setSheet(null); if (m[2]) openNotice(m[2]); }
       // a notification about someone waiting: the indicator's list opens (Admit and Decline are there)
