@@ -130,6 +130,8 @@ export interface Settings {
   quietTo?: string | null;
   /** Windows: "Dexterity Connect" in Explorer's Send to menu (docs/SEND-TO.md). Unset means on. */
   sendTo?: boolean;
+  /** Windows: show No interruptions while Windows Focus assist / Do not disturb is on (docs/WINDOWS-FOCUS.md). Unset means off. */
+  followWindowsFocus?: boolean;
 }
 
 export type MessageSound = 'chime' | 'tick' | 'drop' | 'none';
@@ -311,6 +313,9 @@ export interface DexBridge {
   statFile?(path: string): Promise<{ name: string; size: number; isFile: boolean; isDir?: boolean }>;
   /** The signed-in window takes a share that arrived before it was ready (on), or stops taking them (off). */
   takeShare?(on: boolean): Promise<string | null>;
+  /** Windows focus as followed: on, off, or null when not followed or unknown; and its changes. */
+  windowsFocus?(): Promise<boolean | null>;
+  onWindowsFocus?(cb: (on: boolean | null) => void): () => void;
   /** Which office tools are installed (by their link schemes), and opening links for them. */
   installedTools?(): Promise<Record<'projectopener' | 'dexterity' | 'sleuth' | 'datum', boolean>>;
   openLink?(url: string): Promise<void>;

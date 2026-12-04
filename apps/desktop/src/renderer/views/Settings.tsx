@@ -210,6 +210,11 @@ export function SettingsView({ state, session }: { state: AppState; session: Ses
               </>}
             </span>
           </div>
+          {state.platform === 'win32' && <div className="setting">
+            <Icon name="moon" className="lead" />
+            <div className="txt"><div>Follow Windows focus</div><div className="faint">While Windows Focus assist or Do not disturb is on, you show as No interruptions, “Focus on this PC”. When it ends, your status goes back. A status you set yourself stays.</div></div>
+            <Toggle label="Follow Windows focus" checked={state.settings.followWindowsFocus === true} onChange={(v) => set({ followWindowsFocus: v })} />
+          </div>}
           <div className="setting">
             <Icon name="eye" className="lead" />
             <div className="txt"><div>Show message text in notifications</div><div className="faint">Turn off if others can see your screen.</div></div>
