@@ -54,6 +54,7 @@ const bridge: DexBridge = {
   hasSlate: ipcRenderer.sendSync('slate:available') === true,
   e2eStatus: (convId) => unwrap(ipcRenderer.invoke('e2e:status', convId)),
   statFile: (p) => unwrap(ipcRenderer.invoke('file:stat', p)),
+  takeShare: (on) => ipcRenderer.invoke('app:takeShare', on),
   installedTools: () => ipcRenderer.invoke('tools:installed'),
   openLink: (url) => unwrap(ipcRenderer.invoke('tools:open', url)),
   openFolder: (p) => unwrap(ipcRenderer.invoke('shell:openFolder', p)),

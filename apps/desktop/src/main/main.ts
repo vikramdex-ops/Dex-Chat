@@ -26,6 +26,8 @@ import { openTempCopy, pruneTempCopies, saveBytes } from './viewer.ts';
 import { mailtoOk, openMailDraft, pruneMailDrafts } from './maildraft.ts';
 import { fetchLikeBrowser, zohoSignIn } from './zoho.ts';
 import { wireSpeech } from './speech.ts';
+import { applySendTo } from './sendto.ts';
+import { parseShare, sendToLink, sendToPaths } from '@dex/core/share';
 
 const APP_ID = 'in.co.dexteritydesign.connect';
 const PROTOCOL = 'dexconnect';
@@ -49,13 +51,19 @@ const drives = new Drives({
   open: (p) => shell.openPath(p),
 });
 if (readTestHook(process.env.DEXCONNECT_TEST_DRIVES, app.isPackaged)) (globalThis as { __dexTestShell?: unknown }).__dexTestShell = drives.testShell;
-let pendingDeepLink: string | null = process.argv.find((a) => a.startsWith(`${PROTOCOL}://`)) ?? null;
+/** A link on the command line, or Explorer's Send to (`--share <paths…>`, docs/SEND-TO.md). */
+function linkIn(argv: string[]): string | null {
+  const sent = sendToPaths(argv, [process.execPath, ...(process.defaultApp && argv[1] ? [argv[1], path.resolve(argv[1])] : [])]);
+  if (sent?.length) return sendToLink(sent);
+  return argv.find((a) => a.startsWith(`${PROTOCOL}://`)) ?? null;
+}
+let pendingDeepLink: string | null = linkIn(process.argv);
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on('second-instance', (_e, argv) => {
-    const link = argv.find((a) => a.startsWith(`${PROTOCOL}://`));
+    const link = linkIn(argv);
     showWindow();
     if (link) routeDeepLink(link);
   });
@@ -166,6 +174,8 @@ function createWindow(startHidden: boolean): void {
     if (lv === 'error' || lv === 3) appLog.error('renderer', String(e.message ?? message ?? ''), { source: String(e.sourceId ?? sourceId ?? '').split('/').pop() ?? '' });
   });
   win.webContents.on('render-process-gone', (_e, d) => appLog.error('renderer', 'the window stopped', { reason: d.reason, exitCode: d.exitCode }));
+  // a reloaded window takes shares again only once it is signed in and says so
+  win.webContents.on('did-start-loading', () => { shareTaker = false; });
   win.webContents.on('did-finish-load', () => {
     win?.webContents.setZoomFactor((controller?.settings.textSize ?? 100) / 100);
     if (pendingDeepLink) { routeDeepLink(pendingDeepLink); pendingDeepLink = null; }
@@ -179,7 +189,13 @@ function showWindow(): void {
   win.focus();
 }
 
+// Something to share waits until the signed-in window says it can take it (it may be at sign-in,
+// or still starting), so a file sent from Explorer with the app closed is not lost.
+let shareTaker = false;
+let pendingShare: string | null = null;
+
 function routeDeepLink(url: string): void {
+  if (parseShare(url) && (!shareTaker || !win || win.webContents.isLoading())) { pendingShare = url; return; }
   if (!win || win.webContents.isLoading()) { pendingDeepLink = url; return; }
   win.webContents.send('app:deeplink', url);
 }
@@ -270,6 +286,7 @@ function wireIpc(c: Controller): void {
     if (patch.density === 'comfortable' || patch.density === 'compact') safe.density = patch.density;
     if (patch.textSize === 90 || patch.textSize === 100 || patch.textSize === 110 || patch.textSize === 125) safe.textSize = patch.textSize;
     if (patch.timeFormat === 'system' || patch.timeFormat === '12' || patch.timeFormat === '24') safe.timeFormat = patch.timeFormat;
+    if (typeof patch.sendTo === 'boolean') safe.sendTo = patch.sendTo;
     for (const k of ['quietFrom', 'quietTo'] as const) {
       const v = patch[k];
       if (v === null || (typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v))) safe[k] = v;
@@ -278,6 +295,7 @@ function wireIpc(c: Controller): void {
     const s = c.updateSettings(safe);
     applyTheme(s);
     applyLogin(s);
+    if (safe.sendTo !== undefined) applySendTo(s.sendTo !== false, APP_ID);
     win?.webContents.setZoomFactor(s.textSize / 100);
     if (channelChanged) void updater?.check(false);
     return s;
@@ -360,8 +378,16 @@ function wireIpc(c: Controller): void {
   ipcMain.handle('file:stat', (_e, p: string) => wrap(async () => {
     const full = path.resolve(String(p));
     const st = await fs.promises.stat(full);
-    return { name: path.basename(full), size: st.size, isFile: st.isFile() };
+    return { name: path.basename(full) || full, size: st.size, isFile: st.isFile(), isDir: st.isDirectory() };
   }));
+  // the signed-in window takes what was shared before it was ready, and says when it stops listening
+  ipcMain.handle('app:takeShare', (_e, on: unknown) => {
+    shareTaker = on === true;
+    if (!shareTaker) return null;
+    const u = pendingShare;
+    pendingShare = null;
+    return u;
+  });
   ipcMain.on('slate:available', (e) => { e.returnValue = !!slateExe(); });
   ipcMain.handle('slate:edit', (_e, noteId: string, title: string, body: string) => wrap(() => editInSlate(String(noteId), String(title), String(body), (id, text) => win?.webContents.send('slate:changed', id, text))));
   ipcMain.handle('slate:open', (_e, id: string, name: string) => wrap(async () => {
@@ -565,6 +591,7 @@ void app.whenReady().then(async () => {
   void pruneTempCopies();
   void pruneMailDrafts();
   applyLogin(config.settings);
+  applySendTo(config.settings.sendTo !== false, APP_ID);
   nativeTheme.themeSource = config.settings.theme;
   nativeTheme.on('updated', () => applyTheme(controller!.settings));
 

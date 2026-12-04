@@ -10,6 +10,39 @@ export interface ShareRequest {
   to: string | null;
   /** Which tool asked, shown to the person. */
   from: string | null;
+  /** Files and folders sent from Explorer (Send to ▸ Dexterity Connect): each is attached or sent as a path. */
+  paths: string[];
+}
+
+/** Explorer's Send to: at most this many items in one message; more, and the folder's path is sent instead. */
+export const SEND_TO_LIMIT = 25;
+
+/**
+ * The files and folders Explorer's Send to passed (the shortcut runs the app with `--share`, and
+ * Explorer adds each selected item as an argument of its own), or null when the app was not started
+ * that way. Chromium may move switches to the front, so paths are taken from anywhere on the line;
+ * `skip` leaves out the app's own executable (and, in development, its folder).
+ */
+export function sendToPaths(argv: string[], skip: string[] = []): string[] | null {
+  if (!argv.includes('--share')) return null;
+  const not = new Set(skip.map((s) => s.toLowerCase()));
+  return argv.filter((a) => /^(?:[A-Za-z]:[\\/]|\\\\)/.test(a) && !not.has(a.toLowerCase()));
+}
+
+/** The share link for what Explorer sent. */
+export function sendToLink(paths: string[]): string {
+  const q = new URLSearchParams({ from: 'Explorer' });
+  for (const p of paths) q.append('path', p);
+  return `dexconnect://share?${q.toString()}`;
+}
+
+/** A path as a line of a message: quoted when it has a space, so every reader's app reads all of it. */
+export const pathLine = (p: string): string => (/\s/.test(p) ? `"${p}"` : p);
+
+/** The folder an Explorer selection came from (all items of one Send to share it). */
+export function parentFolder(p: string): string {
+  const up = p.replace(/[\\/]+$/, '').replace(/[\\/][^\\/]*$/, '');
+  return /^[A-Za-z]:$/.test(up) ? `${up}\\` : up || p;
 }
 
 /** Words that are safe inside a Markdown link label. */
@@ -45,5 +78,6 @@ export function parseShare(url: string): ShareRequest | null {
     files: p.getAll('file').filter((f) => f.trim()).slice(0, 20),
     to: p.get('to'),
     from: p.get('from')?.slice(0, 40) ?? null,
+    paths: p.getAll('path').map((x) => x.trim()).filter(Boolean).slice(0, 1000),
   };
 }

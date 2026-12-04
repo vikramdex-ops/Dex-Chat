@@ -128,6 +128,8 @@ export interface Settings {
   /** Quiet hours: no message notifications or sounds between these times (HH:MM), every day. */
   quietFrom?: string | null;
   quietTo?: string | null;
+  /** Windows: "Dexterity Connect" in Explorer's Send to menu (docs/SEND-TO.md). Unset means on. */
+  sendTo?: boolean;
 }
 
 export type MessageSound = 'chime' | 'tick' | 'drop' | 'none';
@@ -301,7 +303,9 @@ export interface DexBridge {
   /** Phones: a URL the page can show an image or play audio from (desktop uses the dexfile: scheme). */
   fileUrl?(id: string, name: string): Promise<string>;
   /** Desktop: name and size of a local file another tool asked to share. */
-  statFile?(path: string): Promise<{ name: string; size: number; isFile: boolean }>;
+  statFile?(path: string): Promise<{ name: string; size: number; isFile: boolean; isDir?: boolean }>;
+  /** The signed-in window takes a share that arrived before it was ready (on), or stops taking them (off). */
+  takeShare?(on: boolean): Promise<string | null>;
   /** Which office tools are installed (by their link schemes), and opening links for them. */
   installedTools?(): Promise<Record<'projectopener' | 'dexterity' | 'sleuth' | 'datum', boolean>>;
   openLink?(url: string): Promise<void>;
