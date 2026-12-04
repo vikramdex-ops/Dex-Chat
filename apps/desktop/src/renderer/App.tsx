@@ -266,6 +266,35 @@ const AVAILABILITY: Array<{ id: Availability; label: string; hint: string }> = [
   { id: 'invisible', label: 'Unlisted', hint: 'You appear offline' },
 ];
 
+/**
+ * How you show to others, as a 2×2 board of ruled tiles. One note under the board says what the
+ * tile under the pointer (or the chosen one) does, so the hints take one line instead of four.
+ */
+function ShowMeAs({ live, me, onPick, onFor }: { live: boolean; me: Session['me']; onPick: (a: Availability) => void; onFor: (until: number | null) => void }) {
+  const [peek, setPeek] = useState<Availability | null>(null);
+  const shown = AVAILABILITY.find((a) => a.id === (peek ?? me.availability)) ?? AVAILABILITY[0];
+  const till = !peek && me.availabilityUntil ? `Till ${formatTime(me.availabilityUntil)}` : null;
+  return (
+    <div className="show-as" role="group" aria-label="Show me as">
+      <div className="menu-label label">Show me as</div>
+      <div className="show-as-grid" onMouseLeave={() => setPeek(null)}>
+        {AVAILABILITY.map((a) => (
+          <button key={a.id} role="menuitemradio" aria-checked={me.availability === a.id} className="show-as-tile" disabled={!live} aria-label={`${a.label}: ${a.hint}`}
+            onMouseEnter={() => setPeek(a.id)} onFocus={() => setPeek(a.id)} onBlur={() => setPeek(null)} onClick={() => onPick(a.id)}>
+            <span className={`avail-ring ${a.id}`} /><span className="show-as-label">{a.label}</span>
+          </button>
+        ))}
+      </div>
+      <div className="show-as-note"><span className={peek && peek !== me.availability ? 'peek' : ''}>{shown.label}</span> · {till ?? shown.hint}</div>
+      {me.availability !== 'available' && (
+        <div className="avail-for" role="group" aria-label="How long">
+          {statusDurations().map((d) => <button key={d.label} className="when-chip" onClick={() => onFor(d.until)}>{d.label}</button>)}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** How long a status lasts: till lunch, till the office closes, the rest of today, or until changed. */
 function statusDurations(now = new Date()): Array<{ label: string; until: number | null }> {
   const out: Array<{ label: string; until: number | null }> = [];
@@ -724,50 +753,50 @@ function Shell({ state, session }: { state: AppState; session: Session }) {
               {isAdmin && pendingCount > 0 && <span className="badge me-badge">{pendingCount}</span>}
             </button>
             {menu && (
-              <div ref={meMenu} className="menu" role="menu" aria-label="You" onKeyDown={menuKeys}>
+              <div ref={meMenu} className="menu me-menu" role="menu" aria-label="You" onKeyDown={menuKeys}>
                 <div className="menu-head">
                   <Avatar user={session.me} presence={live ? (session.me.availability === 'invisible' ? 'off' : presenceFor(session.me.id)) : 'off'} />
-                  <div style={{ minWidth: 0 }}>
+                  <div style={{ minWidth: 0, flex: 1 }}>
                     <div style={{ fontWeight: 600 }}>{session.me.displayName}</div>
                     <div className="faint" style={{ fontSize: 12 }}>{session.me.statusText ?? session.me.title ?? session.me.account}</div>
                   </div>
+                  <span className="me-head-avail mono" aria-hidden="true">
+                    <span className={`avail-ring ${session.me.availability}`} />{AVAILABILITY.find((a) => a.id === session.me.availability)?.label.toUpperCase()}
+                  </span>
                 </div>
-                {session.me.role !== 'guest' && session.me.role !== 'bot' && live && <><div className="menu-sep" /><DayMenu onClose={() => setMenu(false)} /><div className="menu-sep" /></>}
-                <div className="menu-label label">Show me as</div>
-                {AVAILABILITY.map((a) => (
-                  <button key={a.id} role="menuitemradio" aria-checked={session.me.availability === a.id} className="avail" disabled={!live} onClick={() => { setMenu(a.id !== 'available'); setAvailability(a.id); }}>
-                    <span className={`avail-ring ${a.id}`} />
-                    <span className="sb-main"><span>{a.label}</span><span className="sb-preview">{session.me.availability === a.id && session.me.availabilityUntil ? `Till ${formatTime(session.me.availabilityUntil)}` : a.hint}</span></span>
-                  </button>
-                ))}
-                {session.me.availability !== 'available' && (
-                  <div className="avail-for" role="group" aria-label="How long">
-                    {statusDurations().map((d) => (
-                      <button key={d.label} className="when-chip" onClick={() => { setMenu(false); setAvailability(session.me.availability, d.until); }}>{d.label}</button>
-                    ))}
+                {/* two columns side by side: your day on the left, how you show on the right */}
+                <div className={`me-cols${session.me.role !== 'guest' && session.me.role !== 'bot' && live ? '' : ' solo'}`}>
+                  {session.me.role !== 'guest' && session.me.role !== 'bot' && live && <div className="me-col"><DayMenu onClose={() => setMenu(false)} /></div>}
+                  <div className="me-col">
+                    <ShowMeAs live={live} me={session.me} onPick={(id) => { setMenu(id !== 'available'); setAvailability(id); }}
+                      onFor={(until) => { setMenu(false); setAvailability(session.me.availability, until); }} />
+                    <button role="menuitem" className="me-away" disabled={!live} onClick={() => { setMenu(false); setOoo(true); }}><Icon name="calendar" size={16} />{session.me.ooo ? `Away until ${new Date(session.me.ooo.until).toLocaleDateString([], { day: 'numeric', month: 'short' })}` : 'Away from the office…'}</button>
                   </div>
-                )}
-                <button role="menuitem" disabled={!live} onClick={() => { setMenu(false); setOoo(true); }}><Icon name="calendar" size={16} />{session.me.ooo ? `Away from the office until ${new Date(session.me.ooo.until).toLocaleDateString([], { day: 'numeric', month: 'short' })}` : 'Away from the office…'}</button>
+                </div>
                 <div className="menu-sep" />
-                {session.me.role !== 'guest' && session.me.role !== 'bot' && <HelpMenuItems onDone={() => { setMenu(false); setSheet(null); }} />}
-                <button role="menuitem" onClick={() => { setSheet('preferences'); setMenu(false); }}><Icon name="settings" size={16} />Preferences{keyFor('prefs') && <span className="kbd">{keyHint(keyFor('prefs'))}</span>}</button>
-                <button role="menuitem" onClick={() => { setShortcuts(true); setMenu(false); }}><Icon name="info" size={16} />Keyboard shortcuts<span className="kbd">Ctrl /</span></button>
-                {isAdmin && (
-                  <button role="menuitem" onClick={() => { setSheet('control'); setMenu(false); }}>
-                    <Icon name="shield" size={16} />Control room{pendingCount > 0 && <span className="badge">{pendingCount}</span>}
-                  </button>
-                )}
-                <button role="menuitem" onClick={() => { void window.dex.checkForUpdates(); setSheet('preferences'); setMenu(false); }}><Icon name="refresh" size={16} />Check for updates</button>
+                {session.me.role !== 'guest' && session.me.role !== 'bot' && <div className="me-help"><HelpMenuItems onDone={() => { setMenu(false); setSheet(null); }} /></div>}
+                {/* the everyday doors as one ruled strip of tiles, not four full-width rows */}
+                <div className="me-doors" role="group" aria-label="Open">
+                  <button role="menuitem" title={keyFor('prefs') ? `Preferences (${keyHint(keyFor('prefs'))})` : 'Preferences'} onClick={() => { setSheet('preferences'); setMenu(false); }}><Icon name="settings" size={17} /><span>Preferences</span></button>
+                  <button role="menuitem" title="Keyboard shortcuts (Ctrl /)" onClick={() => { setShortcuts(true); setMenu(false); }}><Icon name="info" size={17} /><span>Shortcuts</span></button>
+                  {isAdmin && (
+                    <button role="menuitem" title="Control room" onClick={() => { setSheet('control'); setMenu(false); }}>
+                      <Icon name="shield" size={17} /><span>Control room</span>{pendingCount > 0 && <span className="badge">{pendingCount}</span>}
+                    </button>
+                  )}
+                  <button role="menuitem" title="Check for updates" onClick={() => { void window.dex.checkForUpdates(); setSheet('preferences'); setMenu(false); }}><Icon name="refresh" size={17} /><span>Updates</span></button>
+                </div>
                 {window.dex.addOffice && (
-                  <>
-                    <div className="menu-sep" />
+                  <div className="me-offices">
                     <div className="menu-label label">Offices</div>
-                    <button role="menuitemradio" aria-checked className="office-now"><Icon name="server" size={16} />{session.hub.name}<span className="kbd">Here</span></button>
-                    {(state.offices ?? []).map((o) => (
-                      <button key={o.id} role="menuitemradio" aria-checked={false} onClick={() => { setMenu(false); void window.dex.switchOffice!(o.id).then(() => location.reload()); }}><Icon name="server" size={16} />{o.name}</button>
-                    ))}
-                    <button role="menuitem" onClick={() => { setMenu(false); void window.dex.addOffice!(); }}><Icon name="plus" size={16} />Join another office…</button>
-                  </>
+                    <div className="me-office-row">
+                      <button role="menuitemradio" aria-checked className="office-now"><Icon name="server" size={15} />{session.hub.name}<span className="kbd">Here</span></button>
+                      {(state.offices ?? []).map((o) => (
+                        <button key={o.id} role="menuitemradio" aria-checked={false} onClick={() => { setMenu(false); void window.dex.switchOffice!(o.id).then(() => location.reload()); }}><Icon name="server" size={15} />{o.name}</button>
+                      ))}
+                      <button role="menuitem" className="me-office-add" onClick={() => { setMenu(false); void window.dex.addOffice!(); }}><Icon name="plus" size={15} />Join another…</button>
+                    </div>
+                  </div>
                 )}
               </div>
             )}
@@ -796,7 +825,7 @@ function Shell({ state, session }: { state: AppState; session: Session }) {
 
       {sheet && (
         <div className="sheet-scrim" onMouseDown={(e) => { if (e.target === e.currentTarget) setSheet(null); }}>
-          <SheetFrame wide={sheet === 'control'} label={sheet === 'control' ? 'Control room' : sheet === 'search' ? 'Search' : 'Preferences'}>
+          <SheetFrame wide={sheet === 'control'} className={sheet === 'preferences' ? 'prefs-sheet' : undefined} label={sheet === 'control' ? 'Control room' : sheet === 'search' ? 'Search' : 'Preferences'}>
             <button className="sheet-close" onClick={() => setSheet(null)} aria-label="Close" title="Close (Esc)"><Icon name="x" size={18} /></button>
             <div className="sheet-body">
               {sheet === 'preferences' && <SettingsView state={state} session={session} />}
@@ -854,10 +883,10 @@ function Shell({ state, session }: { state: AppState; session: Session }) {
 }
 
 /** A control sheet from the right: it takes the keyboard while open and gives it back when it closes. */
-function SheetFrame({ wide, label, children }: { wide: boolean; label: string; children: React.ReactNode }) {
+function SheetFrame({ wide, className, label, children }: { wide: boolean; className?: string; label: string; children: React.ReactNode }) {
   const ref = useRef<HTMLElement>(null);
   useDialogFocus(ref, false);
-  return <aside ref={ref} tabIndex={-1} onKeyDown={trapTab} className={`sheet${wide ? ' wide' : ''}`} role="dialog" aria-modal="true" aria-label={label}>{children}</aside>;
+  return <aside ref={ref} tabIndex={-1} onKeyDown={trapTab} className={`sheet${wide ? ' wide' : ''}${className ? ` ${className}` : ''}`} role="dialog" aria-modal="true" aria-label={label}>{children}</aside>;
 }
 
 function OutOfOffice({ session, onClose }: { session: Session; onClose: () => void }) {

@@ -273,6 +273,55 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .menu button:hover { background: var(--subtle); }
 .menu button .kbd, .menu button .badge { margin-left: auto; }
 
+/* your own tile's menu: one wide panel read at a glance, not a tall column to scroll.
+   Your day on the left, how you show on the right, the everyday doors as one strip of tiles. */
+.menu.me-menu { width: min(564px, calc(100vw - 16px)); container-type: inline-size; }
+.me-menu .menu-head { padding: 8px 8px 10px; }
+.me-head-avail {
+  display: inline-flex; align-items: center; gap: 6px; flex: none; padding: 4px 8px;
+  border: 1px solid var(--stroke-strong); border-radius: 3px; font-size: 9.5px; letter-spacing: .1em; color: var(--text-2);
+}
+.me-head-avail .avail-ring { width: 11px; height: 11px; }
+.me-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; }
+.me-cols.solo { grid-template-columns: minmax(0, 1fr); }
+.me-col { min-width: 0; display: grid; align-content: start; }
+.me-col + .me-col { border-left: 1px solid var(--stroke); padding-left: 6px; }
+@container (max-width: 470px) {
+  .me-cols { grid-template-columns: minmax(0, 1fr); }
+  .me-col + .me-col { border-left: 0; padding-left: 0; border-top: 1px solid var(--stroke); padding-top: 4px; }
+}
+.show-as-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 2px 4px 0; }
+.menu .show-as-grid .show-as-tile {
+  width: auto; min-height: 40px; gap: 8px; padding: 7px 9px; border: 1px solid var(--stroke); border-radius: 4px;
+  font-size: 12.5px; line-height: 1.2; color: var(--text-2); transition: border-color var(--fast), color var(--fast), background var(--fast);
+}
+.menu .show-as-grid .show-as-tile:hover, .menu .show-as-grid .show-as-tile:focus-visible { background: none; border-color: var(--stroke-strong); color: var(--text); }
+.menu .show-as-grid .show-as-tile[aria-checked='true'] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-ink); font-weight: 600; box-shadow: inset 0 -2px 0 var(--accent); }
+.show-as-label { min-width: 0; }
+.show-as-note { padding: 7px 8px 2px; font-size: 11.5px; line-height: 1.35; color: var(--text-3); min-height: calc(1.35em + 9px); }
+.show-as-note > span { color: var(--text-2); font-weight: 600; transition: color var(--fast); }
+.show-as-note > span.peek { color: var(--accent-ink); }
+.show-as .avail-for { padding: 6px 4px 2px; }
+.menu button.me-away { margin-top: 4px; }
+.me-help { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-auto-flow: dense; column-gap: 4px; align-items: stretch; padding: 0 4px; }
+.me-help > .help-entry { grid-column: 1; }
+.me-help > .help-new { grid-column: 1 / -1; grid-row: 2; }
+.menu .me-help > button:not(.help-entry):not(.help-new) { width: auto; margin: 4px 0 2px; border: 1px solid var(--stroke); border-radius: 4px; padding: 0 12px; }
+.me-doors { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; padding: 4px; }
+.menu .me-doors button {
+  position: relative; width: auto; flex-direction: column; justify-content: center; gap: 4px; padding: 9px 4px 8px;
+  border: 1px solid var(--stroke); border-radius: 4px; font-size: 11.5px; color: var(--text-2); text-align: center;
+}
+.menu .me-doors button:hover, .menu .me-doors button:focus-visible { background: var(--subtle); border-color: var(--stroke-strong); color: var(--text); }
+.menu .me-doors button svg { color: var(--accent-ink); }
+.menu .me-doors button span:not(.badge) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu .me-doors .badge { position: absolute; top: 4px; right: 4px; margin: 0; }
+.me-offices { border-top: 1px solid var(--stroke); margin-top: 4px; }
+.me-office-row { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 4px 4px; }
+.menu .me-office-row button { width: auto; gap: 6px; padding: 6px 9px; border: 1px solid var(--stroke); border-radius: 4px; font-size: 12px; }
+.menu .me-office-row button.office-now { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-ink); font-weight: 600; }
+.menu .me-office-row .kbd { margin-left: 4px; }
+
 /* the stage: everything under the title bar sits on one layer floating on Mica */
 .stage {
   min-height: 0;
@@ -546,6 +595,50 @@ select.input { padding-right: 6px; }
 .setting svg.lead { color: var(--text-2); flex: none; }
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; padding: 16px; background: var(--card); border: 1px solid var(--stroke); border-radius: var(--radius-m); }
 .form-grid .full { grid-column: 1 / -1; }
+
+/* Preferences: a wide sheet with a numbered index down the left and the sections flowing in two
+   columns, rows drawn tighter, so the whole schedule is two or three screens, not ten. */
+.sheet.prefs-sheet { width: min(1240px, calc(100vw - 16px)); }
+.sheet.prefs-sheet .view { padding: 22px 28px 32px; max-width: none; }
+.prefs { display: grid; grid-template-columns: 188px minmax(0, 1fr); gap: 28px; align-items: start; }
+.prefs-index {
+  position: sticky; top: 0; display: grid; gap: 10px; align-content: start;
+  max-height: calc(100vh - var(--wco-top) - 60px); overflow: auto; scrollbar-width: thin;
+}
+.prefs-index h1 { margin: 0; font-size: 22px; line-height: 30px; }
+.prefs-find { position: relative; }
+.prefs-find svg { position: absolute; left: 9px; top: 50%; transform: translateY(-50%); color: var(--text-3); pointer-events: none; }
+.prefs-find .input { height: 32px; padding-left: 28px; font-size: 12.5px; }
+.prefs-list { list-style: none; margin: 0; padding: 0; display: grid; border-left: 1px solid var(--stroke-strong); }
+.prefs-list button {
+  width: 100%; display: flex; align-items: baseline; gap: 8px; margin-left: -1px; padding: 5px 8px 5px 10px;
+  border: 0; border-left: 2px solid transparent; background: none; text-align: left; font-size: 12.5px; line-height: 1.3; color: var(--text-2);
+  transition: color var(--fast), border-color var(--fast), background var(--fast);
+}
+.prefs-list button .mono { flex: none; font-size: 10.5px; letter-spacing: .04em; color: var(--text-3); }
+.prefs-list button:hover { background: var(--subtle); color: var(--text); }
+.prefs-list button.seen { border-left-color: var(--accent); color: var(--text); }
+.prefs-list button.seen .mono { color: var(--accent-ink); }
+.prefs-list button.miss { opacity: .4; }
+.prefs-none { margin: 0; font-size: 12px; }
+/* the first rows line up with the filter, clear of the close button */
+.prefs .settings { display: block; max-width: none; padding-top: 40px; columns: 2 380px; column-gap: 22px; }
+.prefs .settings > section { break-inside: avoid; margin-bottom: 18px; }
+.prefs .settings section > h3 { margin-bottom: 6px; }
+.prefs .settings [data-miss] { display: none; }
+.prefs .setting { gap: 12px; padding: 9px 12px; flex-wrap: wrap; row-gap: 8px; }
+.prefs .setting > .txt { flex: 1 1 190px; }
+.prefs .setting > .txt ~ :not(.txt) { margin-left: auto; }
+.prefs .setting .txt .faint { font-size: 11.5px; line-height: 1.35; }
+.prefs .form-grid { gap: 10px 12px; padding: 12px; }
+.prefs .settings > section.prefs-flash { animation: prefs-flash 900ms var(--ease); }
+@keyframes prefs-flash { 0%, 40% { box-shadow: 0 0 0 2px var(--accent); border-radius: var(--radius-s); } 100% { box-shadow: 0 0 0 2px transparent; } }
+@media (max-width: 999px) {
+  .prefs { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .prefs-index { position: static; max-height: none; overflow: visible; }
+  .prefs-list { display: none; }
+  .prefs .settings { padding-top: 0; }
+}
 
 /* -------------------------------------------------------------- onboarding */
 .onboard {

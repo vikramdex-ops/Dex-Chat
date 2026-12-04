@@ -63,6 +63,8 @@ html:is([lang='hi'], [lang='ta']) .e2e-chip { font: 600 11px/1.5 var(--font-body
   counter-increment: schedule; margin: 0 0 8px; font: 600 11px/1.4 var(--font-body); text-transform: uppercase; letter-spacing: .12em; color: var(--text-3);
 }
 .settings section > h3::before { content: counter(schedule, decimal-leading-zero) '  '; font: 600 10.5px/1 var(--font-mono); letter-spacing: .04em; color: var(--accent-ink); white-space: pre; }
+/* Preferences numbers its headings itself, so a number stays put while the filter hides sections */
+.settings section > h3[data-no]::before { content: attr(data-no) '  '; }
 .setting { border-radius: 0; background: var(--layer-solid); border-color: var(--stroke-strong); }
 .setting + .setting { margin-top: -1px; }
 .settings section > .setting:first-of-type, .settings section > h3 + .setting { border-radius: var(--radius-s) var(--radius-s) 0 0; }
