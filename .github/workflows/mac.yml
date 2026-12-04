@@ -1,0 +1,125 @@
+name: mac
+
+# The macOS installers for a release that is already published. Releases are built on an office PC
+# with scripts/release/Build-Release.cmd, which cannot build for macOS; when it publishes it starts
+# this workflow with the release's version, channel and commit. Run it by hand for an older release
+# (Actions → mac → Run workflow).
+#
+# Builds both DMGs (Apple silicon and Intel) from that commit with the release's version, then adds
+# to the release: the two DMGs, the fixed-name copies the landing page links to
+# (releases/latest/download/DexterityConnect-mac-arm64.dmg and -mac-x64.dmg) and their lines in
+# SHA256SUMS.txt. If the channel's update feed still points at this version, the two DMGs are added
+# to it too, so Macs update themselves; a newer release in the feed is left alone.
+#
+# Not signed or notarized (that needs a paid Apple Developer account): on first open macOS asks the
+# user to allow it once in System Settings → Privacy & Security → Open Anyway.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version, e.g. 0.1.26120419 (it must already be published)"
+        required: true
+        type: string
+      channel:
+        description: "The release's channel, for the update feed"
+        type: choice
+        options: [stable, beta]
+        default: stable
+      commit:
+        description: "Commit the release was built from (empty: the branch this runs on)"
+        required: false
+        type: string
+        default: ""
+
+concurrency:
+  group: mac-${{ inputs.version }}
+  cancel-in-progress: false
+
+env:
+  PUBLIC_REPO: dexterity-admin/dexterity-connect
+
+jobs:
+  dmg:
+    name: macOS installers
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+      VERSION: ${{ inputs.version }}
+      CHANNEL: ${{ inputs.channel }}
+    steps:
+      - name: The release is published
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Not a version: $VERSION"; exit 1; }
+          draft=$(gh release view "v$VERSION" --repo "$PUBLIC_REPO" --json isDraft -q .isDraft) \
+            || { echo "::error::No release v$VERSION in $PUBLIC_REPO"; exit 1; }
+          [ "$draft" = "false" ] || { echo "::error::v$VERSION is still a draft"; exit 1; }
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.commit || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - name: Stamp version
+        run: npm version "$VERSION" --no-git-tag-version -w @dex/desktop
+      - run: npm run build -w @dex/desktop
+      - name: Package the DMGs
+        working-directory: apps/desktop
+        run: npx electron-builder --mac dmg --arm64 --x64 --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+          GH_TOKEN: ""
+      - name: Add them to the release
+        working-directory: apps/desktop/release
+        run: |
+          arm="DexterityConnect-$VERSION-mac-arm64.dmg"; x64="DexterityConnect-$VERSION-mac-x64.dmg"
+          ls -l "$arm" "$x64"
+          cp "$arm" DexterityConnect-mac-arm64.dmg
+          cp "$x64" DexterityConnect-mac-x64.dmg
+          gh release upload "v$VERSION" "$arm" "$x64" DexterityConnect-mac-arm64.dmg DexterityConnect-mac-x64.dmg --repo "$PUBLIC_REPO" --clobber
+          # their lines in SHA256SUMS.txt (replaced, if this runs again for the same release)
+          gh release download "v$VERSION" --repo "$PUBLIC_REPO" -p SHA256SUMS.txt -O sums.txt || : > sums.txt
+          grep -v -e "  $arm\$" -e "  $x64\$" sums.txt > sums.new || true
+          shasum -a 256 "$arm" "$x64" >> sums.new
+          mv sums.new SHA256SUMS.txt
+          gh release upload "v$VERSION" SHA256SUMS.txt --repo "$PUBLIC_REPO" --clobber
+      - name: Add them to the update feed, if it still points at this release
+        working-directory: apps/desktop/release
+        run: |
+          git config --global user.name "Dexterity Connect release bot"
+          git config --global user.email "noreply@users.noreply.github.com"
+          git clone --quiet --depth 1 --branch update-feed "https://x-access-token:${GH_TOKEN}@github.com/${PUBLIC_REPO}.git" feedrepo
+          ok=0
+          for i in 1 2 3 4; do
+            node - <<'EOF'
+          const fs = require('node:fs'); const crypto = require('node:crypto');
+          const { VERSION, CHANNEL, PUBLIC_REPO } = process.env;
+          const file = `feedrepo/${CHANNEL}.json`;
+          const feed = JSON.parse(fs.readFileSync(file, 'utf8'));
+          if (feed.version !== VERSION) { console.log(`The ${CHANNEL} feed is at ${feed.version}, not ${VERSION}: left alone.`); process.exit(0); }
+          const base = `https://github.com/${PUBLIC_REPO}/releases/download/v${VERSION}`;
+          const add = [['mac-arm64', `DexterityConnect-${VERSION}-mac-arm64.dmg`], ['mac-x64', `DexterityConnect-${VERSION}-mac-x64.dmg`]].map(([platform, f]) => {
+            const data = fs.readFileSync(f);
+            return { platform, file: f, url: `${base}/${encodeURIComponent(f)}`, size: data.length, sha512: crypto.createHash('sha512').update(data).digest('base64') };
+          });
+          feed.assets = [...feed.assets.filter((a) => !a.platform.startsWith('mac-')), ...add];
+          fs.writeFileSync(file, JSON.stringify(feed, null, 2) + '\n');
+          console.log(`Added the DMGs to the ${CHANNEL} feed.`);
+          EOF
+            cd feedrepo
+            if git diff --quiet; then cd ..; ok=1; break; fi
+            git commit -q -am "$CHANNEL: $VERSION macOS installers"
+            if git push -q origin update-feed; then
+              cd ..
+              # jsDelivr keeps the feed for up to 12 hours: ask it to fetch it again (best effort)
+              curl -fsS -o /dev/null "https://purge.jsdelivr.net/gh/${PUBLIC_REPO}@update-feed/${CHANNEL}.json" || true
+              ok=1; break
+            fi
+            # someone else pushed the feed meanwhile: start again from theirs
+            git fetch -q origin update-feed && git reset -q --hard FETCH_HEAD
+            cd ..
+            sleep $((i * 3))
+          done
+          [ "$ok" = 1 ] || { echo "::error::Could not push the update feed"; exit 1; }
