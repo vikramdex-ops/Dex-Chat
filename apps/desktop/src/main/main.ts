@@ -27,6 +27,8 @@ import { mailtoOk, openMailDraft, pruneMailDrafts } from './maildraft.ts';
 import { fetchLikeBrowser, zohoSignIn } from './zoho.ts';
 import { wireSpeech } from './speech.ts';
 import { applySendTo } from './sendto.ts';
+import { watchWindowsFocus } from './winfocus.ts';
+import { focusOn } from '../shared/winfocus.ts';
 import { parseShare, sendToLink, sendToPaths } from '@dex/core/share';
 
 const APP_ID = 'in.co.dexteritydesign.connect';
@@ -308,6 +310,7 @@ function wireIpc(c: Controller): void {
     if (patch.textSize === 90 || patch.textSize === 100 || patch.textSize === 110 || patch.textSize === 125) safe.textSize = patch.textSize;
     if (patch.timeFormat === 'system' || patch.timeFormat === '12' || patch.timeFormat === '24') safe.timeFormat = patch.timeFormat;
     if (typeof patch.sendTo === 'boolean') safe.sendTo = patch.sendTo;
+    if (typeof patch.followWindowsFocus === 'boolean') safe.followWindowsFocus = patch.followWindowsFocus;
     for (const k of ['quietFrom', 'quietTo'] as const) {
       const v = patch[k];
       if (v === null || (typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v))) safe[k] = v;
@@ -317,6 +320,7 @@ function wireIpc(c: Controller): void {
     applyTheme(s);
     applyLogin(s);
     if (safe.sendTo !== undefined) applySendTo(s.sendTo !== false, APP_ID);
+    if (safe.followWindowsFocus !== undefined) followWindowsFocus(s.followWindowsFocus === true);
     win?.webContents.setZoomFactor(s.textSize / 100);
     if (channelChanged) void updater?.check(false);
     return s;
@@ -409,6 +413,7 @@ function wireIpc(c: Controller): void {
     pendingShare = null;
     return u;
   });
+  ipcMain.handle('app:windowsFocus', () => windowsFocus);
   ipcMain.on('slate:available', (e) => { e.returnValue = !!slateExe(); });
   ipcMain.handle('slate:edit', (_e, noteId: string, title: string, body: string) => wrap(() => editInSlate(String(noteId), String(title), String(body), (id, text) => win?.webContents.send('slate:changed', id, text))));
   ipcMain.handle('slate:open', (_e, id: string, name: string) => wrap(async () => {
@@ -468,7 +473,24 @@ function wireIpc(c: Controller): void {
   });
 }
 
+// Follow Windows focus (docs/WINDOWS-FOCUS.md): on, off, or null while not followed or Windows will not say.
+let windowsFocus: boolean | null = null;
+let stopFocus: (() => void) | null = null;
+function followWindowsFocus(on: boolean): void {
+  if (process.platform !== 'win32') return;
+  const tell = (v: boolean | null) => { if (v !== windowsFocus) { windowsFocus = v; win?.webContents.send('app:windowsFocus', v); } };
+  if (on && !stopFocus) stopFocus = watchWindowsFocus((p) => tell(focusOn(p)));
+  if (!on && stopFocus) {
+    stopFocus();
+    stopFocus = null;
+    // turning it off ends the focus status this set
+    if (windowsFocus) tell(false);
+    tell(null);
+  }
+}
+
 app.on('before-quit', () => {
+  stopFocus?.();
   stopWatching();
   quitting = true;
   updater?.installOnQuit();
@@ -637,4 +659,5 @@ void app.whenReady().then(async () => {
   powerMonitor.on('unlock-screen', () => { locked = false; checkIdle(); });
   powerMonitor.on('suspend', () => { locked = true; checkIdle(); });
   powerMonitor.on('resume', () => { locked = false; checkIdle(); });
+  followWindowsFocus(config.settings.followWindowsFocus === true);
 });

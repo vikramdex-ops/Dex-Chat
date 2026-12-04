@@ -216,7 +216,6 @@ Live Events (deferred), Office-document inline preview, and Deluge scripting (re
 
 **Status against this plan (November 2026), from the code rather than the plan:**
 - **Not built:**
-  - Windows Focus Assist sync (row 15) and inline reply from a Windows notification (row 16).
   - Office documents open in their own app; there is no inline Office preview.
 - **Being added:**
   - an in-app PDF viewer (row 17);

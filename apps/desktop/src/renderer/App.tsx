@@ -10,6 +10,7 @@ import { startEmoji } from './emoji.tsx';
 import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Session } from '@dex/core';
 import type { AppState, MessageSound } from '../shared/bridge.ts';
+import { followFocus, type Held } from '../shared/winfocus.ts';
 import logo from './app-icon.svg';
 import { Avatar, Dialog, Icon, ToastHost, menuKeys, presenceFor, setPresenceSource, trapTab, useDialogFocus, useToast } from './ui.tsx';
 import type { Availability } from '@dex/core';
@@ -643,6 +644,25 @@ function Shell({ state, session }: { state: AppState; session: Session }) {
     const offs = [window.dex.onNotifyReply?.(replyFromNotification), window.dex.onNotifyRead?.((r) => markReadUpTo(r.convId, r.messageId))];
     return () => { for (const off of offs) off?.(); };
   }, []);
+
+  // Windows focus on → No interruptions, "Focus on this PC"; off → what you had (docs/WINDOWS-FOCUS.md)
+  useEffect(() => {
+    if (!window.dex.onWindowsFocus) return;
+    const key = `dex.windowsFocus.${session.hub.id}.${session.me.id}`;
+    const step = (on: boolean | null) => {
+      const me = usersRef.current.find((u) => u.id === session.me.id);
+      if (on === null || !me) return;
+      let held: Held | null = null;
+      try { held = JSON.parse(localStorage.getItem(key) ?? 'null') as Held | null; } catch { /* nothing held */ }
+      const r = followFocus(on, me, held);
+      const keep = () => { if (r.held) localStorage.setItem(key, JSON.stringify(r.held)); else localStorage.removeItem(key); };
+      if (!r.update) { keep(); return; }
+      // what is held changes only once the hub has the new status
+      void window.dex.request('me.update', r.update).then(keep, () => {});
+    };
+    void window.dex.windowsFocus?.().then(step).catch(() => {});
+    return window.dex.onWindowsFocus(step);
+  }, [session.hub.id, session.me.id]);
 
   // links from other apps and notifications (through the main process), and the app's own (phones)
   useEffect(() => {
