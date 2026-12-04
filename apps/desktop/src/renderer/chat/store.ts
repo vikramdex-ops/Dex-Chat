@@ -5,6 +5,7 @@ import { alertUser, isPopout } from '../alerts.ts';
 import { readImageText } from '../ocr.ts';
 import { useSyncExternalStore } from 'react';
 import { toShareable } from './sharepaths.ts';
+import { isQuestion } from '@dex/core/waiting';
 import type { Conversation, FileInfo, Message, PublicUser } from '@dex/core';
 import { plainPreview } from './format.tsx';
 import { observeMessages, startLocalSearch } from '../localsearch/service.ts';
@@ -257,6 +258,9 @@ async function deliver(m: PendingMessage): Promise<void> {
       upsertMessage(saved);
       changed();
       if (saved.files.length) { const c = state.conversations.get(saved.convId); if (c) readImageText(saved.files, c.kind); }
+      // a question in a Direct of two: Nib may offer to track it if it goes unanswered (the hub gets the id, never the text)
+      const dc = state.conversations.get(saved.convId);
+      if (dc?.kind === 'direct' && dc.members.length === 2 && !saved.parentId && isQuestion(m.body)) void window.dex.request('waiting.question', { messageId: saved.id }).catch(() => undefined);
       return;
     } catch (err) {
       const msg = (err as Error).message;

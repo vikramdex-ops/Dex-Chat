@@ -326,6 +326,9 @@ export class Nib {
    * day sheets are on: Nib is how the office's own news reaches a person.
    */
   postKnock(uid: string, ref: string, body: string): boolean { return !!this.post(uid, 'knock', ref, body); }
+  /** Waiting on (waiting.ts): the offer to track a question; its card is drawn from this hook, for the asker only. */
+  waitingCard: ((me: PublicUser, ref: string) => Extract<NibCard, { kind: 'waiting' }>['ask']) | null = null;
+  postWaiting(uid: string, ref: string, body: string): boolean { return !!this.post(uid, 'waiting', ref, body); }
   /** Cards of a kind changed for these people (their apps fetch them again). */
   touch(uids: string[], kind: NibCardKind): void { this.changed(this.today(), [kind], uids); }
 
@@ -829,6 +832,10 @@ export class Nib {
       case 'holidays': case 'holidaysDone': {
         if (!this.d.days) throw denied();
         return { kind, view: this.d.days.view(me, ref) };
+      }
+      case 'waiting': {
+        if (!this.posted('waiting', ref, me.id)) throw denied();
+        return { kind: 'waiting', ask: this.waitingCard?.(me, ref) ?? null };
       }
       case 'knock': {
         if (!this.posted('knock', ref, me.id)) throw denied();

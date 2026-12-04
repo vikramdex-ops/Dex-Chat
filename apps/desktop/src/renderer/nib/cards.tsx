@@ -9,6 +9,7 @@ import { NibTile } from './NibMark.tsx';
 import { DimBar, ItemQty, ProjectTag } from './parts.tsx';
 import { cardFor, forgetCard, nibSelfId, openTray, setCard, useCardVersion, useNib } from './store.ts';
 import { FIRST_WEEK_DAYS } from '@dex/core/nib';
+import { markWaiting } from '../desk/waiting.ts';
 import { LEAVE_WORD, STATUS_WORD, dayLabel, firstName, qtyWords } from './words.ts';
 import { formatTime } from '../time.ts';
 import { act } from './Tray.tsx';
@@ -48,6 +49,7 @@ export default function NibMessageCard({ m, meId, users }: { m: Message; meId: s
     case 'holidays': return <HolidayCircularCard v={card.view} users={users} onChange={(view) => setCard('holidays', ref.ref, { kind: 'holidays', view })} />;
     case 'holidaysDone': return <HolidaysDoneCard v={card.view} />;
     case 'firstweek': return <FirstWeekCard c={card} />;
+    case 'waiting': return <WaitingOfferCard c={card} users={users} fallback={m.body} />;
   }
   return null;
 }
@@ -510,6 +512,28 @@ function FirstWeekCard({ c }: { c: Extract<NibCard, { kind: 'firstweek' }> }) {
         {c.step && (done ? <span className="faint">Done</span> : !c.skipped && <button className="btn ghost sm" onClick={() => ask(window.dex.request('nib.firstweek.did', { step: c.step! }))}>Done it</button>)}
         {!c.last && !c.skipped && <button className="btn ghost sm" onClick={() => ask(window.dex.request('nib.firstweek.skip'))}>Skip the rest</button>}
         {!c.step && <button className="btn ghost sm" onClick={() => go('dexconnect://help')}>Help</button>}
+      </div>
+    </Frame>
+  );
+}
+
+// ------------------------------------------------------------------ Waiting on (docs/WAITING.md)
+function WaitingOfferCard({ c, users, fallback }: { c: Extract<NibCard, { kind: 'waiting' }>; users: Map<string, PublicUser>; fallback: string }) {
+  const toast = useToast();
+  const a = c.ask;
+  if (!a) return <Frame caption="WAITING" title=""><p className="nib-line faint">{fallback}</p></Frame>;
+  const who = users.get(a.askedId);
+  const first = who ? firstName(who.displayName) : 'them';
+  const track = () => void window.dex.request('msg.get', { messageId: a.messageId })
+    .then((m) => markWaiting(m))
+    .then(() => { forgetCard('waiting'); toast('On your Desk under Waiting on'); })
+    .catch((e: Error) => toast(e.message, true));
+  return (
+    <Frame caption="WAITING" title={first} className="k-waiting">
+      <p className="nib-line">{a.tracked ? `Tracking your question to ${first} under Waiting on your Desk.` : `Still waiting on ${first}? I can keep your question under Waiting on your Desk until they answer.`}</p>
+      <div className="nib-card-actions">
+        {!a.tracked && <button className="btn sm" onClick={track}>Track it</button>}
+        <button className="btn ghost sm" onClick={() => go(`dexconnect://message/${a.convId}/${a.messageId}`)}>Open the question</button>
       </div>
     </Frame>
   );
