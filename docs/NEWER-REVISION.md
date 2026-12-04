@@ -1,9 +1,11 @@
 # A newer revision in this folder (feature C2)
 
 A share-path card for a drawing or document whose name carries a revision (`ISO-1001 Rev B.pdf`) checks the file's
-own folder on the reader's PC. If the same file is there at a higher revision, of the same type, the card adds one
-line: **Rev C is in this folder** `ISO-1001 Rev C.pdf`, with **Open Rev C**. The original card and its buttons stay
-as they are; nothing is hidden or replaced, and the line names the file it found so the reader can judge.
+own folder on the reader's PC. If the same file is there at a higher revision, of the same type, the card's third
+line reads **Rev C is in this folder** · `ISO-1001 Rev C.pdf` (in place of the server line), and **Open Rev C** joins
+the card's buttons after **Open**. The card keeps its reserved size, so the conversation never moves; to make room,
+Open folder and Discuss show as icons (their names stay on hover and for screen readers). Open still opens the file
+the message named, and the line names the file it found so the reader can judge.
 
 It also runs when the card's own file is gone ("Not found from this PC", for example moved to a superseded folder)
 and its folder can still be reached.
@@ -45,7 +47,8 @@ before issue and 0, 1, 2 after. If the office numbers revisions another way, thi
   - `Drives.list` (`drives:list`, `window.dex.listFolder`) in the desktop's main process;
   - `useNewerRevision` in `renderer/chat/sharepaths.ts`;
   - the line in `PathSlot` (`renderer/chat/linkcards.tsx`).
-- **Tests:** `packages/core/test/revisions.test.ts` and `apps/desktop/test/drives.test.ts`.
+- **Tests:** `packages/core/test/revisions.test.ts` and `apps/desktop/test/drives.test.ts`; in the app,
+  `apps/desktop/e2e/newerrev.mts` (the drives test hook's `files` says what a folder lists).
 
 ## Not covered
 

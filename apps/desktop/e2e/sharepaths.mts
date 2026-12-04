@@ -48,13 +48,14 @@ try {
   const pMsg = P.page.locator('.msg', { hasText: 'GA is at' }).last();
   await pMsg.locator('.share-path').first().waitFor();
   assert.deepEqual(await pMsg.locator('.share-path').allInnerTexts(), ['X:\\P12513\\Iso\\GA-101.pdf', '"X:\\P12513\\Line List\\"'], 'the writer still sees what they typed');
-  assert.equal(await pMsg.locator('.share-path').first().getAttribute('title'), `${UNC}\\P12513\\Iso\\GA-101.pdf`);
+  assert.equal(await pMsg.locator('.share-path').first().getAttribute('data-unc'), `${UNC}\\P12513\\Iso\\GA-101.pdf`);
+  assert.ok((await pMsg.locator('.share-path-go').first().getAttribute('title'))?.endsWith(`\n${UNC}\\P12513\\Iso\\GA-101.pdf`), 'the UNC form in the tooltip');
 
   // ---------------------------------------------------------------- Ravi reads with his Z:
   const rMsg = R.page.locator('.msg', { hasText: 'GA is at' }).last();
   await rMsg.locator('.share-path').first().waitFor();
   assert.deepEqual(await rMsg.locator('.share-path').allInnerTexts(), ['Z:\\P12513\\Iso\\GA-101.pdf', '"Z:\\P12513\\Line List\\"']);
-  assert.equal(await rMsg.locator('.share-path').first().getAttribute('title'), `${UNC}\\P12513\\Iso\\GA-101.pdf`, 'the UNC form in the tooltip');
+  assert.ok((await rMsg.locator('.share-path-go').first().getAttribute('title'))?.endsWith(`\n${UNC}\\P12513\\Iso\\GA-101.pdf`), 'the UNC form in the tooltip');
   const card = rMsg.locator('.lcard.k-path');
   await card.waitFor();
   assert.match(await card.innerText(), /GA-101\.pdf[\s\S]*Z:\\P12513\\Iso[\s\S]*PDF document[\s\S]*Open[\s\S]*Open folder[\s\S]*Copy path/);
@@ -82,6 +83,7 @@ try {
   await rMsg.scrollIntoViewIfNeeded();
   await both(R.page, 'paths-01-ravi-sees-z');
   await both(P.page, 'paths-02-priya-sees-x');
+
 
   // ---------------------------------------------------------------- a path only on Priya's PC
   await P.page.locator('.dock textarea').fill('My notes: C:\\Users\\priya\\notes.txt and S:\\Calc\\pump.xlsx');
@@ -117,7 +119,7 @@ try {
   const rUnknown = R.page.locator('.msg', { hasText: 'From my PC' }).last();
   await rUnknown.locator('.share-path.maybe').waitFor();
   assert.match(await rUnknown.locator('.share-path').innerText(), /^Y:\\P12513\\Iso/);
-  assert.equal(await rUnknown.locator('.share-path').getAttribute('title'), 'This drive letter may be mapped differently on your PC');
+  assert.match(await rUnknown.locator('.share-path-go').getAttribute('title') ?? '', /This drive letter may be mapped differently on your PC$/);
   assert.match(await rUnknown.locator('.lcard').innerText(), /May be mapped differently on your PC/);
   assert.equal(await rUnknown.locator('.lcard').getByRole('button', { name: /^Open/ }).count(), 0, 'Ravi has no Y: to try');
 

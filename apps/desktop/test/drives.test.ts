@@ -193,6 +193,12 @@ test('the test hook: only in development builds, only when set; nothing is ever 
   await assert.rejects(d.openFolder('X:\\HR'), /don't have access/);
   assert.deepEqual(d.testShell, [{ kind: 'folder', path: 'X:\\P1' }]);
   assert.equal(opened, 0);
+  // "files": what a folder lists, found by its UNC form whichever letter the card uses; nothing is read from disk
+  const withFiles = readTestHook(JSON.stringify({ drives: h.drives, files: { '\\\\NAS01\\Project\\Iso\\': ['A Rev B.pdf', 'A Rev C.pdf'] } }), false)!;
+  const f = new Drives({ platform: 'linux', testHook: () => withFiles, readdir: async () => { throw new Error('never'); } });
+  assert.deepEqual(await f.list('X:\\Iso'), ['A Rev B.pdf', 'A Rev C.pdf']);
+  assert.deepEqual(await f.list('\\\\nas01\\Project\\Iso'), ['A Rev B.pdf', 'A Rev C.pdf']);
+  assert.deepEqual(await d.list('X:\\Iso'), [], 'no "files": an empty folder');
 });
 
 test("a folder's file names (for a newer revision on a card): whichever form works here, none when it cannot be read", async () => {
