@@ -1081,7 +1081,7 @@ export function firstWeekNext(s: FirstWeekState, today: string, daySheets: boole
 
 // ---------------------------------------------------------------- ops and events
 export interface NibCardRef { kind: NibCardKind; ref: string }
-export type NibCardKind = 'lead' | 'register' | 'followup' | 'week' | 'ask' | 'leave' | 'cover' | 'welcome' | 'joiner' | 'hello' | 'reply' | 'leaveSpace' | 'holidays' | 'holidaysDone' | 'knock' | 'firstweek';
+export type NibCardKind = 'lead' | 'register' | 'followup' | 'week' | 'ask' | 'leave' | 'cover' | 'welcome' | 'joiner' | 'hello' | 'reply' | 'leaveSpace' | 'holidays' | 'holidaysDone' | 'knock' | 'firstweek' | 'waiting';
 export interface NibItemInput {
   id?: string;
   giverId?: string | null;
@@ -1130,7 +1130,9 @@ export type NibCard =
   /** Someone waiting in the lobby of a meeting you host (null: the hub no longer knows this knock, e.g. after a restart). */
   | { kind: 'knock'; knock: KnockView | null }
   /** One day of the first week: what it offers (null on a closing card with nothing left) and what is done so far. */
-  | { kind: 'firstweek'; day: number; step: FirstWeekStep | null; last: boolean; done: FirstWeekStep[]; skipped: boolean };
+  | { kind: 'firstweek'; day: number; step: FirstWeekStep | null; last: boolean; done: FirstWeekStep[]; skipped: boolean }
+  /** A Direct question still unanswered: offered to its asker to track under Waiting (docs/WAITING.md). */
+  | { kind: 'waiting'; ask: { messageId: string; convId: string; askedId: string; tracked: boolean } | null };
 export interface NibSheetView { userId: string; date: string; day: NibDay | null; items: NibItem[]; access: SheetAccess }
 
 export interface NibOps extends HolidayOps {

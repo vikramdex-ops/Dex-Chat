@@ -86,6 +86,7 @@ import { MissedNotices } from './missed.ts';
 import { WebPush, makeVapidKeys } from './webpush.ts';
 import { Nib, NibError } from './nib.ts';
 import { ToolLeaveReads } from './toolleave.ts';
+import { Waiting } from './waiting.ts';
 import { Holidays, HolidaysError } from './holidays.ts';
 import { NoticeBoard, NoticeError } from './notices.ts';
 import { Seating, SeatingError } from './seating.ts';
@@ -254,6 +255,7 @@ export class Hub {
   readonly toolNotices: ToolNotices;
   /** Office tools reading who is on leave, when an administrator allows it (toolleave.ts). */
   readonly toolLeave: ToolLeaveReads;
+  readonly waiting: Waiting;
   /** Meeting threads, action points and recaps (meet-threads.ts). */
   readonly meetThreads: MeetThreads;
   readonly transcripts: MeetTranscripts;
@@ -637,6 +639,26 @@ export class Hub {
     });
     this.nib.onLeaveChanged = (uid) => this.toolLeave.leaveChanged(uid);
     this.botflows.jobs.away = (uid, date) => this.nib.awayOn(uid, date);
+    // Waiting on (docs/WAITING.md): what people wait on, and Nib's offer for unanswered Direct questions
+    this.waiting = new Waiting({
+      db: this.store.db, store: this.store, messaging: this.messaging,
+      deliver: (userIds, name, data) => this.deliver(userIds, name, data),
+      now: () => this.nib.now(), today: () => this.nib.todayDate(),
+      workingDay: () => { const h = this.nib.workingDay(); return { start: h.start, end: h.end, isWorkday: h.isWorkday }; },
+      leaveBack: (uid, date) => { const l = this.nib.leaveInfo(uid, date); return l ? (l.back ?? date) : null; },
+      online: (uid) => [...this.conns].some((c) => c.ready && c.userId === uid),
+      busy: (uid) => {
+        if (this.rooms.inRoomUsers().includes(uid)) return 'room';
+        if (this.inMeeting.has(uid)) return 'meeting';
+        const a = this.store.userById(uid)?.availability;
+        return a === 'dnd' ? 'dnd' : a === 'busy' ? 'busy' : null;
+      },
+      suggest: (uid, messageId, body) => this.nib.postWaiting(uid, messageId, body),
+      log: (level, msg, extra) => this.log(level, msg, extra),
+    });
+    this.nib.waitingCard = (me, ref) => this.waiting.suggestion(me, ref);
+    { const prev = this.messaging.onPosted; this.messaging.onPosted = (author, convId, msg) => { prev?.(author, convId, msg); try { this.waiting.onPosted(author, convId, msg); } catch (err) { this.log('warn', 'waiting on a posted message', { error: (err as Error).message }); } }; }
+    { const prev = this.messaging.onReaction; this.messaging.onReaction = (messageId, convId, userId, emoji, on) => { prev?.(messageId, convId, userId, emoji, on); try { this.waiting.onReaction(messageId, userId, emoji, on); } catch (err) { this.log('warn', 'waiting on a reaction', { error: (err as Error).message }); } }; }
     this.meetThreads = new MeetThreads({
       db: this.store.db, messaging: this.messaging,
       userById: (uid) => { const u = this.store.userById(uid); return u && this.store.activeUsers().some((a) => a.id === u.id) ? u : null; },
@@ -1015,6 +1037,7 @@ export class Hub {
       try { this.backups.tick(); } catch (err) { this.log('error', 'backup timer failed', { error: (err as Error).message }); }
       try { this.hubUpdate?.tick(); } catch (err) { this.log('error', 'hub update timer failed', { error: (err as Error).message }); }
       try { this.nib.tick(); } catch (err) { this.log('error', 'nib timer failed', { error: (err as Error).message }); }
+      try { this.waiting.tick(); } catch (err) { this.log('error', 'waiting timer failed', { error: (err as Error).message }); }
       try { this.meetThreads.tick(); } catch (err) { this.log('error', 'meeting thread timer failed', { error: (err as Error).message }); }
       try { this.notices.tick(); } catch (err) { this.log('error', 'notice board timer failed', { error: (err as Error).message }); }
       try { this.seating.tick(); } catch (err) { this.log('error', 'seating timer failed', { error: (err as Error).message }); }
@@ -2486,6 +2509,16 @@ export class Hub {
             if (result !== undefined) return result;
           } catch (err) {
             if (err instanceof OrgError) throw new OpError(err.message);
+            throw err;
+          }
+        }
+        if (typeof op === 'string' && op.startsWith('waiting.')) {
+          const me = this.store.userById(conn.userId!)!;
+          try {
+            const result = this.waiting.handle(op, me, d);
+            if (result !== undefined) return result;
+          } catch (err) {
+            if (err instanceof MsgError) throw new OpError(err.message);
             throw err;
           }
         }

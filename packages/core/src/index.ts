@@ -31,3 +31,4 @@ export * from './ai-minutes.ts';
 export * from './dictation.ts';
 export * from './followup.ts';
 export * from './graph.ts';
+export * from './waiting.ts';

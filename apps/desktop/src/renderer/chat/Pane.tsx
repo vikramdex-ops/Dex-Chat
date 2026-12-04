@@ -50,6 +50,7 @@ import { ActionDialog, ActionPreview, ApStrip, actionWords, logAction, ownerPool
 import { MeetCardView } from '../meet/threadcards.tsx';
 import { NibOffer } from '../nib/offer.tsx';
 import { firstWeekDid, nibBotId } from '../nib/store.ts';
+import { clearWaiting, markWaiting, useIsWaiting } from '../desk/waiting.ts';
 // Nib's cards (a lead's transmittal, the register…) load with the first one on screen
 const NibMessageCard = lazy(() => import('../nib/cards.tsx'));
 import { ReactionInsightsPanel } from './insights.tsx';
@@ -1101,6 +1102,9 @@ function MessageItemView({ ctx, m, onTrack, activeTrack, inTrack }: ItemProps) {
   const mentioned = m.mentions.includes(ctx.meId) || (m.mentions.includes('all') && !mine);
   const guest = ctx.users.get(ctx.meId)?.role === 'guest';
   const named = namedPeople(m as Message, ctx.meId, ctx.users);
+  // my own message, waiting for an answer (docs/WAITING.md): only I see the mark
+  const waiting = useIsWaiting(m.id);
+  const canWait = mine && !m.id.startsWith('~') && !m.deleted && m.e2e !== 'locked' && !m.poll && !m.form;
   const author = ctx.users.get(m.authorId);
   // a group Direct with the people named, unless that is just the author (Take to Direct does that)
   const canTakeNamed = !pending && m.e2e !== 'locked' && named.length > 0 && !(named.length === 1 && named[0] === m.authorId && ctx.conv.kind === 'space');
@@ -1172,6 +1176,7 @@ function MessageItemView({ ctx, m, onTrack, activeTrack, inTrack }: ItemProps) {
             {m.plain && <PlainMark m={m as Message} users={ctx.users} />}
             {renderBody(m.body, ctx.users, ctx.meId, m.authorId)}
             {m.editedAt && <span className="edited"> (edited)</span>}
+            {waiting && <span className="waiting-mark" title="Waiting for an answer. Only you see this; it is on your Desk under Waiting on.">WAITING</span>}
             {m.via === 'direct' && <span className="via-direct" title="Passed straight between PCs while the hub was off">sent directly</span>}
             {m.e2e === 'unverified' && <span className="unverified" title="Encrypted, but this device could not confirm which device sent it"><Icon name="warning" size={12} /></span>}
           </div>
@@ -1289,9 +1294,12 @@ function MessageItemView({ ctx, m, onTrack, activeTrack, inTrack }: ItemProps) {
               )}
               <button role="menuitem" onClick={() => close(() => { void navigator.clipboard.writeText(`dexconnect://message/${m.convId}/${m.id}`); toast('Reference copied: paste it anywhere in Dexterity Connect'); })}><Icon name="open" size={16} />Copy reference</button>
               {m.body && !sticker && <button role="menuitem" onClick={() => close(() => { void navigator.clipboard.writeText(m.body); toast('Copied'); })}><Icon name="copy" size={16} />Copy text</button>}
-              {!inTrack && !m.parentId && <>
+              {((!inTrack && !m.parentId) || canWait) && <>
                 <div className="menu-label label">Later</div>
-                <button role="menuitem" onClick={() => close(() => void act(markUnreadFrom(m), 'Left unread from here'))}><Icon name="unread" size={16} />Come back to this</button>
+                {!inTrack && !m.parentId && <button role="menuitem" onClick={() => close(() => void act(markUnreadFrom(m), 'Left unread from here'))}><Icon name="unread" size={16} />Come back to this</button>}
+                {canWait && (waiting
+                  ? <button role="menuitem" onClick={() => close(() => void act(clearWaiting(m.id), 'No longer waiting'))}><Icon name="clock" size={16} />Stop waiting for an answer</button>
+                  : <button role="menuitem" onClick={() => close(() => void act(markWaiting(m as Message), 'On your Desk under Waiting on'))}><Icon name="clock" size={16} />Waiting for an answer</button>)}
               </>}
               {actions.length > 0 && m.e2e !== 'locked' && <>
                 <div className="menu-label label">Integrations</div>
