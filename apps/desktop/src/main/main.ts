@@ -390,10 +390,10 @@ function wireIpc(c: Controller): void {
   session.defaultSession.on('will-download', (_e, item) => {
     item.setSaveDialogOptions({ title: 'Save', defaultPath: path.join(app.getPath('downloads'), item.getFilename()) });
   });
-  // camera, microphone and screen capture are allowed for the app itself only
+  // camera, microphone, screen capture and full screen (the Elevated control viewer) are allowed for the app itself only
   session.defaultSession.setPermissionRequestHandler((wc, permission, cb) => {
     const own = wc.getURL().startsWith('file://') || (!!devUrl && wc.getURL().startsWith(devUrl));
-    cb(own && ['media', 'display-capture', 'notifications', 'clipboard-sanitized-write'].includes(permission));
+    cb(own && ['media', 'display-capture', 'fullscreen', 'notifications', 'clipboard-sanitized-write'].includes(permission));
   });
   ipcMain.handle('update:check', () => updater?.check(true));
   ipcMain.handle('update:download', () => updater?.download());
