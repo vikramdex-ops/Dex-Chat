@@ -143,7 +143,30 @@ export interface NibItem {
   coverFor: string | null;
   createdAt: number;
   updatedAt: number;
+  /** Where it stands in Dexterity One's daily log (Connect feature I2; docs/ONE-DAYLOG.md); absent when never sent. */
+  one?: NibOneState | null;
 }
+/**
+ * waiting: the hub will send it (One away, or a few seconds' stagger); sent: in One's daily log under a One job;
+ * unassigned: in One with no job (the project did not match a One job number), for the person to fix in One;
+ * changed: someone changed it in One afterwards, so One's version stays; refused: One did not take the day (see the hub's log).
+ */
+export type NibOneState = 'waiting' | 'sent' | 'unassigned' | 'changed' | 'refused';
+/** A line of the person's daily log in Dexterity One. */
+export interface NibOneEntry { id: number; job: string | null; task: string | null; description: string | null; planned: number | null; actual: number | null; fromConnect: boolean }
+/** The person's link to One's daily log. linked: the hub is connected to One; on: the person has not turned it off. */
+export interface NibOneLink { linked: boolean; on: boolean }
+export interface OneAdminView {
+  url: string | null;
+  fingerprint: string | null;
+  configured: boolean;
+  /** Day sheets waiting to go (One away, or due in a few seconds). */
+  waiting: number;
+  /** Days One refused or that keep failing, newest first. */
+  failing: Array<{ userId: string; date: string; tries: number; error: string }>;
+  lastTest: OneTestResult | null;
+}
+export interface OneTestResult { ok: boolean; error: string | null; at: number }
 export type NibDayState = 'open' | 'sent' | 'nothing' | 'leave';
 export interface NibAsk { at: number; level: 1 | 2 | 3; kind: 'start' | 'wrap' | 'yesterday' }
 export interface NibDay {
@@ -214,6 +237,8 @@ export interface NibMe {
   welcome: NibWelcome | null;
   /** The last workday's sheet was never sent. */
   yesterday: { date: string; items: number } | null;
+  /** The link to Dexterity One's daily log (absent from older hubs). */
+  one?: NibOneLink;
 }
 export interface NibWelcome {
   leave: NibLeave;
@@ -1137,6 +1162,16 @@ export interface NibSheetView { userId: string; date: string; day: NibDay | null
 
 export interface NibOps extends HolidayOps {
   'nib.me': { req: void; res: NibMe };
+  /** Today's lines already in One's daily log (not sent from this day sheet): the wrap-up shows them as already logged. */
+  'nib.one.today': { req: void; res: { linked: boolean; on: boolean; entries: NibOneEntry[]; error: string | null } };
+  /** Turn the link to One's daily log off (or back on) for yourself. */
+  'nib.one.link': { req: { on: boolean }; res: NibMe };
+  'admin.one.get': { req: void; res: OneAdminView };
+  /** Paste the settings One made (Settings ▸ Integrations ▸ Dexterity Connect ▸ Day sheets from Connect), or clear them. */
+  'admin.one.set': { req: { settings?: string; clear?: boolean }; res: OneAdminView };
+  'admin.one.test': { req: void; res: OneTestResult };
+  /** Send what is waiting now. */
+  'admin.one.send': { req: void; res: OneAdminView };
   /** The start card: who gave you work today (and optional first items). */
   'nib.start': { req: { givers: string[]; items?: NibItemInput[]; yesterday?: 'send' | 'skip' }; res: NibMe };
   'nib.item.save': { req: NibItemInput & { date?: string }; res: NibMe };
@@ -1168,6 +1203,7 @@ export interface NibOps extends HolidayOps {
 }
 export interface NibEvents {
   'nib.me': NibMe;
+  'admin.one': OneAdminView;
   /** Cards about this date may have changed (lead cards fill in as sheets arrive). */
   'nib.changed': { date: string; kinds: NibCardKind[] };
 }

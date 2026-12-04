@@ -79,6 +79,7 @@ import { OffboardError, Offboarding } from './offboard.ts';
 import { CalFeedError, CalendarFeeds } from './calfeed.ts';
 import { ZohoError, ZohoSync } from './zoho.ts';
 import { SheetsError, SheetsLink } from './sheets.ts';
+import { OneError, OneLink } from './onelink.ts';
 import { ToolNotices } from './toolnotices.ts';
 import type { ZohoTestOptions } from './zoho.ts';
 import { MeetPublic, PublicPageError } from './meet-public.ts';
@@ -247,6 +248,8 @@ export class Hub {
   readonly zoho: ZohoSync;
   /** Dexterity Sheets' read API for Nib (sheets.ts, docs/INTEGRATIONS.md). */
   readonly sheets: SheetsLink;
+  /** Dexterity One's daily log, written from Nib's day sheets (onelink.ts, docs/ONE-DAYLOG.md). */
+  readonly one: OneLink;
   /** The office's days off and compensatory working days, and the holiday circulars read (holidays.ts). */
   readonly holidays: Holidays;
   /** Nib, the office's companion: day sheets, the register, the leave note (nib.ts). */
@@ -600,8 +603,20 @@ export class Hub {
       digestPeople: () => this.nib.sheetsDigestPeople(),
       discoveryPort: opts.sheetsDiscoveryPort,
     });
+    this.one = new OneLink({
+      db: this.store.db,
+      dataDir: opts.dataDir,
+      meta: (k) => this.store.meta(k, () => ''),
+      setMeta: (k, v) => this.setMeta(k, v),
+      toAdmins: (name, data) => this.emit(name, data, (c) => this.isAdminConn(c)),
+      audit: (actor, action, target, detail) => this.store.audit(actor, action, target, detail),
+      log: (level, msg, extra) => this.log(level, msg, extra),
+      now: () => this.nib.now(),
+      sheet: (uid, date) => this.nib.oneSheet(uid, date),
+      saved: (uid, date, results) => this.nib.oneSaved(uid, date, results),
+    });
     this.nib = new Nib({
-      db: this.store.db, store: this.store, messaging: this.messaging, desk: this.desk, calendar: this.calendar, work: this.work, days: this.holidays, sheets: this.sheets,
+      db: this.store.db, store: this.store, messaging: this.messaging, desk: this.desk, calendar: this.calendar, work: this.work, days: this.holidays, sheets: this.sheets, one: this.one,
       deliver: (userIds, name, data) => this.deliver(userIds, name, data),
       online: (uid) => [...this.conns].some((c) => c.ready && c.userId === uid),
       busy: (uid) => {
@@ -1031,6 +1046,8 @@ export class Hub {
       try { this.messaging.tick(); } catch (err) { this.log('error', 'mute timer failed', { error: (err as Error).message }); }
       try { this.guests.tick(); } catch (err) { this.log('error', 'guest timer failed', { error: (err as Error).message }); }
       try { this.calendar.tick(); } catch (err) { this.log('error', 'calendar timer failed', { error: (err as Error).message }); }
+      // day sheets due for Dexterity One's daily log (a few seconds after each wrap-up, or retried)
+      void this.one.run().catch((err: Error) => this.log('warn', 'one sending failed', { error: err.message }));
       try { this.zoho.tick(); } catch (err) { this.log('error', 'zoho timer failed', { error: (err as Error).message }); }
       try { this.botflows.tick(); } catch (err) { this.log('error', 'flow timer failed', { error: (err as Error).message }); }
       void this.botflows.jobs.tick().catch((err: Error) => this.log('error', 'bot job timer failed', { error: err.message }));
@@ -2342,6 +2359,16 @@ export class Hub {
             if (result !== undefined) return result;
           } catch (err) {
             if (err instanceof CalError) throw new OpError(err.message);
+            throw err;
+          }
+        }
+        if (typeof op === 'string' && (op.startsWith('admin.one.') || op === 'nib.one.today')) {
+          const me = this.store.userById(conn.userId!)!;
+          try {
+            const result = op === 'nib.one.today' ? await this.nib.oneToday(me) : await this.one.handle(op, me, d);
+            if (result !== undefined) return result;
+          } catch (err) {
+            if (err instanceof OneError) throw new OpError(err.message);
             throw err;
           }
         }
