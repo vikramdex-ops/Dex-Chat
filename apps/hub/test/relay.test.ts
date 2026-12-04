@@ -31,6 +31,8 @@ test('a conversation of more than 8 holds its Room in the relay; up to 50 people
   const r = await owner.request('room.start', { convId: big.id, video: true });
   assert.equal(r.mode, 'relay');
   assert.equal(r.capacity, 50);
+  // the worker's first start loads mediasoup: seconds alone, past a request's 15 s on a busy machine
+  await hub.relay.warm();
   const caps = await owner.request('relay.caps', { roomId: r.id }) as { rtpCapabilities: { codecs: Array<{ mimeType: string }> } };
   assert.ok(caps.rtpCapabilities.codecs.some((c) => c.mimeType === 'audio/opus'));
   assert.ok(caps.rtpCapabilities.codecs.some((c) => c.mimeType === 'video/VP8'));
