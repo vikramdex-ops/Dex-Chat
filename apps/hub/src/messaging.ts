@@ -1482,6 +1482,11 @@ export class Messaging {
     return this.requireMember(convId, userId);
   }
 
+  /** The Space's creator, one of its moderators, or an administrator. */
+  moderates(convId: string, user: PublicUser): boolean {
+    return this.isModerator(this.requireMember(convId, user.id), user);
+  }
+
   private recordMentions(messageId: string, convId: string, body: string): void {
     const members = new Set(this.members(convId));
     const ids = new Set<string>();

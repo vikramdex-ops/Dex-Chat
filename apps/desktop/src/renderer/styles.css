@@ -1043,6 +1043,10 @@ textarea.input { height: auto; padding: 8px 10px; resize: vertical; line-height:
 @media (max-width: 1140px) { :root[data-platform='win32'] .lens-bar .lens-label, .titlebar:has(.room-chip) .lens-bar .lens-label { display: none; } :root[data-platform='win32'] .lens-bar .lens, .titlebar:has(.room-chip) .lens-bar .lens { padding: 0 11px; } }
 @media (max-width: 1320px) { :root[data-platform='win32'] .titlebar:has(.room-chip) .lens-bar .lens-label { display: none; } :root[data-platform='win32'] .titlebar:has(.room-chip) .lens-bar .lens { padding: 0 11px; } }
 .guest-code { display: grid; gap: 10px; justify-items: start; }
+.guest-invitation { white-space: pre-wrap; font: inherit; font-size: 12.5px; margin: 0; padding: 10px 12px; border-radius: var(--radius-m); border: 1px solid var(--stroke); background: var(--layer-solid); max-height: 220px; overflow: auto; }
+.guest-welcome { display: flex; gap: 12px; align-items: center; }
+.guest-space { display: grid; gap: 2px; }
+.guest-can { margin: 0; padding-left: 18px; display: grid; gap: 4px; font-size: 13px; }
 .code.big { font-size: 22px; padding: 10px 16px; letter-spacing: .14em; }
 .guest-row { padding: 8px 0; border-bottom: 1px dashed var(--stroke); }
 .guest-row:last-child { border-bottom: 0; }
