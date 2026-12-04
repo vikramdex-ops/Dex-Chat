@@ -194,3 +194,17 @@ test('the test hook: only in development builds, only when set; nothing is ever 
   assert.deepEqual(d.testShell, [{ kind: 'folder', path: 'X:\\P1' }]);
   assert.equal(opened, 0);
 });
+
+test("a folder's file names (for a newer revision on a card): whichever form works here, none when it cannot be read", async () => {
+  const listed: string[] = [];
+  const d = new Drives({
+    platform: 'win32', read: async () => [{ letter: 'Z:', root: '\\\\nas01\\Project' }],
+    readdir: async (p) => { listed.push(p); if (p === 'Z:\\P1') return ['ISO-1001 Rev B.pdf', 'ISO-1001 Rev C.pdf']; throw Object.assign(new Error('no'), { code: 'EACCES' }); },
+  });
+  assert.deepEqual(await d.list('\\\\nas01\\Project\\P1'), ['ISO-1001 Rev B.pdf', 'ISO-1001 Rev C.pdf']);
+  assert.deepEqual(listed, ['\\\\nas01\\Project\\P1', 'Z:\\P1'], "the UNC form first, then this PC's letter");
+  assert.deepEqual(await d.list('\\\\nas01\\Project\\HR'), []);
+  assert.deepEqual(await d.list('not a path'), []);
+  const mac = new Drives({ platform: 'darwin', readdir: async () => { throw new Error('never'); } });
+  assert.deepEqual(await mac.list('\\\\nas01\\Project\\P1'), []);
+});

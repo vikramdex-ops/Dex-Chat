@@ -66,6 +66,7 @@ const bridge: DexBridge = {
   driveMap: (force) => unwrap(ipcRenderer.invoke('drives:get', force === true)),
   onDriveMap: (cb) => subscribe('drives:changed', cb),
   checkPath: (p) => unwrap(ipcRenderer.invoke('drives:check', p)),
+  listFolder: (p) => unwrap(ipcRenderer.invoke('drives:list', p)),
   listScreens: () => ipcRenderer.invoke('screen:list'),
   chooseScreen: (id) => ipcRenderer.invoke('screen:choose', id),
   supportService: {

@@ -91,6 +91,10 @@
 .lbtn-split .lbtn.more { padding: 0 4px; margin-left: -1px; border-top-left-radius: 0; border-bottom-left-radius: 0; }
 .lcard.local .lcard-tile { color: var(--text-3); }
 .path-note { color: var(--text-3); }
+/* a higher revision of the same file in its folder (docs/NEWER-REVISION.md) */
+.lcard-newer { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 4px 0 2px; padding: 5px 8px; border-radius: var(--radius-m); background: var(--amber-soft); color: var(--amber-ink); font-size: 12.5px; }
+.lcard-newer > span { min-width: 0; overflow-wrap: anywhere; }
+.lcard-newer .faint { color: inherit; opacity: .8; }
 .menu.path-copy { max-width: min(460px, calc(100vw - 16px)); }
 .menu.path-copy [role=menuitem] > span { min-width: 0; display: grid; gap: 1px; text-align: left; }
 .menu.path-copy .mono { font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

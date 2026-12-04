@@ -131,6 +131,8 @@ export interface DriveDeps {
   testHook?: () => TestHook | null;
   read?: () => Promise<DriveMapping[]>;
   stat?: (p: string) => Promise<fs.Stats>;
+  /** The names of the files in a folder (tests). */
+  readdir?: (p: string) => Promise<string[]>;
   reach?: (host: string) => Promise<boolean>;
   open?: (p: string) => Promise<string>;
   now?: () => number;
@@ -276,6 +278,24 @@ export class Drives {
       return c;
     }
     throw new Error(denied ? "You don't have access to this on the office share." : 'That cannot be found from this PC. Check that you can reach the share.');
+  }
+
+  /**
+   * The names of the files in a folder, through whichever form of the path works here: at most 2000, in 3 seconds,
+   * or none. For "a newer revision is in this folder" on share-path cards (docs/NEWER-REVISION.md).
+   */
+  async list(raw: unknown): Promise<string[]> {
+    const p = typeof raw === 'string' ? parsePath(raw) : null;
+    if (!p || !this.applies || this.hook()) return [];
+    const map = await this.get();
+    const read = this.deps.readdir ?? (async (x: string) => (await fs.promises.readdir(x, { withFileTypes: true })).filter((d) => d.isFile()).map((d) => d.name));
+    for (const any of candidates(p.path, map.drives)) {
+      const c = windowsFolderPath(any);
+      if (!c) continue;
+      const names = await withTimeout(read(c).catch(() => null), 3000, null);
+      if (names) return names.slice(0, 2000);
+    }
+    return [];
   }
 
   /** Open folder: in Explorer, through whichever form of the path works here. */

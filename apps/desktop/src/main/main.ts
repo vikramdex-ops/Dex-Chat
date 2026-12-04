@@ -400,6 +400,7 @@ function wireIpc(c: Controller): void {
   // this PC's drive letters (Preferences → Your network drives; share paths in messages)
   ipcMain.handle('drives:get', (_e, force: unknown) => wrap(() => drives.get(force === true)));
   ipcMain.handle('drives:check', (_e, p: unknown) => wrap(() => drives.check(p)));
+  ipcMain.handle('drives:list', (_e, p: unknown) => wrap(() => drives.list(p)));
   ipcMain.handle('file:stat', (_e, p: string) => wrap(async () => {
     const full = path.resolve(String(p));
     const st = await fs.promises.stat(full);

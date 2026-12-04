@@ -328,6 +328,8 @@ export interface DexBridge {
   onDriveMap?(cb: (map: import('@dex/core/sharepaths').DriveMap) => void): () => void;
   /** Desktop: can this person reach a share path from here (cached for a minute; 'unknown' off Windows). */
   checkPath?(path: string): Promise<'ok' | 'denied' | 'missing' | 'offline' | 'unknown'>;
+  /** The names of the files in a folder on a share or drive, read on this PC (at most 2000; none when it cannot be read). */
+  listFolder?(path: string): Promise<string[]>;
   /** Edit a note in Slate (or the default editor); saves there come back through onSlateChange. */
   editInSlate?(noteId: string, title: string, body: string): Promise<'slate' | 'default'>;
   onSlateChange?(cb: (noteId: string, text: string) => void): () => void;
