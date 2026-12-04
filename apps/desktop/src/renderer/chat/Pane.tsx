@@ -49,7 +49,7 @@ import { DecisionBuilder, DecisionCard } from './decisions.tsx';
 import { ActionDialog, ActionPreview, ApStrip, actionWords, logAction, ownerPool, ownerText, useActionDraft } from '../meet/actions.tsx';
 import { MeetCardView } from '../meet/threadcards.tsx';
 import { NibOffer } from '../nib/offer.tsx';
-import { nibBotId } from '../nib/store.ts';
+import { firstWeekDid, nibBotId } from '../nib/store.ts';
 // Nib's cards (a lead's transmittal, the register…) load with the first one on screen
 const NibMessageCard = lazy(() => import('../nib/cards.tsx'));
 import { ReactionInsightsPanel } from './insights.tsx';
@@ -363,7 +363,7 @@ export function Pane({ convId, users, meId, isAdmin, online, live, onBack, sessi
               <button role="menuitem" onClick={() => { setHeadMenu(false); window.dispatchEvent(new CustomEvent('dex-search', { detail: conv.id })); }}><Icon name="search" size={16} />Search this conversation</button>
               <button role="menuitem" onClick={() => { setHeadMenu(false); setDatePick(true); }}><Icon name="history" size={16} />Jump to a date…</button>
               <button role="menuitem" onClick={() => { setHeadMenu(false); window.dispatchEvent(new CustomEvent('dex-automations', { detail: conv.id })); }}><Icon name="repeat" size={16} />Automations…</button>
-              {window.dex.popOut && !location.hash.startsWith('#popout=') && <button role="menuitem" className="wide-only" onClick={() => { setHeadMenu(false); void window.dex.popOut!(conv.id, title); }}><Icon name="open" size={16} />Open in a new window</button>}
+              {window.dex.popOut && !location.hash.startsWith('#popout=') && <button role="menuitem" className="wide-only" onClick={() => { setHeadMenu(false); firstWeekDid('popout'); void window.dex.popOut!(conv.id, title); }}><Icon name="open" size={16} />Open in a new window</button>}
               {narrow && <>
                 <div className="menu-label label">Sheets</div>
                 {SHEETS.map((s) => <button key={s.kind} role="menuitem" onClick={() => { setHeadMenu(false); setSide(openSheet(s.kind)); }}><Icon name={s.icon} size={16} />{s.label}</button>)}

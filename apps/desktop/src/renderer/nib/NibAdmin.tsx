@@ -170,12 +170,45 @@ export function NibAdmin({ session }: { session: Session }) {
         </div>
       </section>
 
+      <FirstWeek />
+
+
       <div className="nib-admin-actions">
         <button className="btn primary" disabled={busy || !dirty} onClick={save}>Save</button>
         <button className="btn" disabled={busy} onClick={() => void window.dex.request('admin.nib.preview').then(() => toast('Today’s register is in your conversation with Nib.')).catch((e: Error) => toast(e.message, true))}>Send me a register now</button>
         {dirty && <span className="faint">Not saved yet.</span>}
       </div>
     </div>
+  );
+}
+
+/**
+ * The first week for people already in the office (docs/NIB.md §7): new joiners get it on their own.
+ * The hub answers with how many weeks are running, never who did what.
+ */
+function FirstWeek() {
+  const toast = useToast();
+  const [running, setRunning] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { void window.dex.request('admin.nib.firstweek', {}).then((r) => setRunning(r.running)).catch(() => setRunning(null)); }, []);
+  const run = (req: { start?: boolean; stop?: boolean }, done: string) => {
+    setBusy(true);
+    void window.dex.request('admin.nib.firstweek', req).then((r) => { setRunning(r.running); toast(done); }).catch((e: Error) => toast(e.message, true)).finally(() => setBusy(false));
+  };
+  return (
+    <section>
+      <h3>First week</h3>
+      <div className="setting">
+        <Icon name="nib" className="lead" />
+        <div className="txt">
+          <div>First week for everyone</div>
+          <div className="faint">Five working days, one short card a day from Nib, each on something the person has not tried yet. Never in a Room, a meeting or on Do not disturb; anyone can skip the rest. New joiners get it on their own. Nobody else sees what a person did.</div>
+          {running !== null && <div className="faint mono">{running === 1 ? '1 first week running.' : `${running} first weeks running.`}</div>}
+        </div>
+        <button className="btn" disabled={busy} onClick={() => run({ start: true }, 'The first week starts with the next morning prompt.')}>Start for everyone</button>
+        {!!running && <button className="btn ghost" disabled={busy} onClick={() => run({ stop: true }, 'The first week is stopped for everyone.')}>Stop</button>}
+      </div>
+    </section>
   );
 }
 

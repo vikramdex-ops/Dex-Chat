@@ -3,7 +3,7 @@
 // write to Nib, read on this PC by the same rules the hub uses (and the on-device sentence model
 // when it is already loaded for Automations or the bot maker).
 import { useSyncExternalStore } from 'react';
-import type { NibCard, NibCardKind, NibItemInput, NibLeaveInput, NibMe, NibParse, NibPerson, PublicUser } from '@dex/core';
+import type { FirstWeekStep, NibCard, NibCardKind, NibItemInput, NibLeaveInput, NibMe, NibParse, NibPerson, PublicUser } from '@dex/core';
 import { NIB_ACCOUNT, NIB_INTENT_EXAMPLES, parseWork } from '@dex/core/nib';
 import { modelRanker, modelState } from '../flows/model.ts';
 
@@ -149,6 +149,17 @@ export function setCard(kind: NibCardKind, ref: string, card: NibCard): void {
   for (const l of cardListeners) l();
 }
 export function forgetCard(kind: NibCardKind): void { bump(kind); }
+
+const firstWeekTold = new Set<FirstWeekStep>();
+/**
+ * A first-week step only the app sees (the Search screen, a pop-out window; docs/NIB.md §7), told to
+ * the hub once a session. The hub ignores it when the person's first week is not running.
+ */
+export function firstWeekDid(step: FirstWeekStep): void {
+  if (firstWeekTold.has(step)) return;
+  firstWeekTold.add(step);
+  void window.dex.request('nib.firstweek.did', { step }).catch(() => firstWeekTold.delete(step));
+}
 
 /** Givers in the order someone is most likely to pick them: their usual ones, their own manager,
  *  the leads of their department, area leads, then everyone else. */
