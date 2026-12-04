@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { EmojiPicker } from '../chat/EmojiPicker.tsx';
 import { MAX_STAMPS, STAMPS_DEFAULT, setStampsOnHand, stampsOnHand } from '../chat/quick.ts';
 import type { Session } from '@dex/core';
@@ -31,6 +31,7 @@ export function SettingsView({ state, session }: { state: AppState; session: Ses
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [check, setCheck] = useState(false);
   const emojiBtn = useRef<HTMLButtonElement>(null);
+  const settingsRef = useRef<HTMLDivElement>(null);
   const dirty = name.trim() !== session.me.displayName || title.trim() !== (session.me.title ?? '') || status.trim() !== (session.me.statusText ?? '') || statusEmoji !== (session.me.statusEmoji ?? '');
 
   const saveProfile = async () => {
@@ -51,10 +52,11 @@ export function SettingsView({ state, session }: { state: AppState; session: Ses
   };
 
   return (
-    <div className="view">
+    <div className="view prefs-view">
       <OfflineBanner state={state} />
-      <div className="view-head"><div><h1>Preferences</h1></div></div>
-      <div className="settings">
+      <div className="prefs">
+      <PrefsIndex root={settingsRef} />
+      <div className="settings" ref={settingsRef}>
         <section>
           <h3>Profile</h3>
           <form className="form-grid" onSubmit={(e) => { e.preventDefault(); if (dirty) void saveProfile(); }}>
@@ -308,7 +310,95 @@ export function SettingsView({ state, session }: { state: AppState; session: Ses
           </div>
         </section>
       </div>
+      </div>
     </div>
+  );
+}
+
+/**
+ * The sections as a numbered index beside them, with a filter. The index reads the sections from the
+ * page itself (some are drawn by other components, some only on some platforms), numbers each heading
+ * so a number stays put while filtering, marks the ones on screen, and jumps to one on a click.
+ */
+function PrefsIndex({ root }: { root: React.RefObject<HTMLDivElement | null> }) {
+  const [items, setItems] = useState<Array<{ el: HTMLElement; title: string; no: string }>>([]);
+  const [seen, setSeen] = useState<ReadonlySet<HTMLElement>>(new Set());
+  const [q, setQ] = useState('');
+  const [miss, setMiss] = useState<ReadonlySet<HTMLElement>>(new Set());
+
+  useEffect(() => {
+    const box = root.current;
+    if (!box) return;
+    const collect = () => {
+      const next: Array<{ el: HTMLElement; title: string; no: string }> = [];
+      for (const el of box.querySelectorAll<HTMLElement>(':scope > section')) {
+        const h = el.querySelector<HTMLElement>(':scope > h3');
+        if (!h?.textContent) continue;
+        const no = String(next.length + 1).padStart(2, '0');
+        h.dataset.no = no;
+        next.push({ el, title: h.textContent, no });
+      }
+      setItems((prev) => prev.length === next.length && prev.every((p, i) => p.el === next[i].el && p.title === next[i].title) ? prev : next);
+    };
+    collect();
+    const mo = new MutationObserver(collect);
+    mo.observe(box, { childList: true, subtree: true, characterData: true });
+    return () => mo.disconnect();
+  }, [root]);
+
+  useEffect(() => {
+    const scroller = root.current?.closest('.sheet-body') ?? null;
+    const io = new IntersectionObserver((es) => setSeen((prev) => {
+      const n = new Set(prev);
+      for (const e of es) if (e.isIntersecting) n.add(e.target as HTMLElement); else n.delete(e.target as HTMLElement);
+      return n;
+    }), { root: scroller, rootMargin: '-8% 0px -12% 0px' });
+    for (const i of items) io.observe(i.el);
+    return () => io.disconnect();
+  }, [items, root]);
+
+  // the filter hides the rows that do not match; a section whose heading matches keeps all its rows
+  useEffect(() => {
+    const words = q.trim().toLowerCase();
+    const missed = new Set<HTMLElement>();
+    for (const { el, title } of items) {
+      const whole = !words || title.toLowerCase().includes(words);
+      let any = whole;
+      for (const row of el.querySelectorAll<HTMLElement>(':scope > :not(h3)')) {
+        const hit = whole || (row.textContent ?? '').toLowerCase().includes(words)
+          || [...row.querySelectorAll<HTMLElement>('[aria-label], [placeholder]')].some((c) => `${c.getAttribute('aria-label') ?? ''} ${c.getAttribute('placeholder') ?? ''}`.toLowerCase().includes(words));
+        if (hit) { any = true; delete row.dataset.miss; } else row.dataset.miss = '';
+      }
+      if (any) delete el.dataset.miss; else { el.dataset.miss = ''; missed.add(el); }
+    }
+    setMiss(missed);
+  }, [q, items]);
+
+  const go = (el: HTMLElement) => {
+    el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    el.classList.remove('prefs-flash');
+    void el.offsetWidth;
+    el.classList.add('prefs-flash');
+  };
+  return (
+    <nav className="prefs-index" aria-label="Preferences sections">
+      <h1>Preferences</h1>
+      <div className="prefs-find">
+        <Icon name="search" size={14} />
+        <input className="input" type="search" value={q} placeholder="Find a setting" aria-label="Find a setting" onChange={(e) => setQ(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter') { const first = items.find((i) => !miss.has(i.el)); if (first) go(first.el); } if (e.key === 'Escape' && q) { e.stopPropagation(); setQ(''); } }} />
+      </div>
+      <ol className="prefs-list">
+        {items.map((i) => (
+          <li key={i.no}>
+            <button type="button" className={`${seen.has(i.el) ? 'seen' : ''}${miss.has(i.el) ? ' miss' : ''}`} disabled={miss.has(i.el)} onClick={() => go(i.el)}>
+              <span className="mono">{i.no}</span>{i.title}
+            </button>
+          </li>
+        ))}
+      </ol>
+      {q.trim() && items.length > 0 && miss.size === items.length && <p className="faint prefs-none">No setting matches “{q.trim()}”.</p>}
+    </nav>
   );
 }
 
