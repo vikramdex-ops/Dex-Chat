@@ -81,10 +81,13 @@ test('a stream reaches a local RTMP listener: frames arrive, health is reported,
   assert.ok(live!.ffmpeg && /libx264|openh264|h264/.test(live!.ffmpeg));
   // most of the 4 s recording sent before stopping: on a busy machine the encoder runs behind
   while (!seen.some((s) => s.frames >= 90) && Date.now() < end) await new Promise((r) => setTimeout(r, 100));
+  // the listener received video: its own progress counts frames. Stopping ends ffmpeg at once
+  // (Windows has no gentle SIGTERM), so wait for the listener to count them before stopping
+  const sinkFrames = () => Math.max(0, ...[...sinkLog.matchAll(/frame=\s*(\d+)/g)].map((m) => Number(m[1])));
+  while (sinkFrames() < 60 && Date.now() < end) await new Promise((r) => setTimeout(r, 100));
   stream.stop();
-  // the listener received video: its own progress counts frames
   await new Promise<void>((r) => { sink.once('exit', () => r()); setTimeout(r, 8000); });
-  const frames = Math.max(0, ...[...sinkLog.matchAll(/frame=\s*(\d+)/g)].map((m) => Number(m[1])));
+  const frames = sinkFrames();
   assert.ok(frames >= 60, `the RTMP listener got ${frames} frames`);
   assert.match(sinkLog, /Video: h264/);
   assert.match(sinkLog, /Audio: aac/);
