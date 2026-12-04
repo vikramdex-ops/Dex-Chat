@@ -888,6 +888,9 @@ export interface Ops extends FlowOps, BotOps, MessageKindOps, NibOps {
   'pair.create': { req: { kind: 'phone' | 'laptop' }; res: { code: string; link: string; expiresAt: number } };
   /** Your own devices. */
   'me.devices': { req: void; res: Array<DeviceRecord & { current: boolean; paired: boolean }> };
+  /** Groups of notices office tools sent me through Nib (docs/TOOL-NOTICES.md "Groups"), and which I turned off. */
+  'me.toolNotices': { req: void; res: Array<{ botId: string; tool: string; group: string; muted: boolean; lastAt: number }> };
+  'me.toolNotices.mute': { req: { botId: string; group: string; muted: boolean }; res: { ok: true } };
   /** Remove one of your own devices (it is signed out at once). */
   'me.devices.remove': { req: { deviceId: string }; res: { ok: true } };
   'admin.decide': { req: { deviceId: string; approve: boolean }; res: DeviceRecord };

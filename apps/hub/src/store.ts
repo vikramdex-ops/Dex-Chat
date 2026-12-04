@@ -348,6 +348,14 @@ export class Store {
     return rows.length === 1 ? toPublicUser(rows[0]) : null;
   }
 
+  /** The one person (not a bot) whose Directory email this is; null when none or several. */
+  userForEmail(input: string): PublicUser | null {
+    const v = input.trim().toLowerCase();
+    if (!v.includes('@')) return null;
+    const rows = this.db.prepare(`${USER_SELECT} WHERE u.role != 'bot' AND lower(trim(p.email)) = ?`).all(v) as unknown as UserRow[];
+    return rows.length === 1 ? toPublicUser(rows[0]) : null;
+  }
+
   // ------------------------------------------------------------- audit
   audit(actor: string | null, action: string, target: string | null, detail?: unknown): void {
     this.db.prepare('INSERT INTO audit (id, at, actor, action, target, detail) VALUES (?, ?, ?, ?, ?, ?)')

@@ -1077,6 +1077,17 @@ export class Nib {
     }
   }
 
+  /** A tool's notice that Nib wrote, rewritten (several notices grouped into one card). */
+  toolEdit(messageId: string, text: string): boolean {
+    try {
+      this.d.messaging.handle('msg.edit', this.bot(), { messageId, body: text.slice(0, 4000) });
+      return true;
+    } catch (err) {
+      this.d.log('warn', 'nib tool notice not regrouped', { error: (err as Error).message });
+      return false;
+    }
+  }
+
   /** `nib.sheets.ask`: the app's Nib box asked; the answer goes in the conversation with Nib too. */
   async sheetsAnswer(me: PublicUser, text: string): Promise<{ convId: string | null; messageId: string | null; text: string }> {
     if (me.role === 'bot' || me.role === 'guest') throw new NibError('Nib answers members of the office.');
