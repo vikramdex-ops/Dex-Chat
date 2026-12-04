@@ -95,6 +95,20 @@
 
 !macro customUnInstall
   nsExec::Exec 'netsh advfirewall firewall delete rule name="Dexterity Connect (office network)"'
+  ; Explorer's Send to shortcut (docs/SEND-TO.md): each person's app makes its own, so removing the
+  ; app takes it out of every profile this uninstaller can reach. An update keeps them.
+  ${ifNot} ${isUpdated}
+    Delete "$APPDATA\Microsoft\Windows\SendTo\Dexterity Connect.lnk"
+    FindFirst $R7 $R8 "$PROFILE\..\*"
+    ${DoWhile} $R8 != ""
+      ${if} $R8 != "."
+      ${andIf} $R8 != ".."
+        Delete "$PROFILE\..\$R8\AppData\Roaming\Microsoft\Windows\SendTo\Dexterity Connect.lnk"
+      ${endIf}
+      FindNext $R7 $R8
+    ${Loop}
+    FindClose $R7
+  ${endIf}
 !macroend
 
 ; Replacing the version already on this PC. electron-builder runs the old version's uninstaller first

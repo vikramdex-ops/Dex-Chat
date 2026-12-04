@@ -602,6 +602,12 @@ function Shell({ state, session }: { state: AppState; session: Session }) {
     window.dex.notify(tr('A device was added to your account'), tr(`${host} is now signed in as you. Not you? Remove it in Preferences → Your devices.`), 'dexconnect://settings');
   }), []);
 
+  // what was shared (Explorer's Send to, another office tool) before this window was signed in
+  useEffect(() => {
+    void window.dex.takeShare?.(true).then((u) => { const r = u ? parseShare(u) : null; if (r) setShare(r); }).catch(() => {});
+    return () => { void window.dex.takeShare?.(false).catch(() => {}); };
+  }, []);
+
   // links from other apps and notifications (through the main process), and the app's own (phones)
   useEffect(() => {
     const route = (url: string) => {

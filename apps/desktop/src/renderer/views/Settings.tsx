@@ -243,6 +243,11 @@ export function SettingsView({ state, session }: { state: AppState; session: Ses
             <div className="txt"><div>Keep running when the window is closed</div><div className="faint">So you keep receiving messages and calls. Quit from the tray icon.</div></div>
             <Toggle label="Keep running in the tray" checked={state.settings.closeToTray} onChange={(v) => set({ closeToTray: v })} />
           </div>
+          {state.platform === 'win32' && <div className="setting">
+            <Icon name="share-out" className="lead" />
+            <div className="txt"><div>Show “Send to” in Explorer</div><div className="faint">Right-click files or a folder ▸ Send to ▸ Dexterity Connect. Turn it off to take it out of the menu.</div></div>
+            <Toggle label="Show Send to in Explorer" checked={state.settings.sendTo !== false} onChange={(v) => set({ sendTo: v })} />
+          </div>}
         </section>}
 
         {!isPhonePlatform(state.platform) && <SpeechSettings />}
