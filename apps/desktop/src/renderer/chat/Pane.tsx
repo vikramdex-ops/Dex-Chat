@@ -44,6 +44,7 @@ import { Dialog } from '../ui.tsx';
 import { formatTime, timeOpts, useTimeFormat } from '../time.ts';
 import { KeepMenu, MsgFlags, PIN_FOR, StartSpaceDialog, StickerSheet, namedPeople, openWithQuote, pinEnd, runAction, useActions } from './wire.tsx';
 import { useMsgLayout } from './prefs.ts';
+import { InviteGuestDialog, canInviteGuest } from './SpaceGuests.tsx';
 import { LinkCards } from './linkcards.tsx';
 import { DecisionBuilder, DecisionCard } from './decisions.tsx';
 import { ActionDialog, ActionPreview, ApStrip, actionWords, logAction, ownerPool, ownerText, useActionDraft } from '../meet/actions.tsx';
@@ -1971,6 +1972,10 @@ function MembersPanel({ ctx, onClose }: { ctx: Ctx; onClose: () => void }) {
   const candidates = [...ctx.users.values()].filter((u) => !c.members.includes(u.id) && u.role !== 'bot');
   const canModerate = ctx.isAdmin || c.createdBy === ctx.meId || c.moderators.includes(ctx.meId);
   const [spaceName, setSpaceName] = useState<string | null>(null);
+  const policy = usePolicy();
+  const meUser = ctx.users.get(ctx.meId);
+  const [inviting, setInviting] = useState(false);
+  const canInvite = canInviteGuest(c, meUser, policy.spaceGuestInvites === true);
   return (
     <aside className="side-panel" aria-label="People">
       <header className="side-head"><span className="label">People · {members.length}</span><button className="icon-btn" onClick={onClose} aria-label="Close"><Icon name="x" size={16} /></button></header>
@@ -1981,8 +1986,14 @@ function MembersPanel({ ctx, onClose }: { ctx: Ctx; onClose: () => void }) {
               setAdding(false);
               if (ids.length) void window.dex.request('conv.addMembers', { convId: c.id, userIds: ids }).then(() => toast('Added')).catch((e: Error) => toast(e.message, true));
             }} />
-          ) : <button className="btn" style={{ marginBottom: 12 }} onClick={() => setAdding(true)}><Icon name="plus" size={15} />Add people</button>
+          ) : (
+            <div className="row-actions" style={{ marginBottom: 12, justifyContent: 'flex-start' }}>
+              <button className="btn" onClick={() => setAdding(true)}><Icon name="plus" size={15} />Add people</button>
+              {canInvite && <button className="btn ghost" title="A client or consultant, to this Space only" onClick={() => setInviting(true)}><Icon name="globe" size={15} />Invite a guest</button>}
+            </div>
+          )
         )}
+        {inviting && meUser && <InviteGuestDialog c={c} me={meUser} onClose={() => setInviting(false)} />}
         {members.sort((a, b) => Number(ctx.online.has(b.id)) - Number(ctx.online.has(a.id))).map((u) => (
           <div key={u.id} className="member-row">
             <Avatar user={u} presence={presenceFor(u.id)} size="sm" />

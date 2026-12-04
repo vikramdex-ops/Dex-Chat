@@ -37,6 +37,7 @@ import { startWork } from './work/store.ts';
 import { DayArc, DayMenu } from './work/WorkUi.tsx';
 import { startCalendar } from './calendar/store.ts';
 import { ShareDialog, parseShare } from './views/ShareDialog.tsx';
+import { GuestWelcome } from './chat/SpaceGuests.tsx';
 import { ShortcutsSheet } from './views/Shortcuts.tsx';
 import { MdPreview } from './chat/MdPreview.tsx';
 import { LinkedFiles, openFileLink } from './chat/linkcards.tsx';
@@ -847,6 +848,7 @@ function Shell({ state, session }: { state: AppState; session: Session }) {
       <ReminderCards users={users} meId={session.me.id} jump={jump} />
       <MeetingCards users={users} meId={session.me.id} />
       <KnockCards />
+      {session.me.role === 'guest' && <GuestWelcome session={session} spaces={[...conversations.values()].filter((c) => c.kind === 'space' && !c.everyone && c.joined)} />}
       {share && <ShareDialog req={share} session={session} onDone={(convId) => { setShare(null); if (convId) { const c = conversations.get(convId); if (c) openConversation(c.id, c.kind); } }} />}
       <RequiredUpdate state={state} />
     </div>

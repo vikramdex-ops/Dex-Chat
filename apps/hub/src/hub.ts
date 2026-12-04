@@ -2285,6 +2285,15 @@ export class Hub {
             throw err;
           }
         }
+        if (op === 'guests.inviteToSpace') {
+          const me = this.store.userById(conn.userId!)!;
+          try {
+            return this.guests.inviteToSpace(me, d, this.policies.get().spaceGuestInvites === true);
+          } catch (err) {
+            if (err instanceof GuestError || err instanceof MsgError) throw new OpError(err.message);
+            throw err;
+          }
+        }
         if (typeof op === 'string' && op.startsWith('admin.guests.')) {
           const me = this.store.userById(conn.userId!)!;
           try {

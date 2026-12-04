@@ -21,6 +21,7 @@ export * from './seating.ts';
 export * from './zoho.ts';
 export * from './sheets.ts';
 export * from './share.ts';
+export * from './spaceguests.ts';
 export * from './cfsetup.ts';
 export * from './hubupdate.ts';
 export * from './transcript.ts';

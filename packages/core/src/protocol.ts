@@ -120,6 +120,11 @@ export interface GuestInvite {
   createdBy: string;
   createdAt: number;
   revoked: boolean;
+  /** Made from a Space (People ▸ Invite a guest, docs/SPACE-GUESTS.md): that Space's id; null from the Control room. */
+  createdInSpace?: string | null;
+  /** Who it is for, as its maker wrote it (a Space invite asks for them). */
+  guestName?: string | null;
+  company?: string | null;
 }
 
 export interface CompliancePolicy {
@@ -228,6 +233,8 @@ export interface OfficePolicy {
   assistFiles?: boolean;
   /** a support session survives a network drop or a reboot for a few minutes and resumes by itself. */
   assistReconnect?: boolean;
+  /** A Space's creator and moderators may invite guests to that Space (docs/SPACE-GUESTS.md). Off unless turned on. */
+  spaceGuestInvites?: boolean;
   /**
    * IT staff may use office PCs through the Dexterity Connect IT Support service (installed by an
    * administrator): administrator windows, UAC prompts, Ctrl+Alt+Del, the lock and sign-in screens.
@@ -934,6 +941,8 @@ export interface Ops extends FlowOps, BotOps, MessageKindOps, NibOps {
   'admin.guests.invites': { req: void; res: GuestInvite[] };
   'admin.guests.invite': { req: { spaceIds: string[]; accessDays: number; validDays: number; uses: number; note?: string }; res: GuestInvite & { code: string } };
   'admin.guests.revokeInvite': { req: { id: string }; res: { ok: true } };
+  /** Invite a guest to one Space, from that Space (its creator or moderators when the office allows it, or an administrator). Same result as the Control room's invite. */
+  'guests.inviteToSpace': { req: { convId: string; name: string; company?: string; days: number; note?: string }; res: Ops['admin.guests.invite']['res'] };
   'admin.guests.list': { req: void; res: Array<{ user: PublicUser; until: number | null }> };
   'admin.guests.extend': { req: { userId: string; days: number }; res: { until: number } };
   'admin.guests.end': { req: { userId: string }; res: { ok: true } };
