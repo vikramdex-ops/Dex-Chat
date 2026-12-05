@@ -15,7 +15,7 @@ export function GuestsAdmin({ users }: { users: PublicUser[] }) {
   const [invites, setInvites] = useState<GuestInvite[] | null>(null);
   const [guests, setGuests] = useState<Ops['admin.guests.list']['res']>([]);
   const [form, setForm] = useState({ spaceIds: [] as string[], accessDays: 30, validDays: 7, uses: 1, note: '' });
-  const [code, setCode] = useState<string | null>(null);
+  const [made, setMade] = useState<Ops['admin.guests.invite']['res'] | null>(null);
   const load = useCallback(() => {
     void window.dex.request('admin.guests.invites').then(setInvites).catch(() => setInvites([]));
     void window.dex.request('admin.guests.list').then(setGuests).catch(() => setGuests([]));
@@ -25,7 +25,7 @@ export function GuestsAdmin({ users }: { users: PublicUser[] }) {
   const create = async () => {
     try {
       const r = await window.dex.request('admin.guests.invite', { ...form, note: form.note || undefined });
-      setCode(r.code);
+      setMade(r);
       load();
     } catch (e) { toast((e as Error).message, true); }
   };
@@ -34,14 +34,20 @@ export function GuestsAdmin({ users }: { users: PublicUser[] }) {
       <section className="card">
         <div className="eyebrow">Invite a guest</div>
         <p className="muted" style={{ marginTop: 0 }}>Guests (consultants, client engineers) join with a code. They are approved straight away, see only the Spaces you choose and the people in them, and lose access when their time is up.</p>
-        {code ? (
+        {made ? (
           <div className="guest-code">
             <div className="label">Invite code · shown once</div>
-            <div className="code big selectable">{code}</div>
-            <p className="faint" style={{ fontSize: 12.5, margin: 0 }}>Send this code to your guest. They install Dexterity Connect, choose “I'm a guest with an invite code” and paste it.</p>
+            <div className="code big selectable">{made.code}</div>
+            {made.outside ? (
+              <p className="faint" style={{ fontSize: 12.5, margin: 0 }}>Send your guest the <b>browser link</b>: it opens Dexterity Connect in their browser, from anywhere, with nothing to install. In the app, they paste the <b>code for the app</b> (it starts DXC1-) on the welcome screen. In your office, the short code above is enough: “I'm a guest with an invite code”.</p>
+            ) : (
+              <p className="faint" style={{ fontSize: 12.5, margin: 0 }}>Send this code to your guest. They install Dexterity Connect on your office network, choose “I'm a guest with an invite code” and paste it. To let guests join from anywhere, in a browser too, turn on access from outside (Control room ▸ Outside the office) and “New devices may ask to join from outside”, then make a new code.</p>
+            )}
             <div className="row-actions">
-              <button className="btn primary" onClick={() => { void navigator.clipboard.writeText(code); toast('Code copied'); }}><Icon name="copy" size={15} />Copy code</button>
-              <button className="btn ghost" onClick={() => setCode(null)}>Done</button>
+              {made.outside && <button className="btn primary" onClick={() => { void navigator.clipboard.writeText(made.outside!.link); toast('Browser link copied'); }}><Icon name="copy" size={15} />Copy browser link</button>}
+              {made.outside && <button className="btn ghost" onClick={() => { void navigator.clipboard.writeText(made.outside!.code); toast('Code for the app copied'); }}><Icon name="copy" size={15} />Copy code for the app</button>}
+              <button className={made.outside ? 'btn ghost' : 'btn primary'} onClick={() => { void navigator.clipboard.writeText(made.code); toast('Code copied'); }}><Icon name="copy" size={15} />Copy code</button>
+              <button className="btn ghost" onClick={() => setMade(null)}>Done</button>
             </div>
           </div>
         ) : (

@@ -176,7 +176,7 @@ export class Guests {
           .run(id, hash(code), code.slice(-4), JSON.stringify(spaceIds), accessDays, Date.now() + validDays * DAY, uses, note, me.id, Date.now());
         this.store.audit(me.id, 'guest.invite', null, { hint: code.slice(-4), spaces: spaceIds.length, accessDays, uses });
         const r = this.db.prepare('SELECT * FROM guest_invites WHERE id = ?').get(id) as unknown as InviteRow;
-        return { ...this.view(r), code } satisfies Ops['admin.guests.invite']['res'];
+        return { ...this.view(r), code, outside: null } satisfies Ops['admin.guests.invite']['res'];
       }
 
       case 'admin.guests.revokeInvite': {

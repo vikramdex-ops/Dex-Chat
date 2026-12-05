@@ -31,7 +31,7 @@ import { Pairing, lanAddresses } from './pairing.ts';
 import { SystemBot } from './systembot.ts';
 import { Relay, RelayError } from './relay.ts';
 import { ipAllowed } from '@dex/core/dlp';
-import { pairCode, pairLink } from '@dex/core/remote';
+import { pairCode, pairLink, setupCode } from '@dex/core/remote';
 import { Emoji, EmojiError } from './emoji.ts';
 import { RemoteGateway } from './remote.ts';
 import { Ice } from './ice.ts';
@@ -1090,6 +1090,14 @@ export class Hub {
     try { servers = JSON.parse(m('ice_servers') || '[]'); } catch { /* none */ }
     return { mode: mode === 'cloudflare' || mode === 'custom' ? mode : 'auto', keyId: m('ice_key') || null, token: m('ice_token') || undefined, servers };
   }
+  /** A guest invite that also carries the way in from outside, when there is one new devices may use. */
+  private guestOutside(r: Ops['admin.guests.invite']['res']): Ops['admin.guests.invite']['res'] {
+    const rc = this.remoteConfig();
+    if (!rc.enabled || !rc.url || !rc.allowJoin) return { ...r, outside: null };
+    const code = setupCode({ url: rc.url, hubId: this.info.id, fp: this.fingerprint, name: this.info.name, invite: r.code });
+    return { ...r, outside: { code, link: `${rc.url.replace(/\/+$/, '')}/app/#${code}` } };
+  }
+
   remoteConfig(): RemoteConfig {
     const m = (k: string, d: string) => this.store.meta(k, () => d);
     const url = m('remote_url', '');
@@ -2324,6 +2332,7 @@ export class Hub {
           const me = this.store.userById(conn.userId!)!;
           try {
             const result = this.guests.handle(op, me, d);
+            if (op === 'admin.guests.invite' && result) return this.guestOutside(result as Ops['admin.guests.invite']['res']);
             if (result !== undefined) return result;
           } catch (err) {
             if (err instanceof GuestError || err instanceof MsgError) throw new OpError(err.message);
