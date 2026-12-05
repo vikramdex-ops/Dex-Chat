@@ -7,7 +7,7 @@
 // still sees what they typed. This PC publishes its network roots (letter → UNC, nothing else)
 // to the hub when it is signed in, so other PCs can read the drive-letter paths it wrote before.
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { EMPTY_DRIVE_MAP, cleanMappings, localText, networkRoots, shareableText, viewPath } from '@dex/core/sharepaths';
+import { EMPTY_DRIVE_MAP, cleanMappings, localText, networkRoots, newerRevision, revisionOf, shareableText, viewPath } from '@dex/core/sharepaths';
 import type { DriveMap, PathView } from '@dex/core/sharepaths';
 
 let mine: DriveMap = EMPTY_DRIVE_MAP;
@@ -157,4 +157,32 @@ export function usePathAccess(path: string | null, on: boolean): Access | null {
     return () => { live = false; };
   }, [key, on, path]);
   return state;
+}
+
+// ---------------------------------------------------------------- a newer revision in the file's folder (C2; docs/NEWER-REVISION.md)
+const listings = new Map<string, { at: number; names: Promise<string[]> }>();
+/** The file names in a folder, read on this PC at most once a minute per folder. */
+function namesIn(folder: string): Promise<string[]> {
+  const key = folder.toLowerCase();
+  const hit = listings.get(key);
+  if (hit && Date.now() - hit.at < ACCESS_TTL) return hit.names;
+  const names = window.dex?.listFolder ? window.dex.listFolder(folder).catch(() => [] as string[]) : Promise.resolve([] as string[]);
+  listings.set(key, { at: Date.now(), names });
+  if (listings.size > 200) listings.delete(listings.keys().next().value!);
+  return names;
+}
+/**
+ * A higher revision of this file in its own folder (the same name and type, "Rev C" for "Rev B"), or null. Only for a
+ * file whose name carries a revision; `on` once the card is seen and its folder can be reached.
+ */
+export function useNewerRevision(folder: string | null, fileName: string, on: boolean): { name: string; rev: string } | null {
+  const [hit, setHit] = useState<{ name: string; rev: string } | null>(null);
+  const applies = on && !!folder && !!revisionOf(fileName);
+  useEffect(() => {
+    if (!applies || !folder) { setHit(null); return; }
+    let live = true;
+    void namesIn(folder).then((names) => { if (live) setHit(newerRevision(fileName, names)); });
+    return () => { live = false; };
+  }, [applies, folder, fileName]);
+  return hit;
 }

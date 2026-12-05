@@ -104,20 +104,25 @@ export async function readWindowsDrives(run: Run = runCmd): Promise<DriveMapping
  * TEST ONLY. DEXCONNECT_TEST_DRIVES (honoured only in an unpackaged, development build, and only
  * when set) gives a fake drive map: inline JSON, or the path of a JSON file read on every
  * refresh: { "drives": [{ "letter": "X:", "root": "\\\\nas01\\Project" }],
- *            "access": { "\\\\nas01\\Project\\HR": "denied" } }.
+ *            "access": { "\\\\nas01\\Project\\HR": "denied" },
+ *            "files": { "\\\\nas01\\Project\\Iso": ["GA-101 Rev B.pdf"] } }.
+ * "files" (optional) is what a folder lists, by its UNC or typed form.
  * Under it, paths count as reachable unless "access" says otherwise (by prefix), and Explorer is
  * never started: what would have been opened is recorded in globalThis.__dexTestShell.
  */
-export interface TestHook { drives: DriveMapping[]; access: Record<string, AccessState> }
+export interface TestHook { drives: DriveMapping[]; access: Record<string, AccessState>; files?: Record<string, string[]> }
+const folderKey = (x: string) => x.replace(/[\\/]+$/, '').toLowerCase();
 
 export function readTestHook(value: string | undefined, packaged: boolean): TestHook | null {
   if (packaged || !value) return null;
   try {
     const text = value.trim().startsWith('{') ? value : fs.readFileSync(value, 'utf8');
-    const j = JSON.parse(text) as { drives?: unknown; access?: Record<string, unknown> };
+    const j = JSON.parse(text) as { drives?: unknown; access?: Record<string, unknown>; files?: Record<string, unknown> };
     const access: Record<string, AccessState> = {};
     for (const [k, v] of Object.entries(j.access ?? {})) if (v === 'ok' || v === 'denied' || v === 'missing' || v === 'offline') access[k] = v;
-    return { drives: cleanMappings(j.drives).map((m) => ({ ...m, source: 'test' as const })), access };
+    const files: Record<string, string[]> = {};
+    for (const [k, v] of Object.entries(j.files ?? {})) if (Array.isArray(v)) files[folderKey(k)] = v.filter((x): x is string => typeof x === 'string');
+    return { drives: cleanMappings(j.drives).map((m) => ({ ...m, source: 'test' as const })), access, files };
   } catch { return { drives: [], access: {} }; }
 }
 
@@ -131,6 +136,8 @@ export interface DriveDeps {
   testHook?: () => TestHook | null;
   read?: () => Promise<DriveMapping[]>;
   stat?: (p: string) => Promise<fs.Stats>;
+  /** The names of the files in a folder (tests). */
+  readdir?: (p: string) => Promise<string[]>;
   reach?: (host: string) => Promise<boolean>;
   open?: (p: string) => Promise<string>;
   now?: () => number;
@@ -276,6 +283,26 @@ export class Drives {
       return c;
     }
     throw new Error(denied ? "You don't have access to this on the office share." : 'That cannot be found from this PC. Check that you can reach the share.');
+  }
+
+  /**
+   * The names of the files in a folder, through whichever form of the path works here: at most 2000, in 3 seconds,
+   * or none. For "a newer revision is in this folder" on share-path cards (docs/NEWER-REVISION.md).
+   */
+  async list(raw: unknown): Promise<string[]> {
+    const p = typeof raw === 'string' ? parsePath(raw) : null;
+    if (!p || !this.applies) return [];
+    const map = await this.get();
+    const hook = this.hook();
+    if (hook) return hook.files?.[folderKey(toUnc(p.path, map.drives) ?? p.path)] ?? hook.files?.[folderKey(p.path)] ?? [];
+    const read = this.deps.readdir ?? (async (x: string) => (await fs.promises.readdir(x, { withFileTypes: true })).filter((d) => d.isFile()).map((d) => d.name));
+    for (const any of candidates(p.path, map.drives)) {
+      const c = windowsFolderPath(any);
+      if (!c) continue;
+      const names = await withTimeout(read(c).catch(() => null), 3000, null);
+      if (names) return names.slice(0, 2000);
+    }
+    return [];
   }
 
   /** Open folder: in Explorer, through whichever form of the path works here. */

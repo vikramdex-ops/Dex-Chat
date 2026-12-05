@@ -91,6 +91,14 @@
 .lbtn-split .lbtn.more { padding: 0 4px; margin-left: -1px; border-top-left-radius: 0; border-bottom-left-radius: 0; }
 .lcard.local .lcard-tile { color: var(--text-3); }
 .path-note { color: var(--text-3); }
+/* a higher revision of the same file in its folder (docs/NEWER-REVISION.md) */
+.lcard-newer { display: flex; align-items: center; gap: 5px; min-width: 0; font-size: 12px; line-height: 19px; color: var(--amber-ink); }
+.lcard-newer > svg { flex: none; }
+.lcard-newer > span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lcard-newer .mono { opacity: .85; }
+.lcard-actions .lbtn.newer { color: var(--amber-ink); }
+/* with Open Rev C in the row, Open folder and Discuss show as icons (their names stay for screen readers and on hover) */
+.lcard-actions:has(.lbtn.newer) :is(.lbtn.folder, .lbtn.discuss) .lbtn-label { display: none; }
 .menu.path-copy { max-width: min(460px, calc(100vw - 16px)); }
 .menu.path-copy [role=menuitem] > span { min-width: 0; display: grid; gap: 1px; text-align: left; }
 .menu.path-copy .mono { font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
