@@ -75,3 +75,50 @@ export async function loadSecret<T>(o: {
   if (!old) await o.plain.set({ key: o.key, value: text });
   return value;
 }
+
+const SEARCH_SCOPE = /^[A-Za-z0-9_.:-]{1,128}$/;
+const b64 = (u: Uint8Array) => btoa(String.fromCharCode(...u));
+let searchQueue: Promise<unknown> = Promise.resolve();
+
+/** The Keystore entry for an office's search key: names there are short, lower-case letters, digits and dashes. */
+export async function searchKeyName(scope: string): Promise<string> {
+  const d = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(scope)));
+  return `search-${Array.from(d.subarray(0, 16), (b) => b.toString(16).padStart(2, '0')).join('')}`;
+}
+
+/**
+ * The key (base64, 256 bits) that encrypts an office's on-device search index of end-to-end
+ * encrypted Direct messages, wrapped in the Keystore like the device keys. Null where the Keystore
+ * cannot be used now: the index then stays in memory for this run (never on disk unencrypted).
+ * A key the Keystore can no longer open is replaced; the index sealed with it starts again.
+ */
+export function searchIndexKey(secure: SecureStore, scope: string, random: () => Uint8Array): Promise<string | null> {
+  const run = searchQueue.then(async () => {
+    if (!SEARCH_SCOPE.test(scope)) return null;
+    const key = await searchKeyName(scope);
+    try {
+      const { value } = await secure.secureGet({ key });
+      if (value) return value;
+    } catch (e) {
+      if (!unreadable(e)) return null;
+    }
+    const fresh = b64(random());
+    try {
+      await secure.secureSet({ key, value: fresh });
+      return (await secure.secureGet({ key })).value === fresh ? fresh : null;
+    } catch {
+      return null;
+    }
+  });
+  searchQueue = run.catch(() => null);
+  return run;
+}
+
+/** Forget an office's search key (sign-out, or the device removed); its index can no longer be read. */
+export function dropSearchIndexKey(secure: SecureStore, scope: string): Promise<void> {
+  const run = searchQueue.then(async () => {
+    if (SEARCH_SCOPE.test(scope)) await secure.secureSet({ key: await searchKeyName(scope), value: '' }).catch(() => {});
+  });
+  searchQueue = run.catch(() => null);
+  return run;
+}

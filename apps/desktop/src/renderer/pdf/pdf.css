@@ -84,7 +84,7 @@
   .pdfv-title { order: 1; flex: 1 1 0; }
   :is(.lightbox, .pdfv-inline).pdfv header.pdfv-head > .icon-btn { order: 2; }
   .pdfv-inline.pdfv { height: 64vh; min-height: 300px; }
-  .pdfv-tools { order: 3; width: 100%; overflow-x: auto; scrollbar-width: none; }
+  .pdfv-tools { order: 3; width: 100%; flex-wrap: wrap; row-gap: 2px; }
   .pdfv-group { flex: none; padding: 0 4px; }
   .pdfv-ext span { display: none; }
   .pdfv-strip { position: absolute; left: 0; top: 0; bottom: 0; z-index: 6; width: 128px; box-shadow: 8px 0 24px rgba(8, 22, 24, .25); }

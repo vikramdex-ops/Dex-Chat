@@ -89,11 +89,7 @@ public class DexNativePlugin extends Plugin {
             .followRedirects(false)
             .build();
         try {
-            X509TrustManager acceptAll = new X509TrustManager() {
-                @Override public void checkClientTrusted(X509Certificate[] chain, String authType) {}
-                @Override public void checkServerTrusted(X509Certificate[] chain, String authType) {}
-                @Override public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
-            };
+            X509TrustManager acceptAll = PinnedTrust.INSTANCE;
             SSLContext ctx = SSLContext.getInstance("TLS");
             ctx.init(null, new TrustManager[] { acceptAll }, new SecureRandom());
             hubClient = new OkHttpClient.Builder()
@@ -102,6 +98,7 @@ public class DexNativePlugin extends Plugin {
                 .connectTimeout(8, TimeUnit.SECONDS)
                 .readTimeout(60, TimeUnit.SECONDS)
                 .pingInterval(20, TimeUnit.SECONDS)
+                .addNetworkInterceptor(HubHttp.pinCheck())
                 .followRedirects(false)
                 .build();
         } catch (Exception e) {
@@ -294,7 +291,7 @@ public class DexNativePlugin extends Plugin {
         final String url = call.getString("url");
         final String fp = call.getString("fingerprint");
         io.execute(() -> {
-            try (Response res = (fp != null ? hubClient : systemClient).newCall(new Request.Builder().url(url).build()).execute()) {
+            try (Response res = (fp != null ? hubClient : systemClient).newCall(fp != null ? new Request.Builder().url(url).header(HubHttp.PIN, fp).build() : new Request.Builder().url(url).build()).execute()) {
                 if (fp != null && !fp.equals(peerFingerprint(res))) { call.reject("The hub presented an unexpected certificate."); return; }
                 String body = res.body() != null ? res.body().string() : "";
                 if (body.length() > 512 * 1024) { call.reject("Response too large"); return; }
@@ -332,6 +329,7 @@ public class DexNativePlugin extends Plugin {
                 long offset = part.exists() ? part.length() : 0;
                 if (offset >= size) { part.delete(); offset = 0; }
                 Request.Builder rb = new Request.Builder().url(url);
+                if (fp != null) rb.header(HubHttp.PIN, fp);
                 if (offset > 0) rb.header("Range", "bytes=" + offset + "-");
                 try (Response res = (fp != null ? hubClient : systemClient).newCall(rb.build()).execute()) {
                     if (fp != null && !fp.equals(peerFingerprint(res))) throw new Exception("The hub presented an unexpected certificate.");
@@ -507,7 +505,7 @@ public class DexNativePlugin extends Plugin {
                 if (dest.exists() && dest.length() > 0) { resolvePath(call, dest); return; }
                 if (!dir.exists() && !dir.mkdirs()) throw new Exception("Cannot create the file cache");
                 File part = new File(dir, name + ".part");
-                Request req = new Request.Builder().url(url).header("Authorization", "Bearer " + token).build();
+                Request req = new Request.Builder().url(url).header(HubHttp.PIN, fp).header("Authorization", "Bearer " + token).build();
                 try (Response res = hubClient.newCall(req).execute()) {
                     if (!fp.equals(peerFingerprint(res))) throw new Exception("The hub presented an unexpected certificate.");
                     if (!res.isSuccessful()) throw new Exception(res.code() == 404 ? "This file is no longer available." : "Download failed (HTTP " + res.code() + ")");
@@ -535,9 +533,32 @@ public class DexNativePlugin extends Plugin {
         if (url == null || fp == null) { call.reject("Invalid upload"); return; }
         io.execute(() -> {
             try {
-                byte[] bytes = Base64.decode(data, Base64.DEFAULT);
-                okhttp3.RequestBody body = okhttp3.RequestBody.create(bytes, okhttp3.MediaType.parse("application/octet-stream"));
-                Request req = new Request.Builder().url(url).post(body).header("Authorization", "Bearer " + token).build();
+                final byte[] bytes = Base64.decode(data, Base64.DEFAULT);
+                final String uploadId = call.getString("id");
+                // written in pieces, each one reported, so the attachment chip shows how far it is
+                okhttp3.RequestBody body = new okhttp3.RequestBody() {
+                    @Override public okhttp3.MediaType contentType() { return okhttp3.MediaType.parse("application/octet-stream"); }
+                    @Override public long contentLength() { return bytes.length; }
+                    @Override public void writeTo(okio.BufferedSink sink) throws java.io.IOException {
+                        int off = 0;
+                        long told = 0;
+                        while (off < bytes.length) {
+                            int n = Math.min(64 * 1024, bytes.length - off);
+                            sink.write(bytes, off, n);
+                            sink.flush();
+                            off += n;
+                            if (uploadId != null && (off - told >= 256 * 1024 || off == bytes.length)) {
+                                told = off;
+                                JSObject e = new JSObject();
+                                e.put("id", uploadId);
+                                e.put("sent", off);
+                                e.put("total", bytes.length);
+                                notifyListeners("uploadProgress", e);
+                            }
+                        }
+                    }
+                };
+                Request req = new Request.Builder().url(url).post(body).header(HubHttp.PIN, fp).header("Authorization", "Bearer " + token).build();
                 try (Response res = hubClient.newCall(req).execute()) {
                     if (!fp.equals(peerFingerprint(res))) throw new Exception("The hub presented an unexpected certificate.");
                     String text = res.body() != null ? res.body().string() : "";
@@ -652,6 +673,7 @@ public class DexNativePlugin extends Plugin {
         ret.put("model", Build.MODEL);
         ret.put("manufacturer", Build.MANUFACTURER);
         ret.put("androidVersion", Build.VERSION.RELEASE);
+        ret.put("debug", (getContext().getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0);
         try {
             ret.put("appVersion", getContext().getPackageManager().getPackageInfo(getContext().getPackageName(), 0).versionName);
         } catch (Exception e) {
@@ -821,6 +843,63 @@ public class DexNativePlugin extends Plugin {
             androidx.core.app.ActivityCompat.requestPermissions(getActivity(), new String[] { android.Manifest.permission.POST_NOTIFICATIONS }, 4702);
         }
         call.resolve();
+    }
+
+    /**
+     * The status and navigation bars in the colours of the page under them: the window's
+     * background shows through them where the WebView is drawn between the bars (older WebViews),
+     * top colour above, bottom colour below; icons light or dark to suit.
+     */
+    @PluginMethod
+    public void systemBars(PluginCall call) {
+        final int top, bottom;
+        try {
+            top = android.graphics.Color.parseColor(call.getString("top", "#ffffff"));
+            bottom = android.graphics.Color.parseColor(call.getString("bottom", "#ffffff"));
+        } catch (IllegalArgumentException e) {
+            call.reject("Not a colour.");
+            return;
+        }
+        final boolean darkTop = Boolean.TRUE.equals(call.getBoolean("darkTop", false));
+        final boolean darkBottom = Boolean.TRUE.equals(call.getBoolean("darkBottom", false));
+        if (getActivity() == null) { call.resolve(); return; }
+        getActivity().runOnUiThread(() -> {
+            android.view.Window w = getActivity().getWindow();
+            // only the strips behind the bars show; the WebView covers the middle
+            w.getDecorView().setBackground(new android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, new int[] { top, top, bottom, bottom }));
+            androidx.core.view.WindowInsetsControllerCompat c = androidx.core.view.WindowCompat.getInsetsController(w, w.getDecorView());
+            c.setAppearanceLightStatusBars(!darkTop);
+            c.setAppearanceLightNavigationBars(!darkBottom);
+            call.resolve();
+        });
+    }
+
+    /** Back on the first screen: to the background, as Home would (the connection stays). */
+    @PluginMethod
+    public void moveToBack(PluginCall call) {
+        if (getActivity() != null) getActivity().runOnUiThread(() -> getActivity().moveTaskToBack(true));
+        call.resolve();
+    }
+
+    /** A web page, mail address or phone number from a message, in the app the phone uses for it. */
+    @PluginMethod
+    public void openExternal(PluginCall call) {
+        String url = call.getString("url", "");
+        String scheme = android.net.Uri.parse(url).getScheme();
+        if (scheme == null || !(scheme.equals("https") || scheme.equals("http") || scheme.equals("mailto") || scheme.equals("tel"))) {
+            call.reject("Dexterity Connect does not open that kind of link.");
+            return;
+        }
+        Intent i = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url));
+        i.addCategory(Intent.CATEGORY_BROWSABLE);
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            getContext().startActivity(i);
+            call.resolve();
+        } catch (android.content.ActivityNotFoundException e) {
+            call.reject(scheme.equals("mailto") ? "There is no mail app on this phone." : "No app on this phone opens that link.");
+        }
     }
 
     /** The dexconnect:// link the app was opened with (a tapped notification), once. */

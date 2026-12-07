@@ -84,6 +84,9 @@ export const tlKey = (convId: string, parentId?: string | null) => (parentId ? `
 // ------------------------------------------------------------------ sync with the hub
 let wired = false;
 let typingTimer: ReturnType<typeof setInterval> | null = null;
+/** The first conversation list, tried again while it has not loaded. */
+let retryTimer: ReturnType<typeof setTimeout> | null = null;
+let retryAt = 0;
 
 export async function startChat(meId: string, users: () => PublicUser[]): Promise<void> {
   state.meId = meId;
@@ -110,6 +113,7 @@ export async function startChat(meId: string, users: () => PublicUser[]): Promis
 
 export function stopChat(): void {
   if (typingTimer) clearInterval(typingTimer);
+  if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
 }
 
 export async function refreshConversations(): Promise<void> {
@@ -125,7 +129,15 @@ export async function refreshConversations(): Promise<void> {
     changed();
     // start-up timing (read by the performance runs): the first paint with the conversations in it
     if (first) requestAnimationFrame(() => setTimeout(() => performance.mark('dex:usable'), 0));
-  } catch { /* offline: keep what we have */ }
+    retryAt = 0;
+  } catch {
+    // offline: keep what we have. But a first load that failed (a slow phone network timed it out) is tried
+    // again, or the Switchboard would wait on an empty list until the next reconnect
+    if (!state.ready && !retryTimer) {
+      retryAt = Math.min(15000, (retryAt || 1000) * 2);
+      retryTimer = setTimeout(() => { retryTimer = null; void refreshConversations(); }, retryAt);
+    }
+  }
 }
 
 function onEvent(name: string, data: unknown): void {

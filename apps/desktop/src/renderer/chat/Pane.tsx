@@ -79,6 +79,8 @@ const RUN_GAP = 5 * 60 * 1000;
  */
 const READING = new Map<string, { id: string; top: number }>();
 const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+/** A touch screen: the message box waits for a tap there, since focusing it on its own brings the on-screen keyboard up over the conversation. */
+const touchOnly = () => !!window.matchMedia?.('(hover: none) and (pointer: coarse)').matches;
 /** A time tick on the spine every ten minutes of activity. */
 const TICK = 10 * 60 * 1000;
 
@@ -1464,7 +1466,7 @@ function Dock({ convId, parentId, ctx, live, placeholder, direct = false }: { co
     const fresh = startUploads(files.slice(0, room), (k, patch) =>
       setAttachments((list) => (patch === null ? list.filter((a) => a.key !== k) : list.map((a) => (a.key === k ? { ...a, ...patch } : a)))), convId);
     setAttachments((list) => [...list, ...fresh]);
-    ref.current?.focus();
+    if (!touchOnly()) ref.current?.focus();
   };
   useEffect(() => {
     const onQuote = (e: Event) => {
@@ -1508,7 +1510,7 @@ function Dock({ convId, parentId, ctx, live, placeholder, direct = false }: { co
   const uploading = attachments.some((a) => !a.info && !a.error);
   const ready = attachments.filter((a) => a.info);
 
-  useEffect(() => { setText(chatState().drafts.get(key) ?? ''); setMention(null); setHash(null); picked.current = []; ref.current?.focus(); }, [key]);
+  useEffect(() => { setText(chatState().drafts.get(key) ?? ''); setMention(null); setHash(null); picked.current = []; if (!touchOnly()) ref.current?.focus(); }, [key]);
   // # suggestions: tags from the hub (as you type), and Spaces you are in or could join
   const hashOn = hash !== null;
   useEffect(() => { if (hashOn) void openSpaces().then(setOpenList); }, [hashOn]);
