@@ -114,3 +114,83 @@ test('the meeting site\'s front door: /app/ from its own files with the app\'s h
   assert.equal(await (await go('/482-913-207')).text(), 'gateway /482-913-207');
   assert.equal(await (await go('/c/hub1234567')).text(), 'gateway /c/hub1234567', 'the device socket passes to the gateway');
 });
+
+// ------------------------------------------------------------ search index keys
+import { searchIndexKey, dropSearchIndexKey, searchKeyName } from '../src/keys.ts';
+import type { KeyStore } from '../src/keys.ts';
+
+function searchStore(fail?: boolean): KeyStore & { m: Map<string, unknown> } {
+  const m = new Map<string, unknown>();
+  const no = () => { throw new Error('This browser\'s storage could not be opened.'); };
+  return {
+    m,
+    get: async <T>(key: string) => { if (fail) no(); return m.get(key) as T | undefined; },
+    set: async (key, value) => { if (fail) no(); m.set(key, value); },
+    del: async (key) => { if (fail) no(); m.delete(key); },
+  };
+}
+const rnd = () => new Uint8Array(32).fill(7);
+
+test('search index key: stored under a hash of the office, not its ids', async () => {
+  const name = await searchKeyName('01HUBID:01M986JBH1Q314J0GKG70R16FM.x_y');
+  assert.match(name, /^search-[0-9a-f]{32}$/);
+  assert.notEqual(name, await searchKeyName('other'));
+});
+
+test('search index key: made once per office, then the same', async () => {
+  const ks = searchStore();
+  const a = await searchIndexKey(ks, 'hub1:me', rnd);
+  assert.equal(a, btoa(String.fromCharCode(...rnd())));
+  assert.equal(await searchIndexKey(ks, 'hub1:me', () => new Uint8Array(32)), a);
+  assert.notEqual(await searchIndexKey(ks, 'hub2:me', () => new Uint8Array(32)), a);
+});
+
+test('search index key: none for a bad scope or unusable storage (the index stays in memory)', async () => {
+  assert.equal(await searchIndexKey(searchStore(), '../etc', rnd), null);
+  assert.equal(await searchIndexKey(searchStore(), '', rnd), null);
+  assert.equal(await searchIndexKey(searchStore(true), 'hub1', rnd), null);
+});
+
+test('search index key: a damaged entry is replaced', async () => {
+  const ks = searchStore();
+  ks.m.set(await searchKeyName('hub1'), { not: 'a key' });
+  assert.equal(await searchIndexKey(ks, 'hub1', rnd), btoa(String.fromCharCode(...rnd())));
+});
+
+test('search index key: two at once give the same key', async () => {
+  const ks = searchStore();
+  let n = 0;
+  const [a, b] = await Promise.all([searchIndexKey(ks, 'hub1', () => new Uint8Array(32).fill(++n)), searchIndexKey(ks, 'hub1', () => new Uint8Array(32).fill(++n))]);
+  assert.equal(a, b);
+  assert.equal(n, 1);
+});
+
+test('search index key: dropped, a new one is made', async () => {
+  const ks = searchStore();
+  const a = await searchIndexKey(ks, 'hub1', rnd);
+  await dropSearchIndexKey(ks, 'hub1');
+  assert.equal(ks.m.has(await searchKeyName('hub1')), false);
+  assert.notEqual(await searchIndexKey(ks, 'hub1', () => new Uint8Array(32).fill(9)), a);
+  await dropSearchIndexKey(searchStore(true), 'hub1'); // unusable storage: nothing to drop, no error
+});
+
+// ------------------------------------------------------------ links
+import { openLink } from '../src/links.ts';
+
+test('links: web, mail and phone open outside; ours go to the router; office tools say PC', async () => {
+  const opened: string[] = [];
+  const events = new EventTarget();
+  const routed: string[] = [];
+  events.addEventListener('dex-deeplink', (e) => routed.push((e as CustomEvent<string>).detail));
+  const go = (u: string) => openLink(u, (x) => opened.push(x), events);
+  for (const u of ['https://example.com/a', 'http://x.test/', 'mailto:a@b.test', 'tel:+911234']) await go(u);
+  assert.deepEqual(opened, ['https://example.com/a', 'http://x.test/', 'mailto:a@b.test', 'tel:+911234']);
+  await go('dexconnect://conversation/01J');
+  assert.deepEqual(routed, ['dexconnect://conversation/01J']);
+  await assert.rejects(go('sleuth://search?q=P-101'), /^Error: Sleuth links open on your PC\.$/);
+  await assert.rejects(go('ProjectOpener:Q:/x'), /Project Opener links open on your PC/);
+  await assert.rejects(go('dexterity://sheet/1'), /Dexterity Sheets links/);
+  await assert.rejects(go('datum://x'), /Datum links/);
+  await assert.rejects(go('javascript:alert(1)'), /cannot open here/);
+  assert.equal(opened.length, 4);
+});
