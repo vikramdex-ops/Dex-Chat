@@ -13,10 +13,12 @@ function Points({ list }: { list: MinutesPoint[] }) {
   return <ul>{list.map((p, i) => <li key={i} translate="no">{p.text}{p.status && p.status !== 'approved' ? <span className="rm-status">{p.status === 'rejected' ? 'turned down' : 'not settled'}</span> : null}{p.proposedBy ? <span className="rm-status">{`proposed by ${p.proposedBy}${p.approvedBy ? `, ${p.status === 'rejected' ? 'turned down' : 'approved'} by ${p.approvedBy}` : ''}`}</span> : null}{p.at ? <span className="mono">{hm(p.at)}</span> : null}</li>)}</ul>;
 }
 
-export function MinutesView({ m, written, aiState, onRules, showingRules, onRedo }: { m: Minutes; written: boolean; aiState?: AiMinutesState; onRules?: () => void; showingRules?: boolean; onRedo?: () => void }) {
+export function MinutesView({ m, written, aiState, aiError, onRules, showingRules, onRedo }: { m: Minutes; written: boolean; aiState?: AiMinutesState; aiError?: string | null; onRules?: () => void; showingRules?: boolean; onRedo?: () => void }) {
   const aiBar = (
     <div className="rm-ai">
-      {m.ai ? <span className="tag mono">OFFICE MODEL · {m.ai.model}</span> : aiState === 'queued' || aiState === 'running' ? <span><span className="spinner" style={{ width: 11, height: 11 }} /> The office model is writing the minutes. These are the rule-written ones until then.</span> : null}
+      {m.ai ? <span className="tag mono">OFFICE MODEL · {m.ai.model}</span> : aiState === 'queued' || aiState === 'running' ? <span><span className="spinner" style={{ width: 11, height: 11 }} /> The office model is writing the minutes. These are the rule-written ones until then.</span>
+        : aiState === 'failed' ? <><span className="tag mono">WRITTEN BY RULES</span><span>{`The office model could not write these${aiError ? `: ${aiError}` : '.'}`}</span></>
+        : aiState === 'off' && written ? <><span className="tag mono">WRITTEN BY RULES</span><span>The office language model is off or not downloaded on the hub.</span></> : null}
       {m.ai && <span>{`${m.ai.checked - m.ai.dropped} points checked against the transcript${m.ai.dropped ? ` · ${m.ai.dropped} left out for want of support` : ''}`}</span>}
       {onRules && <button className="link sm" onClick={onRules}>{showingRules ? 'Show the office model\'s minutes' : 'Show the rule-written minutes'}</button>}
       {onRedo && aiState !== 'queued' && aiState !== 'running' && <button className="link sm" onClick={onRedo}>Write them again</button>}

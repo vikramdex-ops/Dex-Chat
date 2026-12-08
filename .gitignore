@@ -8,6 +8,7 @@ dist/
 dist-electron/
 dist-renderer/
 apps/desktop/release/
+apps/desktop/release-test/
 hub-data/
 *.tsbuildinfo
 apps/desktop/build/support/

@@ -5,7 +5,7 @@
 import { useEffect, useState } from 'react';
 import type { AppState, WebPushState } from '../../shared/bridge.ts';
 import logo from '../app-icon.svg';
-import { Dialog, Icon, useToast } from '../ui.tsx';
+import { Dialog, Icon, sayProblem, useToast } from '../ui.tsx';
 import './webapp.css';
 
 const ASKED_KEY = 'dex-push-asked';
@@ -189,7 +189,7 @@ export function WebPushPrompt({ state }: { state: AppState }) {
       </div>
       <div className="row-actions">
         <button className="btn ghost sm" onClick={done}>Not now</button>
-        <button className="btn primary sm" disabled={busy} onClick={() => { setBusy(true); void web.enablePush().finally(done); }}>Turn on</button>
+        <button className="btn primary sm" disabled={busy} onClick={() => { setBusy(true); void web.enablePush().then((st) => { if (st !== 'on') sayProblem(PUSH_LINE[st] ?? 'Notifications were not turned on.'); }, sayProblem).finally(done); }}>Turn on</button>
       </div>
     </div>
   );

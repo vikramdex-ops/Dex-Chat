@@ -461,6 +461,7 @@ export class Hub {
         missed: (main, me, before) => this.meetThreads.missed(main, me, before),
         noteTaker: (roomId, userId) => { this.meetThreads.setNoteTaker(roomId, userId); },
         transcribes: (occId) => this.transcripts.writes(this.meetThreads.occurrence(occId)),
+        aiMinutes: () => this.policies.get().aiMinutes !== false && this.llm.available(),
         heard: (occId, roomId, me, deviceId, lines, speakerOf, notify) => this.transcripts.heard(occId, roomId, me, deviceId, lines, speakerOf, notify),
       },
       // made further down, like the threads
@@ -759,6 +760,7 @@ export class Hub {
         if (!m.empty) await this.dna.fromMinutes(occ, m, lines.map((l) => ({ at: l.at, speaker: l.speaker, text: l.text, id: l.id })), source);
         try { this.followUps.written(occ.id); } catch (err) { this.log('warn', 'follow-up not planned', { error: (err as Error).message }); }
       },
+      tell: (occ, state, error) => this.deliver(this.messaging.members(occ.convId), 'meet.minutesState', () => ({ occurrenceId: occ.id, title: occ.title, state, error })),
       log: (level, msg, extra) => this.log(level, msg, extra),
     });
     this.followUps = new FollowUps({
@@ -790,6 +792,7 @@ export class Hub {
       model: () => this.policies.get().aiModel ?? DEFAULT_LLM,
     });
     this.meetThreads.onEnded = (occId) => this.meetAi.queue(occId);
+    this.meetAi.onChange = () => this.llm.onStatus?.(this.llm.status());
     this.transcripts.onSaved = (roomId, line) => this.rooms.caption(roomId, line);
     this.transcripts.onLinesDeleted = (occId) => { if (this.meetThreads.occurrence(occId)?.state === 'ended') this.meetAi.queue(occId); };
     this.meetings.occurrenceOf = (roomId) => this.meetThreads.occurrenceOf(roomId);
@@ -1690,7 +1693,7 @@ export class Hub {
   /** The office language model, as an administrator sees it. */
   aiStatus(): import('@dex/core').AiStatus {
     const e = this.embedder.status();
-    return { ...this.llm.status(), models: LLM_MODELS.map((m) => ({ id: m.id, name: m.name, params: m.params, license: m.license, size: m.size })), embed: { ready: e.ready, downloading: e.downloading } };
+    return { ...this.llm.status(), models: LLM_MODELS.map((m) => ({ id: m.id, name: m.name, params: m.params, license: m.license, size: m.size })), embed: { ready: e.ready, downloading: e.downloading }, last: this.meetAi.last() };
   }
 
   private requireAdmin(conn: Conn): PublicUser {
@@ -2148,7 +2151,7 @@ export class Hub {
                 const t = this.transcripts.forRecap(me, r.occurrence);
                 const ai = this.meetAi.minutes(r.occurrence.id);
                 const dna = this.dna.forRecap(me, r.occurrence.id);
-                return { ...r, ...t, minutes: ai ?? t.minutes, minutesRules: ai ? t.minutes : undefined, aiState: ai ? 'done' : this.meetAi.state(r.occurrence.id).state, decisionRecords: dna.records, decisionDrafts: dna.drafts };
+                return { ...r, ...t, minutes: ai ?? t.minutes, minutesRules: ai ? t.minutes : undefined, aiState: ai ? 'done' : this.meetAi.state(r.occurrence.id).state, aiError: ai ? null : this.meetAi.state(r.occurrence.id).error, decisionRecords: dna.records, decisionDrafts: dna.drafts };
               }
               case 'meet.transcript': return this.transcripts.page(me, d);
               case 'meet.transcript.delete': return { deleted: this.transcripts.deleteLines(me, d) };

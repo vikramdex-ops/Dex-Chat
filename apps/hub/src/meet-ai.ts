@@ -30,6 +30,8 @@ export interface MeetAiDeps {
   ruleMinutes(occId: string): Minutes;
   /** Minutes are ready: make decision drafts, tell the thread. */
   written(occ: MeetOccurrence, m: Minutes, lines: Array<AiLine & { id: string }>, source: 'ai' | 'speech'): Promise<void>;
+  /** The model started on an occurrence's minutes, finished them, or failed (the thread's people are told). */
+  tell?(occ: MeetOccurrence, state: 'running' | 'done' | 'failed', error: string | null): void;
   log(level: 'info' | 'warn', msg: string, extra?: Record<string, unknown>): void;
   now?(): number;
 }
@@ -49,6 +51,16 @@ export class MeetAi {
 
   private now(): number { return this.d.now?.() ?? Date.now(); }
 
+  /** A job was queued, started or finished (hub.ts tells the administrators' screens). */
+  onChange?: () => void;
+  private changed(): void { try { this.onChange?.(); } catch { /* listeners only */ } }
+
+  /** The latest job, for Control room: proof the model is in use, or why it is not. */
+  last(): { title: string; state: AiState; at: number; error: string | null; lines: number | null } | null {
+    const r = this.d.db.prepare(`SELECT occ_id, state, error, lines, COALESCE(done_at, started_at, queued_at) AS at FROM meet_ai_minutes WHERE lines > 0 OR state IN ('queued', 'running') ORDER BY queued_at DESC LIMIT 1`).get() as { occ_id: string; state: AiState; error: string | null; lines: number | null; at: number } | undefined;
+    return r ? { title: this.d.occurrence(r.occ_id)?.title ?? 'A meeting', state: r.state, at: r.at, error: r.error, lines: r.lines } : null;
+  }
+
   state(occId: string): { state: AiState; model: string | null; error: string | null } {
     const r = this.d.db.prepare('SELECT state, model, error FROM meet_ai_minutes WHERE occ_id = ?').get(occId) as { state: AiState; model: string | null; error: string | null } | undefined;
     return r ?? { state: this.d.enabled() && this.d.llm.available() ? 'queued' : 'off', model: null, error: null };
@@ -65,7 +77,8 @@ export class MeetAi {
   queue(occId: string): void {
     const t = this.now();
     this.d.db.prepare(`INSERT INTO meet_ai_minutes (occ_id, state, queued_at) VALUES (?, 'queued', ?) ON CONFLICT(occ_id) DO UPDATE SET state = 'queued', error = NULL, queued_at = excluded.queued_at`).run(occId, t);
-    this.running = this.running.then(() => this.run(occId)).catch((err: Error) => this.d.log('warn', 'AI minutes failed', { error: err.message }));
+    this.changed();
+    this.running = this.running.then(() => this.run(occId)).catch((err: Error) => this.d.log('warn', 'AI minutes failed', { error: err.message })).finally(() => this.changed());
   }
 
   private async run(occId: string): Promise<void> {
@@ -85,6 +98,9 @@ export class MeetAi {
     }
     if (!this.d.enabled() || !this.d.llm.available()) { await fallback('off'); return; }
     this.d.db.prepare(`UPDATE meet_ai_minutes SET state = 'running', started_at = ?, model = ?, lines = ? WHERE occ_id = ?`).run(this.now(), this.d.modelId(), lines.length, occId);
+    this.changed();
+    const tell = (state: 'running' | 'done' | 'failed', error: string | null = null) => { try { this.d.tell?.(occ, state, error); } catch { /* a notice only */ } };
+    tell('running');
     try {
       const people = this.d.people(occId);
       const names = [...new Set([...people.map((p) => p.name), ...lines.map((l) => l.speaker)])];
@@ -105,11 +121,14 @@ export class MeetAi {
         for (const d of drafts.slice(1)) { d.overview = ''; d.summary = []; }
       }
       const m = checkAiDraft(drafts, { lines, people, today: localDate(occ.startedAt) }, { model: this.d.modelId(), at: this.now(), speakers: rules.speakers });
-      if (m.empty) { await fallback('The model found nothing it could support from the transcript.'); return; }
+      if (m.empty) { await fallback('The model found nothing it could support from the transcript.'); tell('failed', 'The model found nothing it could support from the transcript.'); return; }
       this.d.db.prepare(`UPDATE meet_ai_minutes SET state = 'done', json = ?, done_at = ?, error = NULL WHERE occ_id = ?`).run(JSON.stringify(m), this.now(), occId);
       this.d.log('info', 'AI minutes written', { occ: occId, parts: parts.length, kept: m.ai?.checked, dropped: m.ai?.dropped });
       await this.d.written(occ, m, lines, 'ai');
+      tell('done');
     } catch (err) {
+      tell('failed', (err as Error).message.slice(0, 300));
+      this.d.log('warn', 'AI minutes not written; the rule-written minutes stand', { occ: occId, error: (err as Error).message.slice(0, 300) });
       await fallback((err as Error).message.slice(0, 300));
     }
   }

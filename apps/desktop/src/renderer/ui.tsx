@@ -420,6 +420,8 @@ export function Popover({ anchor, onClose, className, children, align = 'end' }:
 export interface ToastAction { label: string; run: () => void }
 interface Toast { id: number; text: string; bad?: boolean; action?: ToastAction }
 type Push = (text: string, bad?: boolean, action?: ToastAction) => void;
+/** For a `.catch` on something the person clicked: the reason is shown, from anywhere in the app. */
+export const sayProblem = (e: unknown): void => { window.dispatchEvent(new CustomEvent('dex-toast', { detail: e instanceof Error ? e.message : String(e) })); };
 const ToastCtx = createContext<Push>(() => {});
 export const useToast = () => useContext(ToastCtx);
 /** Long enough to read: longer for long text, for problems and for toasts with a button. */

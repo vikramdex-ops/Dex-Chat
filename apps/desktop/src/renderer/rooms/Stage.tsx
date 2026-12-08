@@ -28,7 +28,7 @@ import { LobbySheet } from '../meet/Lobby.tsx';
 import { HostExtras, SoundMenu, useRoomUsers } from '../meet/RoomExtras.tsx';
 import { BreakoutBanner } from '../meet/Breakouts.tsx';
 import { MeetingAids } from '../meet/Capture.tsx';
-import { CaptionsLayer, setCaptions, useCaptionsOn } from '../meet/Captions.tsx';
+import { CaptionsLayer, ScribeDock, WrittenTag, setCaptions, useCaptionsOn } from '../meet/Captions.tsx';
 import { useNoise } from './noise.ts';
 import { useMeetingTranscript } from '../speech/meeting.ts';
 import { RoomPointers } from '../pointers/surfaces.tsx';
@@ -391,7 +391,8 @@ function RoomSheet({ users: officeUsers, title, onOpenConversation, meDevice, me
           {isHost && <LobbyStrip room={room} nameOf={nameOf} isGuest={isWebGuest} run={run} />}
           {tab !== 'chat' && <ChatPeek onOpen={() => setTab('chat')} />}
           {room.occurrenceId && <MeetingAids room={room} meId={meId} meDevice={meDevice} users={users} onTab={(t) => setTab(t)} />}
-          {room.transcribe && <CaptionsLayer room={room} />}
+          {room.occurrenceId && room.meetingKind !== 'webinar' && <ScribeDock room={room} meDevice={meDevice} />}
+          {room.transcribe && <CaptionsLayer room={room} meDevice={meDevice} />}
           {room.meetingKind === 'webinar' && <Suspense fallback={null}><WebinarBar room={room} meId={meId} meDevice={meDevice} users={users} /></Suspense>}
           {heldByOthers && (
             <div className="room-held-by-others" role="status">
@@ -459,6 +460,7 @@ function RoomSheet({ users: officeUsers, title, onOpenConversation, meDevice, me
               <span className="label">{room.parentId ? `Breakout · ${room.title ?? 'meeting'}` : room.meetingKind && room.meetingKind !== 'conversation' ? 'Meeting' : 'Room'}</span>
               <h2 title={name}>{name}</h2>
               <span className="tb-kind mono">{kind}</span>
+              <WrittenTag room={room} meDevice={meDevice} />
               {room.meetingId && (
                 <button className="tb-id mono" onClick={copyLink} title={`Copy the meeting link (${meetingLink(room.meetingId)})`}>
                   ID {formatMeetingId(room.meetingId)}<Glyph name="copy" size={13} />

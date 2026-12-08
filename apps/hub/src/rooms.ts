@@ -111,6 +111,8 @@ export interface ThreadHooks {
   noteTaker(mainRoomId: string, userId: string | null): void;
   /** Speech in this occurrence's Rooms is written down (meet-transcript.ts). */
   transcribes?(occurrenceId: string): boolean;
+  /** The office language model is on and ready to write minutes. */
+  aiMinutes?(): boolean;
   /** Lines heard in a Room of the occurrence; `speakerOf` names a device's voice; `notify` hears of spoken action points. */
   heard?(occurrenceId: string, roomId: string, me: PublicUser, deviceId: string, lines: unknown, speakerOf: (deviceId: string) => { userId: string; name: string } | null, notify: string[]): number;
 }
@@ -194,7 +196,7 @@ export class Rooms {
       ...(r.share ? { share: true } : {}),
       ...(this.control.view(r.id) ? { control: this.control.view(r.id) } : {}),
       ...(this.breakouts.main(r).occurrenceId ? { occurrenceId: this.breakouts.main(r).occurrenceId, noteTakerId: this.breakouts.main(r).noteTaker ?? null } : {}),
-      ...(this.transcribes(r) ? { transcribe: true } : {}),
+      ...(this.transcribes(r) ? { transcribe: true, ...(this.host.threads?.aiMinutes?.() ? { aiMinutes: true } : {}) } : {}),
     };
   }
 

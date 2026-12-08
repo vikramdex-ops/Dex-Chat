@@ -103,7 +103,7 @@ export default function RecapSheet({ occurrenceId, users, meId, onClose, jump }:
 
               {r.minutes && (
                 <Section no="01" title="Minutes" meta={r.minutes.empty ? '' : `${r.minutes.topics.length || 1} ${r.minutes.topics.length === 1 ? 'topic' : 'topics'}`}>
-                  <MinutesView m={rulesView && r.minutesRules ? r.minutesRules : r.minutes} written={!!r.transcript?.total} aiState={r.aiState}
+                  <MinutesView m={rulesView && r.minutesRules ? r.minutesRules : r.minutes} written={!!r.transcript?.total} aiState={r.aiState} aiError={r.aiError}
                     onRules={r.minutesRules ? () => setRulesView(!rulesView) : undefined} showingRules={rulesView}
                     onRedo={r.viewer.organiser || o.noteTakerId === meId ? redo : undefined} />
                 </Section>

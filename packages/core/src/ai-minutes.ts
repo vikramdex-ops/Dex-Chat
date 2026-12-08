@@ -201,6 +201,8 @@ export interface AiStatus {
   models: Array<{ id: string; name: string; params: string; license: string; size: number }>;
   /** The embedding model (searching Office memory by meaning). */
   embed?: { ready: boolean; downloading: { received: number; total: number } | null };
+  /** The latest meeting it was asked to write: its state, when, how many lines, and why it failed. */
+  last?: { title: string; state: AiMinutesState; at: number; error: string | null; lines: number | null } | null;
 }
 export type AiMinutesState = 'queued' | 'running' | 'done' | 'failed' | 'off';
 
@@ -221,6 +223,8 @@ declare module './protocol.ts' {
   }
   interface Events {
     'admin.ai': AiStatus;
+    /** To the thread's people: the office model started on a meeting's minutes, finished them, or failed (the rules' stand). */
+    'meet.minutesState': { occurrenceId: string; title: string; state: 'running' | 'done' | 'failed'; error: string | null };
   }
 }
 
@@ -228,6 +232,8 @@ declare module './meet-threads.ts' {
   interface MeetRecap {
     /** Whether the minutes shown were written by the office model, are being written, or are the rules'. */
     aiState?: AiMinutesState;
+    /** Why the model's minutes failed (the rules' are shown). */
+    aiError?: string | null;
     /** The rule-written minutes, when the model's are shown. */
     minutesRules?: import('./minutes.ts').Minutes;
     decisionRecords?: import('./decisions.ts').DecisionRecord[];

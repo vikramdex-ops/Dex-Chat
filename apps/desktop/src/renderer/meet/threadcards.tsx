@@ -80,6 +80,13 @@ export function RecapHost({ users, meId, jump }: { users: Map<string, PublicUser
         window.dex.notify('Follow-up suggested', `${f.previous.title}: ${f.reasons.join(', ')}`);
         return;
       }
+      if (name === 'meet.minutesState') {
+        const s = data as { occurrenceId: string; title: string; state: 'running' | 'done' | 'failed'; error: string | null };
+        if (s.state === 'running') toast(`The office model is writing the minutes of ${s.title}. A minute or two.`);
+        else if (s.state === 'done') toast(`The minutes of ${s.title} are written, with its decisions.`, false, { label: 'Open the recap', run: () => openRecap(s.occurrenceId) });
+        else toast(`The office model could not write the minutes of ${s.title}${s.error ? `: ${s.error}` : ''}. The rule-written ones are in the recap.`, true);
+        return;
+      }
       if (name !== 'ap.assigned') return;
       const d = data as { action: ActionPoint; by: string; title: string };
       const by = users.get(d.by)?.displayName ?? 'Someone';

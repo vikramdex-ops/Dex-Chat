@@ -7,7 +7,7 @@ import { overlayBox, pictureBox, readPointerBatch } from '@dex/core/pointers';
 import type { Box, PointerMsg } from '@dex/core/pointers';
 import type { FileInfo, PointSession, PublicUser } from '@dex/core';
 import { onRoomData, selfDevice, sendRoomData, sharedSource } from '../rooms/engine.ts';
-import { Avatar, Icon, colorFor, useToast } from '../ui.tsx';
+import { Avatar, Icon, colorFor, sayProblem, useToast } from '../ui.tsx';
 import { useFileSrc } from '../chat/files.tsx';
 import { usePeople } from '../people.ts';
 import { PointerLayer } from './layer.tsx';
@@ -108,7 +108,7 @@ export function BoardPointers({ boardId, view, canvas }: { boardId: string; view
   return (
     <div className="pt-board">
       <PointerLayer transport={transport} self={{ deviceId: selfDevice(), userId: meId }} presenterDevice={presenter} enabled={session?.enabled ?? true}
-        onEnabled={(on) => void window.dex.request('point.set', { surface, enabled: on }).catch(() => {})}
+        onEnabled={(on) => void window.dex.request('point.set', { surface, enabled: on }).catch(sayProblem)}
         toolsAt="bottom"
         box={() => {
           const c = canvas.current;
@@ -173,7 +173,7 @@ export function CoView({ file, convId, invite, users, meId, onClose }: { file: F
         {src ? <img ref={img} src={src} alt={file.name} draggable={false} /> : <span className="spinner" />}
         {src && (
           <PointerLayer transport={transport} self={{ deviceId: selfDevice(), userId: meId }} presenterDevice={presenter} enabled={session?.enabled ?? true}
-            onEnabled={(on) => void window.dex.request('point.set', { surface, enabled: on }).catch(() => {})}
+            onEnabled={(on) => void window.dex.request('point.set', { surface, enabled: on }).catch(sayProblem)}
             box={() => mediaBox(img.current)} nameOf={nameFrom(users)} colorOf={colorFor} />
         )}
       </div>

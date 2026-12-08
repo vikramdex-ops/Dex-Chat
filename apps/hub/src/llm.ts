@@ -8,6 +8,7 @@ import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 
@@ -63,6 +64,26 @@ export function serverBin(): string | null {
     path.join(path.dirname(process.execPath), exe),
   ].filter((p): p is string => !!p);
   return tries.find((p) => fs.existsSync(p)) ?? null;
+}
+
+/**
+ * POST JSON to llama-server on this machine and read the whole answer. Not `fetch`: Node's fetch
+ * gives up when no response headers arrive within five minutes, and one answer for a meeting's
+ * minutes takes longer than that on a processor (it then failed as "fetch failed", every time).
+ * Here only `signal` ends the wait.
+ */
+function postJson(port: number, pathname: string, body: unknown, signal?: AbortSignal): Promise<{ status: number; text: string }> {
+  return new Promise((resolve, reject) => {
+    const data = Buffer.from(JSON.stringify(body));
+    const req = http.request({ host: '127.0.0.1', port, path: pathname, method: 'POST', headers: { 'content-type': 'application/json', 'content-length': data.length }, signal }, (res) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (c: Buffer) => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode ?? 0, text: Buffer.concat(chunks).toString('utf8') }));
+      res.on('error', reject);
+    });
+    req.on('error', (err) => reject(signal?.aborted ? new Error('The language model took too long and was stopped.') : new Error(`The language model engine did not answer: ${err.message}`)));
+    req.end(data);
+  });
 }
 
 const freePort = () => new Promise<number>((res, rej) => {
@@ -205,9 +226,9 @@ export class Llm {
       if (this.idle) { clearTimeout(this.idle); this.idle = null; }
       this.starting ??= this.start().finally(() => { this.starting = null; });
       await this.starting;
-      const res = await fetch(`http://127.0.0.1:${this.port}/v1/embeddings`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ input: texts }) });
-      if (!res.ok) throw new Error(`The embedding model answered ${res.status}: ${(await res.text()).slice(0, 200)}`);
-      const body = await res.json() as { data?: Array<{ embedding: number[]; index: number }> };
+      const res = await postJson(this.port, '/v1/embeddings', { input: texts });
+      if (res.status !== 200) throw new Error(`The embedding model answered ${res.status}: ${res.text.slice(0, 200)}`);
+      const body = JSON.parse(res.text) as { data?: Array<{ embedding: number[]; index: number }> };
       return (body.data ?? []).sort((a, b) => a.index - b.index).map((d) => { const n = Math.hypot(...d.embedding) || 1; return d.embedding.map((x) => x / n); });
     });
     this.chain = run.catch(() => {}).finally(() => { this.queued--; this.idle = setTimeout(() => this.stop(), IDLE_MS); this.idle.unref?.(); });
@@ -228,16 +249,13 @@ export class Llm {
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? 20 * 60_000);
       try {
-        const res = await fetch(`http://127.0.0.1:${this.port}/v1/chat/completions`, {
-          method: 'POST', signal: ctrl.signal, headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({
-            messages, temperature: 0, max_tokens: opts.maxTokens ?? 1200,
-            response_format: { type: 'json_schema', json_schema: { name: 'answer', schema, strict: true } },
-            chat_template_kwargs: { enable_thinking: false },
-          }),
-        });
-        if (!res.ok) throw new Error(`The language model answered ${res.status}: ${(await res.text()).slice(0, 200)}`);
-        const body = await res.json() as { choices?: Array<{ message?: { content?: string } }> };
+        const res = await postJson(this.port, '/v1/chat/completions', {
+          messages, temperature: 0, max_tokens: opts.maxTokens ?? 1200,
+          response_format: { type: 'json_schema', json_schema: { name: 'answer', schema, strict: true } },
+          chat_template_kwargs: { enable_thinking: false },
+        }, ctrl.signal);
+        if (res.status !== 200) throw new Error(`The language model answered ${res.status}: ${res.text.slice(0, 200)}`);
+        const body = JSON.parse(res.text) as { choices?: Array<{ message?: { content?: string } }> };
         const text = body.choices?.[0]?.message?.content ?? '';
         return JSON.parse(text.replace(/^[^{[]*/, '').replace(/[^}\]]*$/, '')) as T;
       } finally {

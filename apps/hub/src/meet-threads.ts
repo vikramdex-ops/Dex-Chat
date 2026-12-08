@@ -374,7 +374,10 @@ export class MeetThreads {
     const ended = this.occ(o.id)!;
     const c = this.counts(ended);
     // nothing to gather: someone opened it alone and left
-    const worth = c.people >= 2 || c.lines > 0 || c.actions > 0 || c.files > 0;
+    // what was said aloud counts too (one person with a browser guest, or two devices of one person, still held a meeting)
+    let spoken = 0;
+    try { spoken = (this.db.prepare('SELECT COUNT(*) AS n FROM meet_transcript WHERE occ_id = ?').get(ended.id) as { n: number }).n; } catch { /* no transcript table yet */ }
+    const worth = c.people >= 2 || c.lines > 0 || c.actions > 0 || c.files > 0 || spoken > 0;
     if (ended.recap_msg && this.d.messaging.row(ended.recap_msg)) this.d.messaging.pushUpdate(ended.recap_msg);
     else if (worth) {
       const msg = this.postCard(ended.conv_id, ended.id, 'recap', `Recap: ${ended.title}`, `occ-recap-${ended.id}`);

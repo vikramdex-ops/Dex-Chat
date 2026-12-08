@@ -83,7 +83,7 @@ export class Speech {
       this.waiting.clear();
       this.emit();
     });
-    p.postMessage({ type: 'init', cacheDir: cacheDir(), bundledDir: bundledDir() });
+    p.postMessage({ type: 'init', cacheDir: cacheDir(), bundledDir: bundledDir(), ortDir: nodePath() });
     this.proc = p;
     return p;
   }
@@ -116,6 +116,8 @@ export class Speech {
       } catch (err) {
         this.error = (err as Error).message;
         appLog.warn('main', 'speech model not loaded', { model: m.id, error: this.error });
+        // a library that failed while loading stays half-loaded in that process: the next try gets a new one
+        this.stop();
         throw err;
       } finally {
         this.downloading = null;

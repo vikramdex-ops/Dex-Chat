@@ -73,6 +73,13 @@ interface Pending {
   timer: ReturnType<typeof setTimeout>;
 }
 
+/**
+ * Requests the hub answers slowly on purpose, with how long to wait. A written answer from the
+ * office language model starts the model (a 2–3 GB file) and writes a few words a second on a
+ * processor; under the usual 15 seconds it always "timed out" with a real model.
+ */
+const SLOW_OPS: Record<string, number> = { 'graph.answer': 10 * 60_000 };
+
 export class HubSession extends Emitter {
   state: ClientState = { kind: 'idle' };
   private sock: HubSocket | null = null;
@@ -166,7 +173,7 @@ export class HubSession extends Emitter {
       const timer = setTimeout(() => {
         this.pending.delete(id);
         reject(new Error(`${op} timed out`));
-      }, this.opts.requestTimeoutMs);
+      }, Math.max(this.opts.requestTimeoutMs, SLOW_OPS[op] ?? 0));
       this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject, timer });
       this.send({ t: 'req', id, op, data });
     });

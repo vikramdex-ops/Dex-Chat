@@ -7,7 +7,7 @@ import type { Presence } from '../ui.tsx';
 import type { Department, PublicUser, Session } from '@dex/core';
 import type { AppState } from '../../shared/bridge.ts';
 import { OfflineBanner } from '../App.tsx';
-import { Avatar, Dialog, Icon, Popover, ROLE_LABEL, Segmented, presenceFor, presenceText, useToast, relativeTime } from '../ui.tsx';
+import { Avatar, Dialog, Icon, Popover, ROLE_LABEL, Segmented, presenceFor, presenceText, sayProblem, useToast, relativeTime } from '../ui.tsx';
 import type { IconName } from '../ui.tsx';
 import { formatBirthday, formatJoined, reportsOf, useOrg } from '../org/store.ts';
 import { startCall } from '../rooms/engine.ts';
@@ -318,7 +318,7 @@ function InCommon({ userId }: { userId: string }) {
       {d.spaces.length > 0 && (
         <>
           <div className="label">Spaces in common · {d.spaces.length}</div>
-          <div className="chip-row">{d.spaces.slice(0, 12).map((s) => <button key={s.id} className="chip" translate="no" title={s.name} onClick={() => void window.dex.openLink?.(`dexconnect://conversation/${s.id}`).catch(() => {})}># {s.name}</button>)}</div>
+          <div className="chip-row">{d.spaces.slice(0, 12).map((s) => <button key={s.id} className="chip" translate="no" title={s.name} onClick={() => void window.dex.openLink?.(`dexconnect://conversation/${s.id}`).catch(sayProblem)}># {s.name}</button>)}</div>
         </>
       )}
       {d.calls.length > 0 && (

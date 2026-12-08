@@ -50,3 +50,21 @@ npm run e2e -- --isolated             # each hub on its own free port (when some
 ## Timing
 
 A full run takes about an hour, much of it waiting for calls and the webinar stream. When a script fails, look at its log and screenshots in `out/` first. On a busy machine some steps can time out; run the script again on its own before treating it as a bug.
+
+## The packaged program
+
+`packaged-meeting` drives the packaged app, not the built one, because some faults exist only in the package (a file the
+package leaves out, a module the model's process cannot find). It is not part of `npm run e2e`:
+
+```bash
+cd apps/desktop
+npx electron-builder --win dir --publish never -c.directories.output=release-test -c.extraMetadata.version=9.9.9
+cd e2e
+DEX_E2E_EXE="../release-test/win-unpacked/Dexterity Connect.exe" POL1_ISOLATED=1   DEX_E2E_MODELS="<folder with the hub's .gguf files>" DEX_LLAMA_SERVER="<llama-server.exe>" node packaged-meeting.mts
+```
+
+The version 9.9.9 keeps the test copy from updating itself to the published build. Two copies (both the Windows account,
+each a device) hold a meeting with recorded voices; the speech model in the package must write the lines; captions,
+chapters, heard action points, the office model's minutes, a recorded decision and Office memory follow; then a copy
+whose `resources/ort` is missing must say NOT WRITING and recover when it returns. Without `DEX_E2E_MODELS` the rules
+write the minutes. Run it before a release that touches speech, packaging or the model's process.
