@@ -228,7 +228,8 @@ test('a backup folder that cannot be used: plain words, the next try in an hour,
   const status = hub.backups.status();
   assert.equal(status.lastSuccess, null);
   assert.equal(status.lastRun?.error, run.error);
-  assert.ok(Math.abs(status.nextRunAt! - (run.finishedAt + 3600_000)) < 1000, 'tried again in an hour');
+  // within the hour: the nightly run is the next try when it comes sooner (a test run between 01:00 and 02:00)
+  assert.ok(status.nextRunAt! > run.finishedAt && status.nextRunAt! <= run.finishedAt + 3600_000 + 1000, 'tried again within an hour');
   assert.equal(status.warning, null, 'not yet two days');
   assert.ok(hub.store.auditTrail(20).some((a) => a.action === 'backup.failed'));
   assert.ok(!fs.readdirSync(parent).some((n) => n.startsWith('.partial')));
