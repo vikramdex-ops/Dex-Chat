@@ -112,7 +112,7 @@ try {
   const sheet = a.page.locator('.recap-sheet');
   await sheet.locator('.recap-minutes').waitFor({ timeout: 15000 });
   assert.match(await sheet.locator('.rm-ai').innerText(), /OFFICE MODEL/);
-  const steelCard = sheet.locator('.dna-draft', { hasText: /stainless|316/i }).first();
+  const steelCard = sheet.locator('.dna-draft', { has: a.page.locator('.dna-statement', { hasText: /stainless|316/i }) }).first();
   await steelCard.scrollIntoViewIfNeeded();
   await shot(a.page, '01-recap-drafts');
   await steelCard.getByRole('button', { name: 'Record' }).click();
@@ -173,7 +173,7 @@ try {
   await a.page.locator('.lens-bar .lens', { hasText: 'Spaces' }).click();
   await a.page.locator('.sb-row', { hasText: 'Cooling water material follow-up' }).first().click({ timeout: 15000 });
   await a.page.locator('.recap-card').last().getByRole('button', { name: 'Open the recap' }).click({ timeout: 20000 });
-  const epoxyCard = sheet.locator('.dna-draft', { hasText: /carbon steel|epoxy/i }).first();
+  const epoxyCard = sheet.locator('.dna-draft', { has: a.page.locator('.dna-statement', { hasText: /carbon steel|epoxy/i }) }).first();
   await epoxyCard.scrollIntoViewIfNeeded();
   assert.match(await epoxyCard.innerText(), new RegExp(first.ref), 'the draft card names the earlier decision');
   await shot(a.page, '02-draft-changes-earlier');
