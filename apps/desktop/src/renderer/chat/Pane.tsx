@@ -385,7 +385,8 @@ export function Pane({ convId, users, meId, isAdmin, online, live, onBack, sessi
                 setDatePick(false);
                 void window.dex.request('msg.at', { convId: conv.id, at: new Date(`${v}T00:00:00`).getTime() }).then((r) => {
                   if (r.messageId) window.dispatchEvent(new CustomEvent('dex-jump', { detail: { convId: conv.id, messageId: r.messageId, parentId: null } }));
-                }).catch(() => {});
+                  else toast('No messages from that date on.');
+                }).catch((e: Error) => toast(e.message, true));
               }}>
                 <input name="d" type="date" className="input" autoFocus max={new Date().toISOString().slice(0, 10)} aria-label="Date" />
                 <button className="btn primary sm">Go</button>
@@ -420,9 +421,9 @@ export function Pane({ convId, users, meId, isAdmin, online, live, onBack, sessi
             <b className="mono">{selected.size} picked</b>
             <button className="btn sm" disabled={!selected.size} onClick={() => setFwdMany(true)}><Icon name="forward" size={14} />Forward</button>
             <button className="btn sm" disabled={!selected.size} onClick={() => { void navigator.clipboard.writeText(picked().map((m) => `${users.get(m.authorId)?.displayName ?? ''} (${new Date(m.createdAt).toLocaleString()}):\n${m.body}`).join('\n\n')); toast('Copied'); }}><Icon name="copy" size={14} />Copy</button>
-            <button className="btn sm" disabled={!selected.size} onClick={() => void Promise.all(picked().filter((m) => !deskState().saved.has(m.id)).map((m) => toggleSaved(m as never).catch(() => null))).then(() => toast('Kept on your Desk'))}><Icon name="drawer" size={14} />Keep</button>
+            <button className="btn sm" disabled={!selected.size} onClick={() => void Promise.allSettled(picked().filter((m) => !deskState().saved.has(m.id)).map((m) => toggleSaved(m as never))).then((rs) => { const bad = rs.filter((r) => r.status === 'rejected'); if (bad.length) toast(`${rs.length - bad.length} of ${rs.length} kept: ${((bad[0] as PromiseRejectedResult).reason as Error).message}`, true); else toast('Kept on your Desk'); })}><Icon name="drawer" size={14} />Keep</button>
             {picked().length > 0 && picked().every((m) => m.authorId === meId || (isAdmin && conv.kind === 'space')) && (
-              <button className="btn sm danger" onClick={() => void confirmAction({ title: `Delete ${selected.size} messages for everyone?`, confirm: 'Delete', danger: true }).then((ok) => { if (ok) void Promise.all(picked().map((m) => window.dex.request('msg.delete', { messageId: m.id }).catch(() => null))).then(() => { toast('Deleted'); setSelected(null); }); })}><Icon name="trash" size={14} />Delete</button>
+              <button className="btn sm danger" onClick={() => void confirmAction({ title: `Delete ${selected.size} messages for everyone?`, confirm: 'Delete', danger: true }).then((ok) => { if (ok) void Promise.allSettled(picked().map((m) => window.dex.request('msg.delete', { messageId: m.id }))).then((rs) => { const bad = rs.filter((r) => r.status === 'rejected'); if (bad.length) toast(`${rs.length - bad.length} of ${rs.length} deleted: ${((bad[0] as PromiseRejectedResult).reason as Error).message}`, true); else toast('Deleted'); setSelected(null); }); })}><Icon name="trash" size={14} />Delete</button>
             )}
             <span style={{ flex: 1 }} />
             <button className="btn ghost sm" onClick={() => setSelected(null)}>Done</button>

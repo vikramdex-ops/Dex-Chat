@@ -38,7 +38,8 @@ function runOne(name) {
     const p = spawn(cmd, argv, { cwd: HERE, env: { ...process.env, ...(isolated ? { POL1_ISOLATED: '1' } : {}) } });
     p.stdout.pipe(out); p.stderr.pipe(out);
     // a script that printed its PASSED line but hangs while closing is stopped after a while
-    const limit = setTimeout(() => p.kill('SIGKILL'), 8 * 60_000);
+    // DEX_E2E_MINUTES: longer for the scripts that wait on the office language model on a slow PC
+    const limit = setTimeout(() => p.kill('SIGKILL'), (Number(process.env.DEX_E2E_MINUTES) || 8) * 60_000);
     p.on('close', (code) => {
       clearTimeout(limit);
       out.end(() => {
@@ -63,7 +64,8 @@ for (const name of names) {
   // a passing script's hubs and app profiles are not needed again: they fill the disk on long runs
   if (r.passed && !process.env.DEX_E2E_KEEP) {
     for (const d of fs.readdirSync(path.join(HERE, 'out'))) {
-      if (/^(hub|ud|gw-state)-/.test(d)) fs.rmSync(path.join(HERE, 'out', d), { recursive: true, force: true });
+      // a folder a stopping program still holds is left for the next run; it must not end the whole run
+      if (/^(hub|ud|gw-state)-/.test(d)) { try { fs.rmSync(path.join(HERE, 'out', d), { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); } catch { /* still held */ } }
     }
   }
   console.log(`${r.passed ? 'PASS' : 'FAIL'}  ${name.padEnd(14)} ${String(r.secs).padStart(4)} s${r.passed ? '' : `   see ${path.relative(process.cwd(), r.log)}`}`);

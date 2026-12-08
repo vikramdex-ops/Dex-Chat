@@ -3,7 +3,7 @@
 // On the first visit of the day a short "morning moment" shows it full screen, unless switched off.
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { OfficeLine } from '@dex/core';
-import { Icon, useToast } from '../ui.tsx';
+import { Icon, sayProblem, useToast } from '../ui.tsx';
 import { LINES, dayNumber, lineForDay } from './lines.ts';
 import type { Line } from './lines.ts';
 import { drawingForDay } from './drawing.ts';
@@ -101,7 +101,7 @@ export function DayLine({ live }: { live: boolean }) {
     return () => { el.removeEventListener('pointermove', move); cancelAnimationFrame(frame); };
   }, []);
   const when = new Date(day * 86400_000 + new Date().getTimezoneOffset() * 60_000);
-  const share = () => void window.dex.openLink?.(`dexconnect://share?text=${encodeURIComponent(`“${line.text}” · ${line.by}`)}&from=${encodeURIComponent("The day's line")}`).catch(() => {});
+  const share = () => void window.dex.openLink?.(`dexconnect://share?text=${encodeURIComponent(`“${line.text}” · ${line.by}`)}&from=${encodeURIComponent("The day's line")}`).catch(sayProblem);
   return (
     <>
       <section ref={card} className={`dayline tod-${timeOfDay()}`} aria-label="The day's line">

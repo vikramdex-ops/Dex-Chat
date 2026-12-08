@@ -9,7 +9,7 @@ import { plainSnippet } from '../localsearch/tokenize.ts';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { HASHTAG_RE, STICKER_RE } from '@dex/core';
 import type { Conversation, Message, PublicUser } from '@dex/core';
-import { Icon, Popover, useToast } from '../ui.tsx';
+import { Icon, Popover, sayProblem, useToast } from '../ui.tsx';
 import { addConversation, chatState, useChat } from './store.ts';
 import { folderOf, mayStartPath, pathAt } from '@dex/core/sharepaths';
 import { bookName, parseWorkbookLink } from '@dex/core/sheets';
@@ -49,7 +49,7 @@ function MessageLink({ url, ctx }: { url: string; ctx: Ctx }) {
   const reply = () => window.dispatchEvent(new CustomEvent('dex-open-message', { detail: { convId: m?.convId ?? convId, messageId: m?.parentId ?? id, parentId: m?.parentId ?? id } }));
   return (
     <span className={`msg-link-card${m ? '' : ' loading'}`}>
-      <button className="mlc-open" title="Open the message" aria-label={`Open the message from ${who}: ${text.slice(0, 120)}`} onClick={() => void window.dex.openLink?.(url).catch(() => {})}>
+      <button className="mlc-open" title="Open the message" aria-label={`Open the message from ${who}: ${text.slice(0, 120)}`} onClick={() => void window.dex.openLink?.(url).catch(sayProblem)}>
         <span className="mlc-who">{who}{m ? <span className="faint"> · {new Date(m.createdAt).toLocaleDateString([], { day: 'numeric', month: 'short' })}{m.replyCount === 1 ? ' · 1 reply' : m.replyCount ? ` · ${m.replyCount} replies` : ''}</span> : null}</span>
         <span className="mlc-text">{text.length > 160 ? `${text.slice(0, 157)}…` : text || ' '}</span>
       </button>
@@ -77,7 +77,7 @@ function ToolLink({ url }: { url: string }) {
 function TagRef({ tag, kind }: { tag: string; kind: 'line' | 'drawing' }) {
   const canFind = toolsInstalled.sleuth;
   return canFind
-    ? <button className="line-ref find" title={`Find ${tag} in Sleuth`} onClick={() => void window.dex.openLink?.(`sleuth://search?q=${encodeURIComponent(tag)}`).catch(() => {})}>{tag}</button>
+    ? <button className="line-ref find" title={`Find ${tag} in Sleuth`} onClick={() => void window.dex.openLink?.(`sleuth://search?q=${encodeURIComponent(tag)}`).catch(sayProblem)}>{tag}</button>
     : <span className="line-ref" title={kind === 'line' ? 'Line number' : 'Drawing number'}>{tag}</span>;
 }
 
@@ -219,7 +219,7 @@ const INLINE: Inline[] = [
   // [text](address): https, or a link to a message or an office tool
   { re: /\[([^\]\n]{1,200})\]\(((?:https?|dexconnect|projectopener|dexterity|sleuth|datum):\/\/[^\s)]{1,2000})\)/y, render: (m, k, ctx) => /^https?:/.test(m[2])
     ? <a key={k} href={m[2]} target="_blank" rel="noreferrer noopener" title={m[2]}>{inline(m[1], ctx, k)}</a>
-    : <button key={k} className="md-link" title={m[2]} onClick={() => void window.dex.openLink?.(m[2]).catch(() => {})}>{inline(m[1], ctx, k)}</button> },
+    : <button key={k} className="md-link" title={m[2]} onClick={() => void window.dex.openLink?.(m[2]).catch(sayProblem)}>{inline(m[1], ctx, k)}</button> },
   { re: /\+\+(?=\S)([^+\n]*[^+\s])\+\+/y, render: (m, k, ctx) => <u key={k}>{inline(m[1], ctx, k)}</u> },
   { re: /\*\*([^*\n]+)\*\*/y, render: (m, k, ctx) => <strong key={k}>{inline(m[1], ctx, k)}</strong> },
   { re: /~~([^~\n]+)~~/y, render: (m, k, ctx) => <s key={k}>{inline(m[1], ctx, k)}</s> },

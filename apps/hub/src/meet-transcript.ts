@@ -248,12 +248,12 @@ export class MeetTranscripts {
     this.db.prepare(`DELETE FROM meet_suggestions WHERE occ_id = ? AND line_id IN (${marks})`).run(o.id, ...go);
     this.db.prepare(`DELETE FROM meet_transcript WHERE occ_id = ? AND id IN (${marks})`).run(o.id, ...go);
     this.d.audit(me.id, 'meeting.transcriptLinesDeleted', o.convId, { occurrence: o.id, lines: go.length });
-    try { this.onLinesDeleted?.(o.id); } catch { /* the minutes are written again on the next read */ }
+    try { this.onLinesDeleted?.(o.id, go); } catch { /* the minutes are written again on the next read */ }
     return go.length;
   }
 
   /** Lines were deleted: the minutes are written again from what is left (hub.ts). */
-  onLinesDeleted?: (occId: string) => void;
+  onLinesDeleted?: (occId: string, lineIds: string[]) => void;
 
   // ------------------------------------------------------------ retention
   /** Lines (and suggestions) older than the thread's retention go, unless the conversation is on hold. */

@@ -4,9 +4,10 @@
 // plus the samples; it never touches the network except to download a model it was asked for.
 import path from 'node:path';
 import fs from 'node:fs';
+import Module from 'node:module';
 
 type In =
-  | { type: 'init'; cacheDir: string; bundledDir: string | null }
+  | { type: 'init'; cacheDir: string; bundledDir: string | null; ortDir?: string }
   | { type: 'load'; id: number; repo: string; dtype: string; download: boolean }
   | { type: 'run'; id: number; pcm: Float32Array; budget: boolean; language: string; multilingual: boolean }
   | { type: 'unload'; id: number };
@@ -29,6 +30,20 @@ async function lib(): Promise<typeof import('@huggingface/transformers')> {
 port.on('message', async ({ data: m }) => {
   try {
     if (m.type === 'init') {
+      // The native ONNX runtime is not inside the app's archive: it is in resources/ort. A utility
+      // process started from the archive does not search NODE_PATH, so the name is resolved here
+      // (without this the installed app wrote nothing down, and only the installed app).
+      if (m.ortDir) {
+        const M = Module as unknown as { _resolveFilename(request: string, ...rest: unknown[]): string };
+        const resolve = M._resolveFilename;
+        const dir = m.ortDir;
+        M._resolveFilename = function (request: string, ...rest: unknown[]): string {
+          try { return resolve.call(this, request, ...rest); } catch (err) {
+            if (request !== 'onnxruntime-node' && !request.startsWith('onnxruntime-node/')) throw err;
+            return resolve.call(this, path.join(dir, request), ...rest);
+          }
+        };
+      }
       const x = await lib();
       fs.mkdirSync(m.cacheDir, { recursive: true });
       x.env.cacheDir = m.cacheDir;

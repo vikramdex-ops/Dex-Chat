@@ -128,6 +128,8 @@ declare module './protocol.ts' {
   interface RoomInfo {
     /** Speech in this Room is written down for its recap (the office allows it, and it is a meeting). */
     transcribe?: boolean;
+    /** The office language model on the hub is ready and will write this meeting's minutes when it ends (the rules write them otherwise). */
+    aiMinutes?: boolean;
   }
   interface OfficePolicy {
     /** Meetings are written down as text on the office's PCs, for their recap and minutes (on unless an administrator turns it off). */

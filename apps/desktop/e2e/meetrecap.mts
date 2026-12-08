@@ -14,7 +14,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import pw from 'playwright-core';
 import { Hub } from '../../../apps/hub/src/hub.ts';
-import { startOffice, launch, sleep, OUT } from './harness.mts';
+import { startOffice, launch, sleep, OUT, killTree } from './harness.mts';
 import { fileURLToPath as rootPath } from 'node:url';
 import type { ActionPoint, CalEvent, MeetRecap, MeetingInfo, Message } from '../../../packages/core/src/index.ts';
 const ROOT = rootPath(new URL('../../../', import.meta.url));
@@ -26,7 +26,7 @@ const office = await startOffice('recap');
 const { owner, dir } = office;
 let hub: Hub = office.hub;
 const gwPort = await free();
-const gw = spawn(path.join(ROOT, 'node_modules', '.bin', process.platform === 'win32' ? 'wrangler.cmd' : 'wrangler'), ['dev', '--ip', '127.0.0.1', '--port', String(gwPort), '--persist-to', path.join(OUT, `gw-state-${Date.now()}`), '--show-interactive-dev-session=false'], { cwd: path.join(ROOT, 'apps/gateway'), detached: true, env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+const gw = spawn(process.execPath, [path.join(ROOT, 'node_modules', 'wrangler', 'bin', 'wrangler.js'), 'dev', '--ip', '127.0.0.1', '--port', String(gwPort), '--persist-to', path.join(OUT, `gw-state-${Date.now()}`), '--show-interactive-dev-session=false'], { cwd: path.join(ROOT, 'apps/gateway'), detached: true, env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
 await new Promise<void>((res, rej) => { const t = setTimeout(() => rej(new Error('wrangler did not start')), 120_000); const on = (b: Buffer) => { if (/Ready on/.test(b.toString())) { clearTimeout(t); res(); } }; gw.stdout!.on('data', on); gw.stderr!.on('data', on); });
 gw.stdout!.resume(); gw.stderr!.resume();
 const gwUrl = `http://127.0.0.1:${gwPort}`;
@@ -293,6 +293,6 @@ try {
   await b.app.close().catch(() => {});
   owner.disconnect();
   await hub.stop().catch(() => {});
-  try { process.kill(-gw.pid!, 'SIGKILL'); } catch { /* gone */ }
+  killTree(gw.pid);
 }
 

@@ -8,7 +8,7 @@ import { Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo,
 import type { Department, FloorPlan, Holders, PublicUser, SeatMove, WorkMode } from '@dex/core';
 import { applyMoves, changedSeats, diffHolders, flowMoves, layoutChanges, placeMoves, seatLabel, ymd } from '@dex/core';
 import { tr } from '../i18n/index.ts';
-import { Avatar, Icon, presenceFor, presenceText, useToast } from '../ui.tsx';
+import { Avatar, Icon, presenceFor, presenceText, sayProblem, useToast } from '../ui.tsx';
 import type { Presence } from '../ui.tsx';
 import { useWork } from '../work/store.ts';
 import { startCall } from '../rooms/engine.ts';
@@ -1186,7 +1186,7 @@ export function Orgscape({ people, users, departments, meId, focus, live, onOpen
           {common && common.length > 0 && (
             <div className="os-common">
               <span className="label">{tr(`Spaces you share · ${common.length}`)}</span>
-              <div className="chip-row">{common.slice(0, 6).map((c) => <button key={c.id} type="button" className="chip" translate="no" onClick={() => void window.dex.openLink?.(`dexconnect://conversation/${c.id}`).catch(() => {})}># {c.name}</button>)}</div>
+              <div className="chip-row">{common.slice(0, 6).map((c) => <button key={c.id} type="button" className="chip" translate="no" onClick={() => void window.dex.openLink?.(`dexconnect://conversation/${c.id}`).catch(sayProblem)}># {c.name}</button>)}</div>
             </div>
           )}
         </div>
