@@ -96,3 +96,50 @@ test('a copy left in preferences by an interrupted move is cleaned up', async ()
   assert.deepEqual(await loadSecret({ key: 'device-key', valid, create, secure, plain }), k);
   assert.equal(plain.m.has('device-key'), false);
 });
+
+// ------------------------------------------------------------ search index keys
+import { searchIndexKey, dropSearchIndexKey, searchKeyName } from '../src/keys.ts';
+
+function searchStore(fail?: 'unreadable' | 'unavailable'): SecureStore & { m: Map<string, string> } {
+  const m = new Map<string, string>();
+  return {
+    m,
+    secureGet: async ({ key }) => { if (fail) throw Object.assign(new Error(fail), { code: fail }); return { value: m.get(key) ?? null }; },
+    secureSet: async ({ key, value }) => { if (fail === 'unavailable') throw Object.assign(new Error(fail), { code: fail }); m.set(key, value); },
+  };
+}
+const rnd = () => new Uint8Array(32).fill(7);
+
+test('search index key: stored under a name the Keystore wrapper accepts', async () => {
+  const name = await searchKeyName('01HUBID:01M986JBH1Q314J0GKG70R16FM.x_y');
+  assert.match(name, /^[a-z0-9][a-z0-9-]{0,39}$/);
+  assert.notEqual(name, await searchKeyName('other'));
+});
+
+test('search index key: made once per office, then the same', async () => {
+  const ks = searchStore();
+  const a = await searchIndexKey(ks, 'hub1:me', rnd);
+  assert.equal(a, btoa(String.fromCharCode(...rnd())));
+  assert.equal(await searchIndexKey(ks, 'hub1:me', () => new Uint8Array(32)), a);
+  assert.notEqual(await searchIndexKey(ks, 'hub2:me', () => new Uint8Array(32)), a);
+});
+
+test('search index key: none for a bad scope or an unusable Keystore (the index stays in memory)', async () => {
+  assert.equal(await searchIndexKey(searchStore(), '../etc', rnd), null);
+  assert.equal(await searchIndexKey(searchStore('unavailable'), 'hub1', rnd), null);
+});
+
+test('search index key: two at once give the same key', async () => {
+  const ks = searchStore();
+  let n = 0;
+  const [a, b] = await Promise.all([searchIndexKey(ks, 'hub1', () => new Uint8Array(32).fill(++n)), searchIndexKey(ks, 'hub1', () => new Uint8Array(32).fill(++n))]);
+  assert.equal(a, b);
+});
+
+test('search index key: dropped, a new one is made', async () => {
+  const ks = searchStore();
+  const a = await searchIndexKey(ks, 'hub1', rnd);
+  await dropSearchIndexKey(ks, 'hub1');
+  assert.equal(ks.m.get(await searchKeyName('hub1')), '');
+  assert.notEqual(await searchIndexKey(ks, 'hub1', () => new Uint8Array(32).fill(9)), a);
+});

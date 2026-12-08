@@ -1,0 +1,4 @@
+/* Phone-only touches on top of the shared styles (apps/desktop/src/renderer/styles.css). */
+
+/* typing: the lens bar steps aside so the conversation keeps the room above the keyboard */
+html[data-keyboard='open'] .lens-dock { display: none; }

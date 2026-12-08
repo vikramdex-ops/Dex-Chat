@@ -163,6 +163,7 @@ public class HubService extends Service {
                 String cursor = p.getString("cursor", "");
                 Request req = new Request.Builder()
                     .url(base + "/notify/wait" + (cursor.isEmpty() ? "" : "?after=" + cursor))
+                    .header(HubHttp.PIN, fp)
                     .header("Authorization", "Bearer " + token)
                     .build();
                 try (Response res = client.newCall(req).execute()) {
