@@ -94,7 +94,7 @@ try {
   await sheet.locator('.recap-minutes').waitFor({ timeout: 15000 });
   if (MODELS) assert.match(await sheet.locator('.rm-ai').innerText(), /OFFICE MODEL/, 'the recap says the office model wrote the minutes');
   await shot(a.page, '03a-recap');
-  const draft = sheet.locator('.dna-draft', { hasText: /isometric/i }).first();
+  const draft = sheet.locator('.dna-draft', { has: a.page.locator('.dna-statement', { hasText: /isometric/i }) }).first();
   await draft.waitFor({ timeout: 20000 });
   await draft.scrollIntoViewIfNeeded();
   console.log('DECISION DRAFTS', JSON.stringify(await sheet.locator('.dna-draft').allInnerTexts()));

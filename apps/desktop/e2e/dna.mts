@@ -81,7 +81,7 @@ try {
   const sheet = a.page.locator('.recap-sheet');
   await sheet.locator('.recap-minutes').waitFor({ timeout: 15000 });
   await snap(a.page, '01-recap-minutes', [[1440, 900], [390, 844]]);
-  const draft = sheet.locator('.dna-draft', { hasText: /portal/i }).first();
+  const draft = sheet.locator('.dna-draft', { has: a.page.locator('.dna-statement', { hasText: /portal/i }) }).first();
   await draft.waitFor({ timeout: 20000 });
   await draft.scrollIntoViewIfNeeded();
   await snap(a.page, '02-decision-heard');
