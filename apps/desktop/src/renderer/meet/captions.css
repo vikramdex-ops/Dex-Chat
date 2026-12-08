@@ -16,7 +16,7 @@
 .cc-status { font-size: 13px; border-left-color: var(--stroke-strong); opacity: 1; }
 .cc-status.failed { border-left-color: var(--danger); }
 /* is the meeting written down, and is this PC writing (beside the meeting's kind) */
-.written-tag { display: inline-flex; align-items: center; gap: 5px; cursor: help; }
+.written-tag { display: inline-flex; align-items: center; gap: 5px; cursor: help; justify-self: start; width: fit-content; }
 .written-tag i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); animation: written-pulse 1.8s ease-in-out infinite; }
 .written-tag.writing { color: var(--accent-ink); border-color: var(--accent); }
 .written-tag.failed { color: var(--danger); border-color: var(--danger); }
