@@ -16,7 +16,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import pw from 'playwright-core';
 import { setupCode } from '../../../packages/core/src/remote.ts';
-import { startOffice, launch, shot, sleep, both } from './harness.mts';
+import { startOffice, launch, shot, sleep, both, killTree } from './harness.mts';
 import { installPhoneMock, servePhoneApp } from './phonemock.mts';
 import { fileURLToPath } from 'node:url';
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
@@ -27,7 +27,7 @@ const until = async (what: string, fn: () => Promise<boolean>, ms = 30000) => { 
 
 // the gateway Worker in Cloudflare's local runtime
 const gwPort = await free();
-const gw = spawn(path.join(ROOT, 'node_modules', '.bin', 'wrangler'), ['dev', '--ip', '127.0.0.1', '--port', String(gwPort), '--show-interactive-dev-session=false'], { cwd: path.join(ROOT, 'apps/gateway'), detached: true, env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+const gw = spawn(process.execPath, [path.join(ROOT, 'node_modules', 'wrangler', 'bin', 'wrangler.js'), 'dev', '--ip', '127.0.0.1', '--port', String(gwPort), '--show-interactive-dev-session=false'], { cwd: path.join(ROOT, 'apps/gateway'), detached: true, env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
 await new Promise<void>((res, rej) => { const t = setTimeout(() => rej(new Error('wrangler did not start')), 60000); const on = (b: Buffer) => { if (/Ready on/.test(b.toString())) { clearTimeout(t); res(); } }; gw.stdout!.on('data', on); gw.stderr!.on('data', on); });
 gw.stdout!.resume(); gw.stderr!.resume();
 const gwUrl = `http://127.0.0.1:${gwPort}`;
@@ -178,5 +178,5 @@ try {
   owner.disconnect();
   await hub.stop().catch(() => {});
   site.close();
-  try { process.kill(-gw.pid!, 'SIGKILL'); } catch { /* gone */ }
+  killTree(gw.pid);
 }

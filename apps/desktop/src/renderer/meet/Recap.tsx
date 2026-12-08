@@ -42,7 +42,12 @@ export default function RecapSheet({ occurrenceId, users, meId, onClose, jump }:
   useEffect(load, [occurrenceId]); // eslint-disable-line react-hooks/exhaustive-deps
   // action points changed anywhere (here, in the thread, on a day sheet, by someone else) change here too,
   // and one logged for this occurrence since the recap opened joins it
+  // the minutes arrive after the recap can be opened: while the office model writes them the sheet asks again,
+  // and when the hub says they are written (or could not be) the minutes, drafts and follow-up are read afresh
+  const writing = r?.aiState === 'queued' || r?.aiState === 'running';
+  useEffect(() => { if (!writing) return; const t = setInterval(load, 5000); return () => clearInterval(t); }, [writing, occurrenceId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => window.dex.onHubEvent((name, data) => {
+    if (name === 'meet.minutesState' && (data as { occurrenceId: string }).occurrenceId === occurrenceId) { load(); return; }
     if (name !== 'ap.updated') return;
     const ap = data as ActionPoint;
     setR((x) => {
@@ -52,7 +57,7 @@ export default function RecapSheet({ occurrenceId, users, meId, onClose, jump }:
       const actions = had ? x.actions.map((a) => (a.id === ap.id ? { ...ap, carried: a.carried } : a)) : [...x.actions, ap];
       return { ...x, actions: actions.filter((a) => a.status !== 'dropped') };
     });
-  }), []);
+  }), [occurrenceId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     box.current?.focus();
     // Esc closes what is on top first: a menu, a dialog or the player opened from the recap, then the recap
@@ -235,7 +240,7 @@ export default function RecapSheet({ occurrenceId, users, meId, onClose, jump }:
                 </Section>
               )}
 
-              {r.transcript && (
+              {r.transcript && r.transcript.total > 0 && (
                 <Section no="12" title="Transcript" meta={r.transcript.total === 1 ? '1 line' : `${r.transcript.total} lines`}>
                   <TranscriptView r={r} meId={meId} keeper={r.viewer.organiser || o.noteTakerId === meId} onDeleted={() => { toast('Deleted. The minutes are being written again.'); setTimeout(load, 800); }} />
                 </Section>

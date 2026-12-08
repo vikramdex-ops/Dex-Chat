@@ -10,7 +10,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import pw from 'playwright-core';
-import { startOffice, launch, shot, sleep, OUT, voices } from './harness.mts';
+import { startOffice, launch, shot, sleep, OUT, voices, killTree } from './harness.mts';
 import { audit } from './tourlib.mts';
 import { fileURLToPath as rootPath } from 'node:url';
 const ROOT = rootPath(new URL('../../../', import.meta.url));
@@ -20,7 +20,7 @@ const free = async () => { const s = net.createServer(); await new Promise<void>
 const { owner, hub } = await startOffice('guest');
 const gwPort = await free();
 const gwRoot = path.join(ROOT, 'apps/gateway');
-const gw = spawn(path.join(ROOT, 'node_modules', '.bin', process.platform === 'win32' ? 'wrangler.cmd' : 'wrangler'), ['dev', '--ip', '127.0.0.1', '--port', String(gwPort), '--persist-to', path.join(OUT, `gw-state-${Date.now()}`), '--show-interactive-dev-session=false'], { cwd: gwRoot, detached: true, env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+const gw = spawn(process.execPath, [path.join(ROOT, 'node_modules', 'wrangler', 'bin', 'wrangler.js'), 'dev', '--ip', '127.0.0.1', '--port', String(gwPort), '--persist-to', path.join(OUT, `gw-state-${Date.now()}`), '--show-interactive-dev-session=false'], { cwd: gwRoot, detached: true, env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
 await new Promise<void>((res, rej) => { const t = setTimeout(() => rej(new Error('wrangler did not start')), 90_000); const on = (b: Buffer) => { if (/Ready on/.test(b.toString())) { clearTimeout(t); res(); } }; gw.stdout!.on('data', on); gw.stderr!.on('data', on); });
 gw.stdout!.resume(); gw.stderr!.resume();
 const gwUrl = `http://127.0.0.1:${gwPort}`;
@@ -217,5 +217,5 @@ try {
   await a.app.close().catch(() => {});
   owner.disconnect();
   await hub.stop();
-  try { process.kill(-gw.pid!, 'SIGKILL'); } catch { /* gone */ }
+  killTree(gw.pid);
 }

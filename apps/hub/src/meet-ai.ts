@@ -63,20 +63,22 @@ export class MeetAi {
 
   state(occId: string): { state: AiState; model: string | null; error: string | null } {
     const r = this.d.db.prepare('SELECT state, model, error FROM meet_ai_minutes WHERE occ_id = ?').get(occId) as { state: AiState; model: string | null; error: string | null } | undefined;
-    return r ?? { state: this.d.enabled() && this.d.llm.available() ? 'queued' : 'off', model: null, error: null };
+    // no job: the meeting ended before minutes were written this way, so the rule-written ones stand (the organiser may ask the model)
+    return r ?? { state: 'off', model: null, error: null };
   }
 
-  /** The AI minutes, when written. */
+  /** The AI minutes, when written (those already written stand while they are being written again). */
   minutes(occId: string): Minutes | null {
-    const r = this.d.db.prepare(`SELECT json FROM meet_ai_minutes WHERE occ_id = ? AND state = 'done'`).get(occId) as { json: string } | undefined;
+    const r = this.d.db.prepare(`SELECT json FROM meet_ai_minutes WHERE occ_id = ? AND json IS NOT NULL AND state IN ('done', 'queued', 'running')`).get(occId) as { json: string } | undefined;
     if (!r) return null;
     try { return JSON.parse(r.json) as Minutes; } catch { return null; }
   }
 
-  /** A meeting ended (or its organiser asked again): write its minutes. */
-  queue(occId: string): void {
+  /** A meeting ended (or its organiser asked again): write its minutes. `fresh`: lines were deleted, so minutes written from them are not kept. */
+  queue(occId: string, fresh = false): void {
     const t = this.now();
     this.d.db.prepare(`INSERT INTO meet_ai_minutes (occ_id, state, queued_at) VALUES (?, 'queued', ?) ON CONFLICT(occ_id) DO UPDATE SET state = 'queued', error = NULL, queued_at = excluded.queued_at`).run(occId, t);
+    if (fresh) this.d.db.prepare('UPDATE meet_ai_minutes SET json = NULL WHERE occ_id = ?').run(occId);
     this.changed();
     this.running = this.running.then(() => this.run(occId)).catch((err: Error) => this.d.log('warn', 'AI minutes failed', { error: err.message })).finally(() => this.changed());
   }
@@ -87,6 +89,9 @@ export class MeetAi {
     const lines = this.d.lines(occId);
     const rules = this.d.ruleMinutes(occId);
     const fallback = async (why: string) => {
+      // written again and it failed: the model's earlier minutes (and the drafts from them) stand
+      const kept = this.d.db.prepare('SELECT 1 AS x FROM meet_ai_minutes WHERE occ_id = ? AND json IS NOT NULL').get(occId);
+      if (kept) { this.d.db.prepare(`UPDATE meet_ai_minutes SET state = 'done', error = ?, done_at = ? WHERE occ_id = ?`).run(why === 'off' ? null : why, this.now(), occId); return; }
       this.d.db.prepare(`UPDATE meet_ai_minutes SET state = ?, error = ?, done_at = ? WHERE occ_id = ?`).run(why === 'off' ? 'off' : 'failed', why === 'off' ? null : why, this.now(), occId);
       await this.d.written(occ, rules, lines, 'speech');
     };
@@ -124,7 +129,8 @@ export class MeetAi {
       if (m.empty) { await fallback('The model found nothing it could support from the transcript.'); tell('failed', 'The model found nothing it could support from the transcript.'); return; }
       this.d.db.prepare(`UPDATE meet_ai_minutes SET state = 'done', json = ?, done_at = ?, error = NULL WHERE occ_id = ?`).run(JSON.stringify(m), this.now(), occId);
       this.d.log('info', 'AI minutes written', { occ: occId, parts: parts.length, kept: m.ai?.checked, dropped: m.ai?.dropped });
-      await this.d.written(occ, m, lines, 'ai');
+      // the minutes are written and kept; trouble making drafts from them must not throw them away
+      try { await this.d.written(occ, m, lines, 'ai'); } catch (err) { this.d.log('warn', 'decision drafts not made from the minutes', { occ: occId, error: (err as Error).message.slice(0, 300) }); }
       tell('done');
     } catch (err) {
       tell('failed', (err as Error).message.slice(0, 300));

@@ -68,3 +68,12 @@ each a device) hold a meeting with recorded voices; the speech model in the pack
 chapters, heard action points, the office model's minutes, a recorded decision and Office memory follow; then a copy
 whose `resources/ort` is missing must say NOT WRITING and recover when it returns. Without `DEX_E2E_MODELS` the rules
 write the minutes. Run it before a release that touches speech, packaging or the model's process.
+
+`decisions-real` is minutes and decisions from start to end with the office language model for real: three meetings
+(agreed, turned down, left open; a later meeting that replaces the first decision; the model switched off), minutes
+asked for again, and someone who was in none of them. It needs the model files and llama-server, and more time than the
+runner's eight minutes on a PC without a graphics card:
+
+```
+DEX_E2E_MINUTES=40 DEX_E2E_MODELS="<folder with the hub's .gguf files>" DEX_LLAMA_SERVER="<llama-server.exe>" npm run e2e -- --isolated decisions-real
+```

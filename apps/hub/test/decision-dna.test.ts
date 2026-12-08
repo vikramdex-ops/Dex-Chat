@@ -92,3 +92,55 @@ test('decisions heard become drafts; recorded, they get DEC numbers and link acr
   const changed = await priya.request('dec.update', { id: rec2.id, implementation: 'in-progress' });
   assert.equal(changed.implementation, 'in-progress');
 });
+
+test('links: only to decisions the recorder may read; only a decision that stands replaces another', async () => {
+  const o = await office();
+  const { priya, ravi } = o;
+  const mine = await priya.request('conv.create', { kind: 'space', name: 'Priya only' });
+  const his = await ravi.request('conv.create', { kind: 'space', name: 'Ravi only' });
+  const a = await priya.request('dec.record', { convId: mine.id, statement: 'Cooling water headers are stainless steel 316L' }) as DecisionRecord;
+  // Ravi cannot read it, so he cannot link to it, let alone replace it
+  await assert.rejects(ravi.request('dec.get', { id: a.id }));
+  const r = await ravi.request('dec.record', { convId: his.id, statement: 'Cooling water headers are carbon steel', links: [{ id: a.id, kind: 'supersedes' }] }) as DecisionRecord;
+  assert.equal(r.links.length, 0);
+  assert.equal((await priya.request('dec.get', { id: a.id })).record.status, 'approved');
+  assert.equal((await priya.request('dec.get', { id: a.id })).record.links.length, 0);
+  // a proposal turned down is linked, and changes nothing
+  const no = await priya.request('dec.record', { convId: mine.id, statement: 'Cooling water headers in duplex steel', status: 'rejected', links: [{ id: a.ref, kind: 'supersedes' }] }) as DecisionRecord;
+  assert.equal(no.links.length, 1, 'linked by its number');
+  assert.equal(no.links[0].id, a.id, 'and kept by id');
+  assert.equal((await priya.request('dec.get', { id: a.id })).record.status, 'approved');
+  // one that stands replaces it, and the thread of the replaced one is told
+  const told: DecisionRecord[] = [];
+  priya.on('event', (name: string, d: unknown) => { if (name === 'dec.updated') told.push(d as DecisionRecord); });
+  const yes = await priya.request('dec.record', { convId: mine.id, statement: 'Cooling water headers are carbon steel with epoxy lining', links: [{ id: a.id, kind: 'supersedes' }] }) as DecisionRecord;
+  assert.equal((await priya.request('dec.get', { id: a.id })).record.status, 'superseded');
+  await new Promise((res) => setTimeout(res, 50));
+  assert.ok(told.some((x) => x.id === a.id && x.status === 'superseded'), 'the replaced decision is sent again');
+  // documents sent badly are dropped, not kept to break every reader
+  const d = await priya.request('dec.update', { id: yes.id, documents: [null, 7, { kind: 'ref', name: 'P&ID 12' }] as never }) as DecisionRecord;
+  assert.deepEqual(d.documents.map((x) => x.name), ['P&ID 12']);
+  await priya.request('graph.ask', { q: 'cooling water headers' });
+});
+
+test('minutes written again replace unanswered drafts; a deleted line leaves the record that quoted it', async () => {
+  const o = await office();
+  const { priya } = o;
+  const m = await meeting(o, 'Hydrotest', [
+    ['ravi', 'I propose we hydrotest the cooling water loop on the fifteenth.'],
+    ['priya', 'Agreed, we decided to hydrotest the cooling water loop on the fifteenth.'],
+  ], 10 * 60_000);
+  const occ = m.room.occurrenceId!;
+  const draft = m.recap.decisionDrafts!.find((x) => /hydrotest/i.test(x.statement))!;
+  assert.ok(draft.evidence.some((e) => e.lineId));
+  const rec = await priya.request('dec.record', { draftId: draft.id, statement: draft.statement }) as DecisionRecord;
+  assert.ok(rec.evidence.length > 0);
+  const before = (await priya.request('dec.drafts', { occurrenceId: occ })).drafts.length;
+  // every line goes: the minutes are written again, nothing is drafted twice, and the quotes leave the record
+  const lines = (await priya.request('meet.transcript', { occurrenceId: occ })).lines;
+  await priya.request('meet.transcript.delete', { occurrenceId: occ, ids: lines.map((l: { id: string }) => l.id) });
+  await new Promise((res) => setTimeout(res, 300));
+  assert.equal((await priya.request('dec.get', { id: rec.id })).record.evidence.length, 0);
+  assert.ok((await priya.request('dec.drafts', { occurrenceId: occ })).drafts.length <= before);
+  assert.equal((await priya.request('dec.get', { id: rec.id })).record.statement, rec.statement, 'the decision itself stays');
+});

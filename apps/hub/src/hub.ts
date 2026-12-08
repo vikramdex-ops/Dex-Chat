@@ -741,7 +741,7 @@ export class Hub {
       judge: async (a, b) => {
         if (this.policies.get().aiMinutes === false || !this.llm.available()) return 'related';
         const r = await this.llm.json<{ relation: 'same-subject' | 'supersedes' | 'conflicts' | 'unrelated' }>([
-          { role: 'system', content: 'You compare two decisions of an engineering office. Answer how the NEW one relates to the EARLIER one: "supersedes" if it replaces or changes it, "conflicts" if both cannot be true, "same-subject" if it is about the same thing without changing it, "unrelated" otherwise.' },
+          { role: 'system', content: 'You compare two decisions of an engineering office. The NEW one was made after the EARLIER one. Answer how the NEW one relates to the EARLIER one: "supersedes" if it replaces or changes it (it now chooses something different on the same point, so the earlier one no longer holds); "conflicts" only if it contradicts the earlier one on a different point without replacing it; "same-subject" if it is about the same thing without changing it; "unrelated" otherwise.' },
           { role: 'user', content: `EARLIER: ${b}\nNEW: ${a}` },
         ], { type: 'object', properties: { relation: { type: 'string', enum: ['same-subject', 'supersedes', 'conflicts', 'unrelated'] } }, required: ['relation'], additionalProperties: false }, { maxTokens: 30, timeoutMs: 120_000 });
         return r.relation === 'same-subject' ? 'related' : r.relation;
@@ -794,7 +794,7 @@ export class Hub {
     this.meetThreads.onEnded = (occId) => this.meetAi.queue(occId);
     this.meetAi.onChange = () => this.llm.onStatus?.(this.llm.status());
     this.transcripts.onSaved = (roomId, line) => this.rooms.caption(roomId, line);
-    this.transcripts.onLinesDeleted = (occId) => { if (this.meetThreads.occurrence(occId)?.state === 'ended') this.meetAi.queue(occId); };
+    this.transcripts.onLinesDeleted = (occId, ids) => { this.dna.forgetLines(occId, ids); if (this.meetThreads.occurrence(occId)?.state === 'ended') this.meetAi.queue(occId, true); };
     this.meetings.occurrenceOf = (roomId) => this.meetThreads.occurrenceOf(roomId);
     this.nib.onMeetingItem = (itemId, status, by) => this.meetThreads.nibChanged(itemId, status, by);
     { const prev = this.files.extraRead; this.files.extraRead = (userId, fileId) => prev(userId, fileId) || this.meetThreads.mayReadFile(userId, fileId); }
@@ -2151,7 +2151,8 @@ export class Hub {
                 const t = this.transcripts.forRecap(me, r.occurrence);
                 const ai = this.meetAi.minutes(r.occurrence.id);
                 const dna = this.dna.forRecap(me, r.occurrence.id);
-                return { ...r, ...t, minutes: ai ?? t.minutes, minutesRules: ai ? t.minutes : undefined, aiState: ai ? 'done' : this.meetAi.state(r.occurrence.id).state, aiError: ai ? null : this.meetAi.state(r.occurrence.id).error, decisionRecords: dna.records, decisionDrafts: dna.drafts };
+                const st = this.meetAi.state(r.occurrence.id);
+                return { ...r, ...t, minutes: ai ?? t.minutes, minutesRules: ai ? t.minutes : undefined, aiState: st.state === 'queued' || st.state === 'running' ? st.state : ai ? 'done' : st.state, aiError: ai ? null : st.error, decisionRecords: dna.records, decisionDrafts: dna.drafts };
               }
               case 'meet.transcript': return this.transcripts.page(me, d);
               case 'meet.transcript.delete': return { deleted: this.transcripts.deleteLines(me, d) };

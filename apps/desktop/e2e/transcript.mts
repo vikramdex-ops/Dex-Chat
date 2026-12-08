@@ -39,7 +39,7 @@ try {
   await a.page.locator('section', { hasText: 'Speech model' }).first().scrollIntoViewIfNeeded();
   await shot(a.page, '01-preferences-speech');
   await a.page.locator('section', { hasText: 'Speech model' }).getByRole('button', { name: /Moonshine Base/ }).click();
-  await a.page.locator('.speech-models').waitFor();
+  await a.page.locator('.smc').waitFor();
   await shot(a.page, '02-model-chooser');
   await a.page.getByRole('button', { name: /more models/ }).click();
   await sleep(300);

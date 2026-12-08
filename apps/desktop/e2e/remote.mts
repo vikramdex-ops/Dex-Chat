@@ -8,7 +8,7 @@ import { createIdentity } from '../../../packages/core/src/index.ts';
 import { HubClient } from '../../../packages/core/src/hub-client.ts';
 import { setupCode } from '../../../packages/core/src/remote.ts';
 import { Hub } from '../../../apps/hub/src/hub.ts';
-import { OUT, shot, sleep } from './harness.mts';
+import { OUT, shot, sleep, killTree } from './harness.mts';
 import { fileURLToPath as rootPath } from 'node:url';
 import { createRequire } from 'node:module';
 const ROOT = rootPath(new URL('../../../', import.meta.url));
@@ -18,7 +18,7 @@ const free = async () => { const s = net.createServer(); await new Promise<void>
 // the gateway Worker in Cloudflare's local runtime
 const gwPort = await free();
 const gwRoot = path.join(ROOT, 'apps/gateway');
-const gw = spawn(path.join(ROOT, 'node_modules', '.bin', process.platform === 'win32' ? 'wrangler.cmd' : 'wrangler'), ['dev', '--ip', '127.0.0.1', '--port', String(gwPort), '--show-interactive-dev-session=false'], { cwd: gwRoot, detached: true, env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+const gw = spawn(process.execPath, [path.join(ROOT, 'node_modules', 'wrangler', 'bin', 'wrangler.js'), 'dev', '--ip', '127.0.0.1', '--port', String(gwPort), '--show-interactive-dev-session=false'], { cwd: gwRoot, detached: true, env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
 await new Promise<void>((res) => { const on = (b: Buffer) => { if (/Ready on/.test(b.toString())) res(); }; gw.stdout!.on('data', on); gw.stderr!.on('data', on); });
 gw.stdout!.resume(); gw.stderr!.resume();
 const gwUrl = `http://127.0.0.1:${gwPort}`;
@@ -123,5 +123,5 @@ try {
   console.log('REMOTE E2E PASSED');
 } catch (e) { await shot(page, 'remote-FAIL'); throw e; } finally {
   await app.close(); owner.disconnect(); await hub.stop();
-  try { process.kill(-gw.pid!, 'SIGKILL'); } catch { /* gone */ }
+  killTree(gw.pid);
 }

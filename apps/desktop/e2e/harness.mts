@@ -3,6 +3,7 @@
 import pw from 'playwright-core';
 const electron = pw._electron;
 import fs from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { createIdentity } from '../../../packages/core/src/index.ts';
 import { HubClient } from '../../../packages/core/src/hub-client.ts';
@@ -68,6 +69,11 @@ export async function launch(username: string, displayName: string, opts: { widt
 
 export const shot = (page: any, name: string) => page.screenshot({ path: path.join(OUT, `${name}.png`) });
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** End a program started with `detached: true` and everything it started (the gateway's wrangler starts workerd). Windows has no process groups to signal. */
+export function killTree(pid: number | undefined, signal: NodeJS.Signals = 'SIGKILL'): void {
+  if (!pid) return;
+  try { if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore' }); else process.kill(-pid, signal); } catch { /* gone */ }
+}
 
 /** A screenshot in the light theme and one in the dark theme. */
 export async function both(page: any, name: string) {

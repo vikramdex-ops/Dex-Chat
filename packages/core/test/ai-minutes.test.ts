@@ -95,3 +95,20 @@ test('AI minutes: a "no" about one thing does not unsettle another decision, or 
   assert.equal(st['Keep the fire'], 'approved', 'her own "No, … let us keep" approves her proposal');
   assert.equal(st['Put the fire'], 'deferred', 'the north rack was turned down: never shown as approved');
 });
+
+test('AI minutes: a ruling that begins with "No" stands as its own decision; the proposal it turns down does not pass as agreed', () => {
+  const talk: Array<[string, string]> = [
+    ['Ravi Kumar', 'I propose we change the cooling water headers to stainless steel.'],
+    ['Priya Raman', 'Agreed. We will use stainless steel for the cooling water headers.'],
+    ['Ravi Kumar', 'I suggest we outsource the stress analysis of these lines to the consultant.'],
+    ['Priya Raman', 'No, we are not going to outsource it. The stress analysis stays in house.'],
+    ['Ravi Kumar', 'Understood, it stays with our team.'],
+  ];
+  const ls: AiLine[] = talk.map(([speaker, text], i) => ({ n: i + 1, at: t0 + i * 9000, speaker, userId: speaker, text }));
+  const ctx = { lines: ls, people: [{ id: 'p', name: 'Priya Raman' }, { id: 'r', name: 'Ravi Kumar' }], today: '2026-12-02' };
+  const base = { overview: 'x', summary: [], topics: [], actions: [], open_questions: [] };
+  const ruling = checkAiDraft([{ ...base, decisions: [{ decision: 'Stress analysis to remain in-house and not outsourced', status: 'approved', proposed_by: 'Ravi Kumar', approved_by: 'Priya Raman', line: 4 }] }], ctx, meta);
+  assert.equal(ruling.decisions[0].status, 'approved', 'her "No" is the ruling, not a no to it');
+  const proposal = checkAiDraft([{ ...base, decisions: [{ decision: 'Outsource the stress analysis to the consultant', status: 'approved', proposed_by: 'Ravi Kumar', approved_by: 'Priya Raman', line: 4 }] }], ctx, meta);
+  assert.equal(proposal.decisions[0].status, 'deferred', 'what she said no to is never shown as agreed');
+});
