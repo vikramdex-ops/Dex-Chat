@@ -6,7 +6,7 @@
 // Two apps in a voice call. Checked in the DOM; one screenshot of the other person's screen.
 import assert from 'node:assert/strict';
 import zlib from 'node:zlib';
-import { startOffice, launch, shot, sleep } from './harness.mts';
+import { startOffice, launch, shot, sleep, voices } from './harness.mts';
 
 /** A small plain PNG (64 × 36, one colour), made here so the test needs no picture file. */
 function png(r: number, g: number, b: number): Buffer {
@@ -20,7 +20,8 @@ function png(r: number, g: number, b: number): Buffer {
 }
 
 const { owner, hub } = await startOffice('tilebg');
-const a = await launch('priya', 'Priya Raman');
+// Priya's microphone plays a steady tone for 3.5 s of every 8 (the stock fake microphone's short beep is often missed)
+const a = await launch('priya', 'Priya Raman', { audio: voices().a });
 const b = await launch('ravi', 'Ravi Kumar');
 try {
   const users = (await owner.request('directory.list')).users;
@@ -107,7 +108,6 @@ try {
   await until(b.page, 'blueprint', "on Ravi's screen, camera off again");
 
   // the speaker: a highlighter stroke over the name (no revision cloud round the tile), on a plain tile and on a background.
-  // The fake microphones beep, so Priya's tile on Ravi's screen is "speaking" on and off.
   const stroke = () => b.page.evaluate(async (dev) => {
     for (let i = 0; i < 1200; i++) {
       const t = document.querySelector<HTMLElement>(`.room-tile[data-device="${dev}"]`);
