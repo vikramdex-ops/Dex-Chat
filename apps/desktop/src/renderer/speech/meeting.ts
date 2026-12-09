@@ -87,7 +87,7 @@ export function useMeetingTranscript(meDevice: string, users: Map<string, Public
     chain.current = chain.current.then(async () => {
       const names = [...usersRef.current.values()].filter((u) => u.role !== 'bot').map((u) => u.displayName);
       setScribe({ busy: scribe.busy + 1 });
-      const text = await transcribe(s, await vocabulary(names)).catch(() => '');
+      const text = await transcribe(s, await vocabulary(names), true).catch(() => '');
       if (text) queue.current.push({ ...(dev === meDevice ? {} : { deviceId: dev }), at: s.at, endAt: s.endAt, text });
       setScribe({ busy: Math.max(0, scribe.busy - 1), ...(text ? { lines: scribe.lines + 1, last: text } : {}) });
     });

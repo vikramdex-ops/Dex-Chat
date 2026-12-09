@@ -112,3 +112,28 @@ test('AI minutes: a ruling that begins with "No" stands as its own decision; the
   const proposal = checkAiDraft([{ ...base, decisions: [{ decision: 'Outsource the stress analysis to the consultant', status: 'approved', proposed_by: 'Ravi Kumar', approved_by: 'Priya Raman', line: 4 }] }], ctx, meta);
   assert.equal(proposal.decisions[0].status, 'deferred', 'what she said no to is never shown as agreed');
 });
+
+test('AI minutes: work given to one person with a date is an action point, even when the model calls it a decision', () => {
+  const said2: Array<[string, string]> = [
+    ['Sanjay Patil', 'I propose we move the pump skid two metres north to clear the pipe rack.'],
+    ['Leela Iyer', 'Agreed, it is decided, we will move the pump skid two metres north.'],
+    ['Leela Iyer', 'Karthik will update the layout drawing by Friday.'],
+    ['Sanjay Patil', 'We will freeze the layout by Friday, agreed.'],
+  ];
+  const ls: AiLine[] = said2.map(([speaker, text], i) => ({ n: i + 1, at: t0 + i * 30_000, speaker, userId: `u${i}`, text }));
+  const draft: AiDraft = {
+    overview: '', summary: [], topics: [], open_questions: [],
+    decisions: [
+      { decision: 'Move the pump skid two metres north', status: 'approved', proposed_by: 'Sanjay Patil', approved_by: 'Leela Iyer', line: 2 },
+      { decision: 'Update the layout drawing by Friday', status: 'approved', proposed_by: 'Leela Iyer', approved_by: null, line: 3 },
+      { decision: 'Freeze the layout by Friday', status: 'approved', proposed_by: 'Sanjay Patil', approved_by: null, line: 4 },
+    ],
+    actions: [],
+  };
+  const m = checkAiDraft([draft], { lines: ls, people, today: '2026-12-02' }, meta);
+  assert.deepEqual(m.decisions.map((d) => d.text), ['Move the pump skid two metres north', 'Freeze the layout by Friday']);
+  assert.equal(m.actions.length, 1);
+  assert.equal(m.actions[0].task, 'Update the layout drawing by Friday');
+  assert.equal(m.actions[0].owner, 'Karthik R');
+  assert.equal(m.actions[0].due, '2026-12-04');
+});

@@ -118,3 +118,18 @@ test('captions: only a device that turned them on gets the lines as they are wri
   assert.equal(priyaGot, 0, 'captions off: nothing arrives');
   await ravi.request('room.captions', { roomId: room.id, on: false });
 });
+
+test('a short action point heard twice is suggested once', async () => {
+  const { priya, ravi } = await office();
+  const start = Date.now() + 10 * 60_000;
+  const ev = await priya.request('cal.create', { title: 'Twice', startAt: start, endAt: start + HOUR, attendees: [me(ravi)], online: true }) as CalEvent;
+  const m = await priya.request('meet.event', { eventId: ev.id }) as MeetingInfo;
+  const room = (await priya.request('meet.join', { id: m.id }) as { room: RoomInfo }).room;
+  await ravi.request('meet.join', { id: m.id });
+  await ravi.request('room.media', { roomId: room.id, muted: false, camera: false, screen: false, stt: true });
+  const t = Date.now() - 30_000;
+  await ravi.request('room.heard', { roomId: room.id, lines: [{ at: t, endAt: t + 2000, text: 'I am going to get up tomorrow.' }] });
+  await ravi.request('room.heard', { roomId: room.id, lines: [{ at: t + 9000, endAt: t + 11000, text: 'I am going to get up tomorrow.' }] });
+  const { suggestions } = await priya.request('meet.suggestions', { occurrenceId: room.occurrenceId! });
+  assert.equal(suggestions.length, 1, JSON.stringify(suggestions.map((s) => s.task)));
+});

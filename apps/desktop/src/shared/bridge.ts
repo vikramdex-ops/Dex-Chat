@@ -364,7 +364,8 @@ export interface DexBridge {
     remove(id: string): Promise<import('./speech-models.ts').SpeechState>;
     setWords(vocabulary: string[] | null, language: string | null): Promise<import('./speech-models.ts').SpeechState>;
     /** Text for 16 kHz mono speech (0.1 to 120 s). */
-    transcribe(pcm: Float32Array): Promise<string>;
+    /** `sure`: for a meeting's record, a line the model was not sure of comes back empty. */
+    transcribe(pcm: Float32Array, sure?: boolean): Promise<string>;
   };
   /** The IT Support service on this PC (Windows): elevated control for IT, installed by an administrator. */
   supportService?: {
