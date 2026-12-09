@@ -188,6 +188,8 @@ export interface GuestSeat {
   position?: string;
   /** Their shared screen can be controlled (a whole screen, from a PC that allows it): a guest may ask. */
   controllable?: boolean;
+  /** The office background they chose, drawn on their tile while their camera is off (their own picture is not sent to a browser). */
+  backdrop?: 'drafting' | 'blueprint' | 'studio';
 }
 export interface GuestRoomView {
   roomId: string; meetingId: string; title: string; startedAt: number; seats: GuestSeat[]; locked: boolean; breakout: string | null; returningAt: number | null; note: { text: string; at: number } | null;

@@ -403,6 +403,7 @@ export class MeetGuests {
         host: p.userId === r.hostId || (r.coHosts ?? []).includes(p.userId), guest: isWebGuest(p.userId), hand: hands.get(p.deviceId) ?? 0,
         ...(positionOf(p.userId) ? { position: positionOf(p.userId) } : {}),
         ...(p.screen && !presenterRefusal(p) && r.meetingKind !== 'webinar' ? { controllable: true } : {}),
+        ...(p.backdrop && p.backdrop !== 'custom' ? { backdrop: p.backdrop } : {}),
       })),
       control: c ? { presenterDevice: c.presenterDevice, controllerDevice: c.controllerDevice, controllerName: nameOf(c.controllerId) } : null,
       breakout: r.breakoutName ?? null,
