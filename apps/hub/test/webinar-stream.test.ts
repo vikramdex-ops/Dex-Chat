@@ -34,10 +34,16 @@ test('stream addresses and keys, and ffmpeg\'s progress lines as health', () => 
   assert.equal(parseProgress('progress=end\n').end, true);
 });
 
-/** A WebM recording like the stage's (VP8 and Opus), made by ffmpeg from a test pattern and a tone. */
-const stageRecording = (bin: string) => new Promise<Buffer>((resolve, reject) => {
+/**
+ * A WebM recording like the stage's (VP8 and Opus), made by ffmpeg from a test pattern and a tone.
+ * Made once for the file: with every test file running at once the encode can take over half a
+ * minute, so it has two minutes.
+ */
+let recording: Promise<Buffer> | null = null;
+const stageRecording = (bin: string) => (recording ??= makeRecording(bin));
+const makeRecording = (bin: string) => new Promise<Buffer>((resolve, reject) => {
   execFile(bin, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=size=640x360:rate=30', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000', '-t', '4',
-    '-c:v', 'libvpx', '-deadline', 'realtime', '-b:v', '800k', '-c:a', 'libopus', '-f', 'webm', 'pipe:1'], { encoding: 'buffer', maxBuffer: 64 * 1024 * 1024, timeout: 30_000 }, (err, out) => (err ? reject(err) : resolve(out)));
+    '-c:v', 'libvpx', '-deadline', 'realtime', '-b:v', '800k', '-c:a', 'libopus', '-f', 'webm', 'pipe:1'], { encoding: 'buffer', maxBuffer: 64 * 1024 * 1024, timeout: 120_000 }, (err, out) => (err ? reject(err) : resolve(out)));
 });
 
 const free = async () => { const s = net.createServer(); await new Promise<void>((r) => s.listen(0, '127.0.0.1', () => r())); const port = (s.address() as net.AddressInfo).port; await new Promise<void>((r) => s.close(() => r())); return port; };
@@ -59,6 +65,8 @@ test('a stream reaches a local RTMP listener: frames arrive, health is reported,
   await new Promise((r) => setTimeout(r, 1500));
   const seen: StreamStatus[] = [];
   const stream = new LiveStream(ff, streamTarget(`rtmp://127.0.0.1:${port}/live`, key), key, (s) => seen.push(s), 1200);
+  // whatever fails below, no ffmpeg is left running: one left waiting for input keeps the test run open
+  t.after(() => stream.stop());
   const PIECE = 48 * 1024;
   // the listener may take a moment to be ready on a busy machine: start again while it refuses
   let started = false;
@@ -105,9 +113,12 @@ test('a stream to an address nobody listens on fails with a message, without the
   const key = 'another-secret-key';
   const seen: StreamStatus[] = [];
   const stream = new LiveStream(ff, streamTarget(`rtmp://127.0.0.1:${port}/live`, key), key, (s) => seen.push(s));
+  // the recording first: an ffmpeg started before it, and left when making it fails, waits for input for ever
+  const webm = await stageRecording(ff.path);
+  t.after(() => stream.stop());
   stream.start();
-  stream.write(await stageRecording(ff.path));
-  const end = Date.now() + 15_000;
+  stream.write(webm);
+  const end = Date.now() + 30_000;
   while (!seen.some((s) => s.state === 'failed') && Date.now() < end) await new Promise((r) => setTimeout(r, 100));
   const failed = seen.find((s) => s.state === 'failed');
   assert.ok(failed, 'it fails');
