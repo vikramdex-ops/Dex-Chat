@@ -12,6 +12,7 @@ import { myDrives } from '../chat/sharepaths.ts';
 import { Dialog, Icon, useToast } from '../ui.tsx';
 import { addConversation, sendMessage, useChat } from '../chat/store.ts';
 import { ConvTile, convTitle } from '../chat/Switchboard.tsx';
+import { kindLabel } from '../chat/spaceKind.ts';
 import { formatSize } from '../chat/files.tsx';
 
 // the link is read in @dex/core (share.ts), where it is tested
@@ -162,7 +163,7 @@ export function ShareDialog({ req, session, onDone }: { req: ShareRequest; sessi
             {list.map(({ c, title }) => (
               <button key={c.id} className="picker-row" onClick={() => setTarget(c.id)}>
                 <ConvTile c={c} users={users} meId={meId} online={new Set(session.online)} size="sm" />
-                <span className="sb-main"><span className="sb-name">{title}</span><span className="sb-preview">{c.kind === 'space' ? 'Space' : 'Direct'}</span></span>
+                <span className="sb-main"><span className="sb-name">{title}</span><span className="sb-preview">{kindLabel(c) ?? 'Direct'}</span></span>
               </button>
             ))}
           </div>

@@ -5,13 +5,16 @@ import type { Conversation, PublicUser, Session } from '@dex/core';
 import type { AppState } from '../../shared/bridge.ts';
 import { Dialog, Icon, Segmented, Toggle, useToast } from '../ui.tsx';
 import { Pane, PeoplePicker } from './Pane.tsx';
-import { Switchboard } from './Switchboard.tsx';
+import { ConvTile, Switchboard } from './Switchboard.tsx';
 import type { Chip } from './Switchboard.tsx';
+import { jobCodeIn, kindLabel } from './spaceKind.ts';
 import { addConversation, useChat } from './store.ts';
 import { CONV_DRAG, closePane, focusPane, openBeside, openInPane, prunePanes, usePanes } from './panes.ts';
 import { RefHost } from './refs.tsx';
 
 const FOLD_KEY = 'dex-sb-open';
+/** A Space's tile draws without anyone's name (Find Spaces has no people to hand it). */
+const NO_USERS = new Map<string, PublicUser>();
 
 export function ChatView({ chip, setChip, state, session }: {
   chip: Chip;
@@ -107,6 +110,7 @@ function NewConversation({ kind, users, online, onClose, onCreated }: {
   const [topic, setTopic] = useState('');
   const [priv, setPriv] = useState(false);
   const [step, setStep] = useState<'details' | 'people'>('details');
+  const code = jobCodeIn(name, topic);
 
   const create = async (members: string[]) => {
     try {
@@ -132,7 +136,13 @@ function NewConversation({ kind, users, online, onClose, onCreated }: {
       {mode === 'space' && step === 'details' && (
         <form style={{ display: 'grid', gap: 14, width: '100%' }} onSubmit={(e) => { e.preventDefault(); if (name.trim()) setStep('people'); }}>
           <div className="field"><label htmlFor="sp-name">Name</label>
-            <input id="sp-name" className="input" autoFocus maxLength={60} placeholder="e.g. Piping P-12513" value={name} onChange={(e) => setName(e.target.value)} /></div>
+            <input id="sp-name" className="input" autoFocus maxLength={60} placeholder="e.g. Piping P-12513" aria-describedby="sp-kind-hint" value={name} onChange={(e) => setName(e.target.value)} />
+            {/* which kind of Space this will be, from the same rule the Switchboard uses (spaceKind.ts) */}
+            <p id="sp-kind-hint" className="faint" style={{ fontSize: 12.5, margin: '4px 0 0' }} aria-live="polite">
+              {code
+                ? `Project group for ${code}: it will appear under Spaces › Project groups and in the Projects tab.`
+                : 'Group: it will appear under Spaces › Groups. Put a job number in the name, such as P-12513, to make it a project group.'}
+            </p></div>
           <div className="field"><label htmlFor="sp-topic">What is it for? (optional)</label>
             <input id="sp-topic" className="input" maxLength={240} placeholder="Isometrics, MTOs and site queries" value={topic} onChange={(e) => setTopic(e.target.value)} /></div>
           <div className="setting" style={{ padding: '10px 12px' }}>
@@ -168,7 +178,8 @@ function BrowseSpaces({ onClose, onJoined }: { onClose: () => void; onJoined: (c
         {list?.length === 0 && <div className="empty"><Icon name="grid" size={28} /><span>You are already in every open Space.</span></div>}
         {list?.map((c) => (
           <div key={c.id} className="setting">
-            <div className="txt"><div style={{ fontWeight: 600 }}>{c.name}</div><div className="faint">{c.topic ?? `${c.members.length} members`}</div></div>
+            <ConvTile c={c} users={NO_USERS} meId="" size="sm" />
+            <div className="txt"><div style={{ fontWeight: 600 }}><span className="kind-chip">{kindLabel(c)}</span>{c.name}</div><div className="faint">{c.topic ?? `${c.members.length} members`}</div></div>
             <button className="btn primary" onClick={() => void window.dex.request('conv.join', { convId: c.id }).then(onJoined).catch((e: Error) => toast(e.message, true))}>Join</button>
           </div>
         ))}

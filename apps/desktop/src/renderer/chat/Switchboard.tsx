@@ -15,6 +15,8 @@ import { CLOSE, LUNCH, endOfToday, hm, nextMonday, todayAt } from './officeTime.
 import { LoungeSection } from '../lounges/Lounges.tsx';
 import { RefDropRow } from './refs.tsx';
 import { useProgressive } from '../progressive.ts';
+import { jobCode, kindLabel, kindTag, meetingSort, spaceKind } from './spaceKind.ts';
+import type { SpaceKind } from './spaceKind.ts';
 
 export type Chip = 'all' | 'people' | 'spaces' | 'projects';
 export const CHIPS: Array<{ id: Chip; label: string; icon: IconName }> = [
@@ -24,9 +26,12 @@ export const CHIPS: Array<{ id: Chip; label: string; icon: IconName }> = [
   { id: 'projects', label: 'Projects', icon: 'drawing' },
 ];
 
-/** A Space named after a job: a job number such as P-12, P-12513 or J4410 in its name or topic. */
+/**
+ * In the Projects lens: a Space with a job number such as P-12, P-12513 or J4410 (a project group,
+ * or a meeting's chat with the job number in its name). See spaceKind.ts.
+ */
 export function isProject(c: Conversation): boolean {
-  return c.kind === 'space' && /\b[A-Z]{1,3}-?\d{2,6}\b/.test(`${c.name ?? ''} ${c.topic ?? ''}`);
+  return c.kind === 'space' && !!jobCode(c);
 }
 
 const inChip = (c: Conversation, chip: Chip) =>
@@ -42,9 +47,21 @@ export function convTitle(c: Conversation, users: Map<string, PublicUser>, meId:
 
 export function ConvTile({ c, users, meId, size }: { c: Conversation; users: Map<string, PublicUser>; meId: string; online?: Set<string>; size?: 'sm' | 'lg' }) {
   if (c.kind === 'space') {
+    const kind = spaceKind(c);
+    // a meeting's chat: no letter, an outlined tile with the camera (a microphone for a webinar's backstage)
+    if (kind === 'meeting') {
+      const back = meetingSort(c) === 'backstage';
+      return (
+        <span className={`avatar meet-tile${back ? ' backstage' : ''}${size ? ` ${size}` : ''}`} aria-hidden="true" translate="no">
+          <Icon name={back ? 'mic' : 'video'} size={18} />
+        </span>
+      );
+    }
+    // a group: the hatched letter square; a project group: the same, cut as a drawing sheet with its corner folded
     return (
-      <span className={`avatar space-tile${size ? ` ${size}` : ''}`} style={{ background: colorFor(c.id) }} aria-hidden="true" translate="no">
+      <span className={`avatar space-tile${kind === 'project' ? ' project-tile' : ''}${size ? ` ${size}` : ''}`} style={{ background: colorFor(c.id) }} aria-hidden="true" translate="no">
         {initials(c.name ?? 'S').slice(0, 1)}
+        {kind === 'project' && <i className="tile-badge"><Icon name="drawing" size={12} /></i>}
       </span>
     );
   }
@@ -115,6 +132,8 @@ function startResize(e: React.PointerEvent<HTMLDivElement>): void {
 }
 
 type Sort = 'recent' | 'unread' | 'name';
+const KIND_TITLES: Record<SpaceKind, string> = { group: 'Groups', project: 'Project groups', meeting: 'Meeting chats' };
+const SHUT_KEY = 'dex-sb-shut-kinds';
 
 export function Switchboard({ chip, setChip, users, meId, folded, setFolded, onNew, onBrowse }: {
   chip: Chip;
@@ -170,33 +189,37 @@ export function Switchboard({ chip, setChip, users, meId, folded, setFolded, onN
     return others.length === 1 && users.get(others[0])?.role === 'bot' ? others[0] : null;
   }, [users, meId]);
   const live = all.filter((c) => !c.archived);
-  // kept on top first, then each person's own drawers, then projects, Spaces and people
+  // kept on top first, then each person's own drawers, then each kind of Space, people and bots
   const groups = useMemo(() => {
     const top = live.filter((c) => c.pinnedAt).sort((a, b) => (a.pinnedAt ?? 0) - (b.pinnedAt ?? 0));
     const drawers = new Map<string, Conversation[]>();
     for (const c of live) if (!c.pinnedAt && c.section) drawers.set(c.section, [...(drawers.get(c.section) ?? []), c]);
     const rest = live.filter((c) => !c.pinnedAt && !c.section);
-    const out: Array<{ title: string; items: Conversation[]; drawer?: boolean; bots?: boolean }> = [];
+    const out: Array<{ title: string; items: Conversation[]; drawer?: boolean; bots?: boolean; kind?: SpaceKind }> = [];
     if (top.length) out.push({ title: 'Kept on top', items: top });
     for (const [title, items] of [...drawers].sort((a, b) => a[0].localeCompare(b[0]))) out.push({ title, items, drawer: true });
-    if (chip === 'all') {
-      const projects = rest.filter(isProject);
-      const spaces = rest.filter((c) => c.kind === 'space' && !isProject(c));
-      const people = rest.filter((c) => c.kind === 'direct' && !botPeer(c));
-      const bots = rest.filter((c) => c.kind === 'direct' && botPeer(c));
-      if (projects.length) out.push({ title: 'Projects', items: projects });
-      if (spaces.length) out.push({ title: 'Spaces', items: spaces });
-      if (people.length) out.push({ title: 'People', items: people });
-      // bots are not people: their conversations sit under a heading of their own
-      if (bots.length) out.push({ title: 'Bots and services', items: bots, bots: true });
-    } else if (chip === 'people') {
-      const people = rest.filter((c) => !botPeer(c));
-      const bots = rest.filter((c) => botPeer(c));
-      if (people.length) out.push({ title: 'People', items: people });
-      if (bots.length) out.push({ title: 'Bots and services', items: bots, bots: true });
-    } else if (rest.length) out.push({ title: CHIPS.find((x) => x.id === chip)!.label, items: rest });
+    // the Spaces of one kind, under a heading that folds (the Office stays first among the groups)
+    const kind = (k: SpaceKind) => {
+      const items = rest.filter((c) => spaceKind(c) === k);
+      if (items.length) out.push({ title: KIND_TITLES[k], items, kind: k });
+    };
+    const people = () => { const items = rest.filter((c) => c.kind === 'direct' && !botPeer(c)); if (items.length) out.push({ title: 'People', items }); };
+    // bots are not people: their conversations sit under a heading of their own
+    const bots = () => { const items = rest.filter((c) => c.kind === 'direct' && botPeer(c)); if (items.length) out.push({ title: 'Bots and services', items, bots: true }); };
+    if (chip === 'all') { kind('group'); kind('project'); people(); kind('meeting'); bots(); }
+    else if (chip === 'people') { people(); bots(); }
+    else if (chip === 'spaces') { kind('group'); kind('project'); kind('meeting'); }
+    else { kind('project'); kind('meeting'); }
     return out;
   }, [live, chip, botPeer]);
+  // which kind headings are folded (kept on this device); typing a filter, or the folded strip, shows them all
+  const [shut, setShut] = useState<Set<SpaceKind>>(() => { try { return new Set(JSON.parse(localStorage.getItem(SHUT_KEY) ?? '[]') as SpaceKind[]); } catch { return new Set(); } });
+  const toggleShut = (k: SpaceKind) => setShut((was) => {
+    const next = new Set(was);
+    if (!next.delete(k)) next.add(k);
+    try { localStorage.setItem(SHUT_KEY, JSON.stringify([...next])); } catch { /* storage off */ }
+    return next;
+  });
   const myDrawers = useMemo(() => [...new Set([...conversations.values()].map((c) => c.section).filter((x): x is string => !!x))].sort(), [conversations]);
   const chipAttention = useMemo(() => {
     const out: Record<Chip, boolean> = { all: false, people: false, spaces: false, projects: false };
@@ -261,23 +284,34 @@ export function Switchboard({ chip, setChip, users, meId, folded, setFolded, onN
         {!ready && <div className="sb-empty"><span className="spinner" /></div>}
         {ready && live.length === 0 && !folded && (
           <div className="sb-empty">
-            <span>{filter ? 'Nothing matches.' : only === 'unread' ? 'Nothing unread.' : chip === 'spaces' ? 'No Spaces yet.' : chip === 'projects' ? 'No project Spaces yet. Name a Space after its job number, such as P-12513.' : chip === 'people' ? 'No Direct conversations yet.' : 'Nothing here yet.'}</span>
+            <span>{filter ? 'Nothing matches.' : only === 'unread' ? 'Nothing unread.' : chip === 'spaces' ? 'No Spaces yet.' : chip === 'projects' ? 'No project groups yet. Put a job number in a Space’s name, such as P-12513, to make it a project group.' : chip === 'people' ? 'No Direct conversations yet.' : 'Nothing here yet.'}</span>
             {filter && <button className="btn" onClick={() => setFilter('')}>Clear the filter</button>}
             {!filter && only === 'unread' && <button className="btn" onClick={() => setOnly('all')}>Show all</button>}
             {!filter && only !== 'unread' && onNew && chip !== 'projects' && <button className="btn" onClick={onNew}><Icon name="plus" size={15} />{chip === 'spaces' ? 'Create a Space' : 'Write to someone'}</button>}
           </div>
         )}
         {(chip === 'all' || chip === 'people') && !query.trim() && <NibRow folded={!!folded} focusId={focusId} />}
-        {groups.map((g) => (
-          <div key={`${g.drawer ? 'd:' : ''}${g.title}`} className={`sb-group${g.drawer ? ' sb-drawer' : ''}`}>
-            {g.drawer
-              ? <div className="sb-group-title label" title="Your drawer: a group of your own. Only you see it. Change it from a conversation's arrow."><Icon name="drawer" size={11} /><span translate="no">{g.title}</span><span className="sb-drawer-tag mono">DRAWER</span></div>
-              : g.bots
-                ? <div className="sb-group-title label sb-bots-title" title="Automated accounts: office bots, integrations and bots people made. Not people."><Icon name="bot" size={12} /><span>{g.title}</span></div>
-                : <div className="sb-group-title label">{g.title}</div>}
-            <Rows items={g.items} row={row} />
-          </div>
-        ))}
+        {groups.map((g) => {
+          const open = !g.kind || folded || !!query.trim() || !shut.has(g.kind);
+          const unread = g.kind && !open ? g.items.filter((c) => c.unread > 0).length : 0;
+          return (
+            <div key={`${g.drawer ? 'd:' : g.kind ? 'k:' : ''}${g.title}`} className={`sb-group${g.drawer ? ' sb-drawer' : ''}${g.kind ? ' sb-kind' : ''}`}>
+              {g.drawer
+                ? <div className="sb-group-title label" title="Your drawer: a group of your own. Only you see it. Change it from a conversation's arrow."><Icon name="drawer" size={11} /><span translate="no">{g.title}</span><span className="sb-drawer-tag mono">DRAWER</span></div>
+                : g.bots
+                  ? <div className="sb-group-title label sb-bots-title" title="Automated accounts: office bots, integrations and bots people made. Not people."><Icon name="bot" size={12} /><span>{g.title}</span></div>
+                  : g.kind
+                    ? (
+                      <button className="sb-group-title label sb-kind-title" aria-expanded={open} disabled={folded} onClick={() => toggleShut(g.kind!)}>
+                        <Icon name="chevron" size={11} className="sb-kind-chev" /><span>{g.title}</span><span className="mono">· {g.items.length}</span>
+                        {unread > 0 && <span className="sb-kind-unread">{`· ${unread} unread`}</span>}
+                      </button>
+                    )
+                    : <div className="sb-group-title label">{g.title}</div>}
+              {open && <Rows items={g.items} row={row} />}
+            </div>
+          );
+        })}
         <LoungeSection folded={!!folded} />
         {archived.length > 0 && !folded && (
           <div className="sb-group">
@@ -337,19 +371,24 @@ const SbRow = memo(function SbRow({ c, users, meId, state, folded, onMenu, menuO
     const bot = others.length === 1 && users.get(others[0])?.role === 'bot';
     const who = last ? (last.authorId === meId ? 'You' : users.get(last.authorId)?.displayName.split(' ')[0] ?? '') : '';
     const preview = last ? `${c.kind === 'space' || c.members.length > 2 || last.authorId === meId ? `${who}: ` : ''}${last.body ? plainPreview(last.body, users) : 'Message deleted'}` : (c.topic ?? 'No messages yet');
+    // a Space's kind: its job number or Meeting / Backstage after the name, and in words for screen readers
+    const kind = kindLabel(c);
+    const tag = kindTag(c);
     return (
       <RefDropRow convId={c.id} className={`sb-row-wrap${menuOpen ? ' menu-open' : ''}`}>
         <button className={`sb-row${state}${bot ? ' bot' : ''}${c.unread ? ' unread' : ''}${c.muted ? ' muted' : ''}${c.archived ? ' archived' : ''}`}
           draggable onDragStart={(e) => { e.dataTransfer.setData(CONV_DRAG, c.id); e.dataTransfer.effectAllowed = 'copy'; }}
           onClick={(e) => { if (e.ctrlKey || e.metaKey) openBeside(c.id); else openInPane(c.id); }}
           aria-current={state === ' active' ? 'true' : undefined}
-          title={folded ? `${title}${c.mentions ? ` · ${c.mentions} for you` : c.unread ? ' · unread' : ''}\nCtrl+click or drag to lay it beside` : 'Ctrl+click or drag to lay it beside'}
+          title={folded ? `${title}${kind ? ` · ${kind}` : ''}${c.mentions ? ` · ${c.mentions} for you` : c.unread ? ' · unread' : ''}\nCtrl+click or drag to lay it beside` : 'Ctrl+click or drag to lay it beside'}
           onContextMenu={(e) => { e.preventDefault(); onMenu({ id: c.id, anchor: e.currentTarget }); }}>
           <ConvTile c={c} users={users} meId={meId} />
           <span className="sb-main">
             <span className="sb-title">
               <span className="sb-name" translate="no">{title}</span>
-              {bot && <span className="tag bot-tag" title="A bot, not a person: its answers are automatic">BOT</span>}
+              {tag && <span className={`tag kind-tag mono${tag.code ? ' code' : ''}`} translate={tag.code ? 'no' : undefined}>{tag.text}</span>}
+              {kind && <span className="visually-hidden">{', '}{kind}</span>}
+              {bot &&<span className="tag bot-tag" title="A bot, not a person: its answers are automatic">BOT</span>}
               {c.private && c.kind === 'space' && <Icon name="lock" size={12} />}
               {c.muted && <Icon name="mute" size={12} />}
             </span>

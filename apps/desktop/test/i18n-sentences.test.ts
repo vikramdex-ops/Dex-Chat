@@ -56,6 +56,15 @@ test('a phrase with a number box in it keeps the box where the translation puts 
   assert.equal(english(after), null);
 });
 
+test('the kinds of Space say their job number whole, not split by "and"', () => {
+  for (const s of ['A project group for P-12513: it is listed under Spaces and under Projects.',
+    'Project group for P12513: it will appear under Spaces › Project groups and in the Projects tab.', '· 3 unread', 'Webinar backstage']) {
+    const out = tr(s);
+    assert.notEqual(out, s);
+    assert.equal(english(out, 'P-12513', 'P12513'), null, `no English left in: ${out}`);
+  }
+});
+
 test('placeholder text with line breaks is found', () => {
   assert.equal(tr('Small\nMedium\nLarge'), 'छोटा\nमध्यम\nबड़ा');
   assert.equal(tr('One choice per line\nYes\nNo'), 'हर पंक्ति में एक विकल्प\nहाँ\nनहीं');

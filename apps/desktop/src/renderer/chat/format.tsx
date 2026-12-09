@@ -16,6 +16,7 @@ import { bookName, parseWorkbookLink } from '@dex/core/sheets';
 import type { PathSpan } from '@dex/core/sharepaths';
 import { PATH_WORDS, myDrives, toLocalText, usePathView } from './sharepaths.ts';
 import { tr } from '../i18n/index.ts';
+import { kindLabel } from './spaceKind.ts';
 
 /** Piping line numbers such as 6"-P-1001-A1B or 2-CW-2045 (Sleuth integration hooks onto these). */
 export const LINE_REF_RE = /\b\d{1,2}(?:"|''|in)?-[A-Z]{1,4}-\d{3,6}(?:-[A-Z0-9]{1,6})?\b/g;
@@ -150,7 +151,7 @@ function SpaceRef({ id }: { id: string }) {
           <div className="space-join-body">
             <b translate="no">{c.name}</b>
             {c.topic && <span className="faint" translate="no">{c.topic}</span>}
-            <span className="mono faint">{c.members.length === 1 ? '1 person' : `${c.members.length} people`}</span>
+            <span className="mono faint">{kindLabel(c)}{' · '}{c.members.length === 1 ? '1 person' : `${c.members.length} people`}</span>
           </div>
           <button role="menuitem" disabled={busy} onClick={() => void join()}><Icon name="plus" size={16} />Join the Space</button>
         </Popover>

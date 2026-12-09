@@ -7,6 +7,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { Conversation, FileInfo, Message, PublicUser, RefTarget } from '@dex/core';
 import { Dialog, Icon, useToast } from '../ui.tsx';
 import { ConvTile, convTitle } from './Switchboard.tsx';
+import { kindLabel } from './spaceKind.ts';
 import { chatState, useChat } from './store.ts';
 import { plainPreview } from './format.tsx';
 import { MessageFiles } from './files.tsx';
@@ -231,7 +232,7 @@ export function ReferenceDialog({ payload, users, meId, onClose }: { payload: Re
         {list.slice(0, 60).map(({ c, title }) => (
           <button key={c.id} role="option" aria-selected="false" className="picker-row ref-pick" disabled={busy} onClick={() => void pick(c)}>
             <ConvTile c={c} users={users} meId={meId} size="sm" />
-            <span className="sb-main"><span className="sb-name" translate="no">{title}</span><span className="sb-preview">{c.kind === 'space' ? 'Space' : 'Direct'}</span></span>
+            <span className="sb-main"><span className="sb-name" translate="no">{title}</span><span className="sb-preview">{kindLabel(c) ?? 'Direct'}</span></span>
             <Icon name="reference" size={15} />
           </button>
         ))}
