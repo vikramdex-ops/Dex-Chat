@@ -707,6 +707,9 @@ export interface SavedMessage {
 export const MENTION_RE = /<@([0-9A-Z]{26}|all)>/g;
 
 // ---------------------------------------------------------------- rooms (calls)
+/** What a person chose to have behind them, shown on their tile while their camera is off. */
+export const TILE_BACKDROPS = ['drafting', 'blueprint', 'studio', 'custom'] as const;
+export type TileBackdrop = (typeof TILE_BACKDROPS)[number];
 export interface RoomParticipant {
   userId: string;
   deviceId: string;
@@ -714,6 +717,11 @@ export interface RoomParticipant {
   muted: boolean;
   camera: boolean;
   screen: boolean;
+  /**
+   * The background this person chose (none when "as it is" or blurred). Tiles draw it while the camera
+   * is off; `custom` is their own picture, which their device sends to each person in the Room itself.
+   */
+  backdrop?: TileBackdrop;
   /** This person is recording the call (everyone is shown that). */
   recording?: boolean;
   /** Speaking now (lounges only: shown to the Space on the lounge's row). */
@@ -1063,7 +1071,7 @@ export interface Ops extends FlowOps, BotOps, MessageKindOps, NibOps {
   'room.leave': { req: { roomId: string }; res: { ok: true } };
   'room.decline': { req: { roomId: string }; res: { ok: true } };
   'room.signal': { req: { roomId: string; toDevice: string; data: unknown }; res: { ok: true } };
-  'room.media': { req: { roomId: string; muted: boolean; camera: boolean; screen: boolean; /** remote control: see meet-control.ts */ controllable?: boolean; controlOff?: 'mac' | 'window' | 'unavailable' | null; desktop?: boolean; /** this device writes down its own person's voice (transcript.ts) */ stt?: boolean }; res: { ok: true } };
+  'room.media': { req: { roomId: string; muted: boolean; camera: boolean; screen: boolean; /** the chosen background, for the tile with the camera off */ backdrop?: TileBackdrop; /** remote control: see meet-control.ts */ controllable?: boolean; controlOff?: 'mac' | 'window' | 'unavailable' | null; desktop?: boolean; /** this device writes down its own person's voice (transcript.ts) */ stt?: boolean }; res: { ok: true } };
   'room.list': { req: void; res: RoomInfo[] };
   /** The hub's relay for large Rooms (mediasoup); parameters are mediasoup's, passed through. */
   'relay.caps': { req: { roomId: string }; res: { rtpCapabilities: unknown } };

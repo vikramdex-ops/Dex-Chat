@@ -1,7 +1,7 @@
 /* Rooms, drawn like a drawing sheet: a ruled frame on the drafting grid, people in zones
    (A1, B1 …), a schedule of who is in the Room top right, and a title block bottom right that
-   holds the controls. Amber marks what needs you (the Room chip, the banner, the speaker's
-   revision cloud); red is kept for recording. Every colour comes from the theme tokens. */
+   holds the controls. Amber marks what needs you (the Room chip, the banner); the speaker's name
+   gets a highlighter stroke; red is kept for recording. Every colour comes from the theme tokens. */
 
 /* ------------------------------------------------------------------ the stage */
 .room-stage {
@@ -81,6 +81,8 @@
   background-size: 16px 16px; background-position: center;
 }
 .room-tile.has-video .room-face { background: #0b1416; }
+/* camera off, a background chosen: it is behind the initial, as it would be behind the person */
+.room-tile.has-backdrop .room-face { background: var(--backdrop) center / cover no-repeat, var(--layer-solid); }
 .room-face video { position: absolute; inset: 0; width: 100%; height: 100%; }
 .room-face .avatar, .room-face .avatar.lg { --size: clamp(32px, 30cqh, 96px); box-shadow: 0 0 0 3px var(--layer-solid), 0 0 0 4px var(--stroke-strong); }
 
@@ -95,21 +97,18 @@
 .room-cap > span { padding: 0 7px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .room-cap svg { flex: none; margin-right: 6px; color: var(--text-3); }
 
-/* the speaker: an amber revision cloud around the tile */
-.room-tile::after {
-  content: ''; position: absolute; inset: -8px; pointer-events: none; opacity: 0;
-  transition: opacity var(--fast);
-  --c: color-mix(in srgb, var(--amber) 72%, var(--amber-ink));
-  background:
-    radial-gradient(circle at 50% 100%, transparent 5.6px, var(--c) 6px 7.4px, transparent 7.8px) top / 14px 8px repeat-x,
-    radial-gradient(circle at 50% 0, transparent 5.6px, var(--c) 6px 7.4px, transparent 7.8px) bottom / 14px 8px repeat-x,
-    radial-gradient(circle at 100% 50%, transparent 5.6px, var(--c) 6px 7.4px, transparent 7.8px) left / 8px 14px repeat-y,
-    radial-gradient(circle at 0 50%, transparent 5.6px, var(--c) 6px 7.4px, transparent 7.8px) right / 8px 14px repeat-y;
-  background-repeat: round no-repeat, round no-repeat, no-repeat round, no-repeat round;
+/* the speaker: a highlighter stroke over the name, as on a printed list in the office. It says
+   "this one, now" and nothing about the person; one ink for everyone, drawn left to right. */
+.room-tile { --hl: #ffe45c; --hl-ink: #15191b; }
+.room-cap > span { position: relative; isolation: isolate; transition: color var(--fast); }
+.room-cap > span::before {
+  content: ''; position: absolute; z-index: -1; inset: 2px 2px 2px 1px; background: var(--hl);
+  border-radius: 2px 7px 3px 6px / 6px 2px 7px 3px; transform: rotate(-.6deg) skewX(-5deg);
+  clip-path: inset(0 100% 0 0); opacity: 0;
+  transition: clip-path .5s var(--ease), opacity .5s .1s;
 }
-.room-tile.speaking::after { opacity: 1; }
-.room-tile.speaking .room-cap { border-color: var(--amber); }
-.room-tile.speaking .room-cap b { background: var(--amber); color: #2b1a00; border-color: var(--amber); }
+.room-tile.speaking .room-cap > span::before { clip-path: inset(0 0 0 0); opacity: 1; transition: clip-path .34s var(--ease), opacity .01s; }
+.room-tile.speaking .room-cap > span { color: var(--hl-ink); }
 
 /* nobody else here yet: an open seat, hatched, with a dimension line drawing itself */
 .room-tile.open-seat .room-face {
@@ -503,6 +502,7 @@ body:has(.room-stage:not(.folded)) .scrim { z-index: 40; }
 }
 @media (prefers-reduced-motion: reduce) {
   .open-seat-line::before, .room-chip-pip, .ring-tag { animation: none; }
+  .room-cap > span::before, .room-tile.speaking .room-cap > span::before { clip-path: none; transition: opacity var(--fast); }
   .room-reacts span { animation: react-fade 2.4s linear forwards; }
 }
 @keyframes react-fade { 0%, 100% { opacity: 0; } 10%, 80% { opacity: 1; } }

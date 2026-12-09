@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>On hold: five options for the meeting tile</title>
+<meta name="claude:search" content="A design comparison page for a meetings app: five alternative ways to show that a person is on hold on a meeting tile, replacing a tilted rubber stamp over a hatched tile. Live mock tiles with toggles for hold on or off, light or dark, camera, 2 or 12 tiles and reduced motion, shown beside the highlighter speaking mark. Each option has a name, a rationale, a risk and a build cost, with a comparison table. Drawing-office look: title-block cell, hidden line, grey marker, break line, tracing sheet.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600&family=Martian+Mono:wght@500;600&display=swap" rel="stylesheet">
+<style>
+:root {
+  --font-display: 'Chakra Petch', 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif;
+  --font-body: 'IBM Plex Sans', 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'Martian Mono', 'Cascadia Mono', Consolas, ui-monospace, monospace;
+  --ease: cubic-bezier(.2, .8, .2, 1);
+  --page: #f6fafa; --stage: #eaf1f1; --layer-solid: #ffffff;
+  --subtle-2: rgba(19, 43, 46, .08); --stroke: rgba(19, 43, 46, .09); --stroke-strong: rgba(19, 43, 46, .16);
+  --text: #15191b; --text-2: #43585b; --text-3: #56696c;
+  --accent: #1c7680; --accent-text: #ffffff; --accent-ink: #1e6066;
+  --amber: #f7af44; --amber-ink: #7a4a00; --amber-soft: rgba(247, 175, 68, .18);
+  --hl: #ffe45c; --hl-ink: #15191b;
+  --grey-ink: #d3dbdc; --tape: #efe2b4; --tape-edge: rgba(90, 70, 10, .22); --veil: rgba(255, 255, 255, .7);
+  --shadow: 0 6px 18px rgba(19, 43, 46, .12);
+  color-scheme: light;
+}
+:root[data-theme='dark'] {
+  --page: #0e1b1d; --stage: #0a1517; --layer-solid: #172729;
+  --subtle-2: rgba(232, 242, 243, .09); --stroke: rgba(232, 242, 243, .08); --stroke-strong: rgba(232, 242, 243, .16);
+  --text: #e8f2f3; --text-2: #b0c5c8; --text-3: #99b0b3;
+  --accent: #47b0a4; --accent-text: #0b1a1c; --accent-ink: #7dd0c4;
+  --amber-ink: #f7c372; --amber-soft: rgba(247, 175, 68, .16);
+  --grey-ink: #b9c6c8; --tape: #d9cb98; --tape-edge: rgba(0, 0, 0, .3); --veil: rgba(23, 39, 41, .72);
+  --shadow: 0 6px 18px rgba(0, 0, 0, .4);
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { background: var(--page); }
+body { margin: 0; font: 400 15px/1.55 var(--font-body); color: var(--text); -webkit-font-smoothing: antialiased; }
+::selection { background: var(--accent); color: var(--accent-text); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.wrap { max-width: 1240px; margin: 0 auto; padding: 0 28px; }
+header.top { padding: 44px 0 22px; }
+h1 { font: 600 clamp(28px, 3.4vw, 40px)/1.12 var(--font-display); letter-spacing: -.01em; margin: 0 0 12px; text-wrap: balance; }
+.lede { max-width: 70ch; color: var(--text-2); margin: 0; }
+h2 { font: 600 22px/1.2 var(--font-display); margin: 0 0 8px; }
+h3 { font: 600 13px/1.3 var(--font-body); margin: 16px 0 2px; color: var(--text-2); }
+p { margin: 0; }
+.bar { position: sticky; top: 0; z-index: 5; background: color-mix(in srgb, var(--page) 92%, transparent); backdrop-filter: blur(8px); border-bottom: 1px solid var(--stroke-strong); }
+.bar .wrap { display: flex; flex-wrap: wrap; gap: 10px 22px; padding-top: 10px; padding-bottom: 10px; }
+.seg { display: flex; align-items: center; gap: 8px; }
+.seg > span { font: 500 10.5px/1 var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--text-3); }
+.seg div { display: inline-flex; border: 1px solid var(--stroke-strong); border-radius: 4px; overflow: hidden; background: var(--layer-solid); }
+.seg button { font: 500 13px/1 var(--font-body); color: var(--text-2); background: none; border: 0; padding: 8px 11px; cursor: pointer; border-right: 1px solid var(--stroke); }
+.seg button:last-child { border-right: 0; }
+.seg button:hover { background: var(--subtle-2); color: var(--text); }
+.seg button[aria-pressed='true'] { background: var(--accent); color: var(--accent-text); }
+
+/* ------------------------------------------------------------------ the mock tile (as the app draws it) */
+.tile { position: relative; aspect-ratio: 16 / 10; min-width: 0; }
+.face {
+  position: absolute; inset: 0; display: grid; place-items: center; overflow: hidden; container-type: size;
+  border-radius: 4px; border: 1px solid var(--stroke-strong);
+  background-color: color-mix(in srgb, var(--tint) 6%, var(--layer-solid));
+  background-image: linear-gradient(var(--stroke) 1px, transparent 1px), linear-gradient(90deg, var(--stroke) 1px, transparent 1px);
+  background-size: 16px 16px; background-position: center;
+  transition: border-color .25s, background-color .25s, clip-path .3s var(--ease);
+}
+.av {
+  width: clamp(26px, 30cqh, 96px); aspect-ratio: 1; display: grid; place-items: center; border-radius: 22%;
+  background: var(--tint); color: #fff; font: 600 clamp(12px, 13cqh, 40px)/1 var(--font-display);
+  box-shadow: 0 0 0 3px var(--layer-solid), 0 0 0 4px var(--stroke-strong);
+  transition: opacity .25s, filter .25s, background-color .25s, color .25s;
+}
+.feed { position: absolute; inset: 0; display: none;
+  background:
+    radial-gradient(ellipse 15% 21% at 50% 40%, hsl(var(--h) 26% 62% / .95) 55%, transparent 100%),
+    radial-gradient(ellipse 34% 40% at 50% 102%, hsl(var(--h) 30% 34%) 60%, transparent 100%),
+    radial-gradient(ellipse 80% 60% at 24% 16%, hsl(calc(var(--h) + 30) 22% 46% / .7), transparent 70%),
+    linear-gradient(160deg, hsl(var(--h) 16% 30%), hsl(calc(var(--h) + 20) 20% 15%));
+  filter: blur(1.2px) saturate(.9);
+}
+.tile.cam:not(.held) .feed { display: block; }
+.tile.cam:not(.held) .av { display: none; }
+.tile.cam:not(.held) .face { background: #0b1416; }
+.cap {
+  position: absolute; z-index: 2; top: 8px; left: 8px; max-width: calc(100% - 16px);
+  display: inline-flex; align-items: center; height: 22px; overflow: hidden;
+  font: 600 11px/1 var(--font-mono); letter-spacing: .06em; color: var(--text);
+  background: var(--layer-solid); border: 1px solid var(--stroke-strong); border-radius: 2px;
+}
+.cap b { align-self: stretch; display: grid; place-items: center; padding: 0 6px; background: var(--subtle-2); color: var(--accent-ink); border-right: 1px solid var(--stroke-strong); font-weight: 600; }
+.cap .nm { position: relative; isolation: isolate; margin: 0 7px; white-space: nowrap; transition: color .2s; }
+.cap .pause, .cap .cell { display: none; }
+.cap .pause { flex: none; margin-right: 6px; color: var(--text-3); }
+.small .cap { top: 5px; left: 5px; height: 19px; font-size: 9.5px; }
+.small .cap b { padding: 0 4px; }
+.small .cap .nm { margin: 0 5px; }
+.stamp, .brk, .veil, .tape { display: none; }
+/* the speaker's highlighter (chosen): the hold mark has to sit well beside it */
+.nm::before {
+  content: ''; position: absolute; z-index: -1; inset: -3px -5px -3px -4px; background: var(--hl);
+  border-radius: 2px 7px 3px 6px / 6px 2px 7px 3px; transform: rotate(-.6deg) skewX(-5deg);
+  clip-path: inset(0 100% 0 0); opacity: 0; transition: clip-path .5s var(--ease), opacity .5s .1s;
+}
+.tile.speaking .nm::before { clip-path: inset(0 0 0 0); opacity: 1; transition: clip-path .34s var(--ease), opacity .01s; }
+.tile.speaking .nm { color: var(--hl-ink); }
+.rm .nm::before { clip-path: none; transition: opacity .15s; }
+.rm .face, .rm .av, .rm .veil, .rm .tape, .rm .brk { transition: none !important; }
+
+/* 0 · today: the face hatched like a section, a tilted amber stamp across it */
+[data-opt='0'] .tile.held .face { background: repeating-linear-gradient(135deg, var(--subtle-2) 0 4px, transparent 4px 9px), var(--layer-solid); }
+[data-opt='0'] .tile.held .av { opacity: .45; filter: grayscale(.6); }
+[data-opt='0'] .tile.held .stamp {
+  display: block; position: absolute; z-index: 1; left: 50%; top: 50%; transform: translate(-50%, -50%) rotate(-6deg); padding: 3px 9px;
+  font: 700 12px/1 var(--font-mono); letter-spacing: .16em; white-space: nowrap; color: var(--amber-ink); border: 2px solid var(--amber); border-radius: 3px;
+  background: color-mix(in srgb, var(--layer-solid) 85%, transparent);
+}
+.small [data-opt='0'] .stamp, [data-opt='0'] .small .stamp { font-size: 9px; padding: 2px 5px; }
+
+/* 1 · hold cell: one more cell in the caption, as a title block gains a status cell */
+[data-opt='1'] .tile.held .cap .cell { display: grid; place-items: center; align-self: stretch; padding: 0 7px; border-left: 1px solid var(--stroke-strong); color: var(--text-2); font-weight: 500; letter-spacing: .1em; white-space: nowrap; }
+[data-opt='1'] .tile.held .av { opacity: .6; filter: saturate(.5); }
+[data-opt='1'] .tile.held .face { background-color: var(--layer-solid); }
+.small [data-opt='1'] .cell, [data-opt='1'] .small .cell { padding: 0 5px; }
+
+/* 2 · hidden line: on a drawing, what is there but out of view is drawn dashed */
+[data-opt='2'] .tile.held .face { border: 1.5px dashed var(--text-3); background-color: transparent; }
+[data-opt='2'] .tile.held .av { background: transparent; color: var(--text-2); box-shadow: none; outline: 1.5px dashed var(--text-3); outline-offset: -1px; }
+[data-opt='2'] .tile.held .cap .nm { color: var(--text-2); }
+[data-opt='2'] .tile.held .cap .pause { display: block; }
+
+/* 3 · grey marker: the same stroke as the speaker's, in grey: set aside for a moment */
+[data-opt='3'] .tile.held .nm::before { background: var(--grey-ink); clip-path: inset(0 0 0 0); opacity: 1; }
+[data-opt='3'] .tile.held .nm { color: #15191b; }
+[data-opt='3'] .tile.held .cap .pause { display: block; }
+[data-opt='3'] .tile.held .av { opacity: .5; filter: saturate(.4); }
+
+/* 4 · break line: the edge of the tile is broken off, as a long part is on a sheet: it continues, not shown here */
+[data-opt='4'] .tile.held .face { clip-path: polygon(0 0, 96% 0, 96% 38%, 91.5% 45%, 100% 55%, 96% 62%, 96% 100%, 0 100%); }
+[data-opt='4'] .tile.held .brk { display: block; position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+[data-opt='4'] .brk polyline { fill: none; stroke: var(--text-3); stroke-width: 1.5; vector-effect: non-scaling-stroke; stroke-linejoin: miter; }
+[data-opt='4'] .tile.held .av { opacity: .5; filter: saturate(.4); }
+[data-opt='4'] .tile.held .cap .pause { display: block; }
+
+/* 5 · tracing sheet: a sheet of tracing paper laid over the tile, held by a tab of tape */
+[data-opt='5'] .veil { display: block; position: absolute; inset: 1px; z-index: 1; border-radius: 3px; background: var(--veil); backdrop-filter: blur(1.5px); opacity: 0; transition: opacity .35s; pointer-events: none; }
+[data-opt='5'] .tile.held .veil { opacity: 1; }
+[data-opt='5'] .tape {
+  display: block; position: absolute; z-index: 3; left: 50%; top: -7px; translate: -50% -6px; rotate: -2deg; opacity: 0; padding: 4px 10px 3px;
+  font: 600 9.5px/1 var(--font-mono); letter-spacing: .12em; white-space: nowrap; color: #3d3210; background: var(--tape);
+  box-shadow: 0 1px 2px var(--tape-edge); clip-path: polygon(2% 0, 98% 4%, 100% 100%, 0 96%);
+  transition: opacity .25s, translate .35s var(--ease);
+}
+[data-opt='5'] .tile.held .tape { opacity: 1; translate: -50% 0; }
+.small [data-opt='5'] .tape, [data-opt='5'] .small .tape { font-size: 8px; padding: 3px 6px 2px; top: -6px; }
+
+/* ------------------------------------------------------------------ your own call on hold: the corner card */
+.card { display: flex; align-items: center; gap: 12px; max-width: 470px; margin-top: 16px; padding: 10px 12px; border: 1px solid var(--stroke-strong); border-radius: 6px; background: var(--layer-solid); box-shadow: var(--shadow); }
+.card .mark { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 4px; border: 1px solid var(--stroke-strong); color: var(--text-2); background: var(--subtle-2); }
+.card .txt { display: grid; gap: 1px; min-width: 0; flex: 1; }
+.card .lbl { justify-self: start; position: relative; isolation: isolate; font: 500 10px/1.4 var(--font-mono); letter-spacing: .12em; color: var(--text-2); }
+.card strong { font: 600 14px/1.25 var(--font-display); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card .sub { font-size: 11.5px; color: var(--text-2); }
+.card button { height: 30px; padding: 0 12px; border-radius: 4px; border: 1px solid var(--stroke-strong); background: none; color: var(--text); font: 500 13px/1 var(--font-body); cursor: pointer; }
+.card button.solid { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+[data-card='0'] { box-shadow: inset 4px 0 0 var(--amber), var(--shadow); }
+[data-card='0'] .mark { color: var(--amber-ink); border-color: var(--amber); background: repeating-linear-gradient(135deg, var(--amber-soft) 0 3px, transparent 3px 6px); }
+[data-card='0'] .lbl { color: var(--amber-ink); }
+[data-card='2'] { border: 1.5px dashed var(--text-3); }
+[data-card='2'] .mark { border: 1.5px dashed var(--text-3); background: none; }
+[data-card='3'] .lbl { color: #15191b; }
+[data-card='3'] .lbl::before { content: ''; position: absolute; z-index: -1; inset: -1px -5px -1px -4px; background: var(--grey-ink); border-radius: 2px 7px 3px 6px / 6px 2px 7px 3px; transform: rotate(-.6deg) skewX(-5deg); }
+[data-card='4'] { clip-path: polygon(0 0, 97.5% 0, 97.5% 30%, 95.5% 43%, 100% 57%, 97.5% 70%, 97.5% 100%, 0 100%); padding-right: 26px; box-shadow: none; }
+[data-card='5'] { position: relative; background: var(--veil); margin-top: 24px; }
+[data-card='5'] .lbl { position: absolute; left: 50%; top: -9px; translate: -50% 0; rotate: -2deg; padding: 4px 10px 3px; color: #3d3210; background: var(--tape); box-shadow: 0 1px 2px var(--tape-edge); }
+[data-card='5'] .txt { padding-top: 4px; }
+
+/* ------------------------------------------------------------------ the page */
+.glance { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 22px 18px; padding: 30px 0 8px; }
+.glance figure { margin: 0; }
+.glance figcaption { margin-top: 12px; font: 500 12.5px/1.3 var(--font-body); color: var(--text-2); }
+.glance figcaption b { display: block; color: var(--text); font: 600 14px/1.3 var(--font-display); }
+.opt { display: grid; grid-template-columns: minmax(250px, 330px) minmax(0, 1fr); gap: 34px; padding: 34px 0; border-top: 1px solid var(--stroke-strong); align-items: start; }
+.opt .say p { color: var(--text-2); max-width: 46ch; }
+.opt .say p.why { color: var(--text); font-size: 16px; }
+.stagebox { background: var(--stage); border: 1px solid var(--stroke-strong); border-radius: 6px; padding: 22px 18px 18px; }
+.stage { display: grid; gap: 14px; }
+.stage.l2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.stage.l12 { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 15px 13px; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 10px 12px 10px 0; border-bottom: 1px solid var(--stroke-strong); vertical-align: top; }
+thead th { font: 500 10.5px/1.3 var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--text-3); }
+tbody th { font: 600 14px/1.4 var(--font-display); white-space: nowrap; }
+.tablewrap { overflow-x: auto; }
+section.end { padding: 34px 0 70px; border-top: 1px solid var(--stroke-strong); }
+section.end p { max-width: 72ch; color: var(--text-2); margin-top: 14px; }
+@media (max-width: 900px) {
+  .opt { grid-template-columns: 1fr; gap: 18px; }
+  .glance { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .wrap { padding: 0 16px; }
+  .bar { position: static; }
+}
+@media (max-width: 520px) { .glance { grid-template-columns: repeat(2, minmax(0, 1fr)); } .stagebox { padding: 16px 12px 12px; } .card { flex-wrap: wrap; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <h1>On hold: five ways to show it without stamping anyone</h1>
+    <p class="lede">Today a person on hold gets a hatched tile with a tilted amber ON HOLD stamp across their initial. A rubber stamp across a name is what a rejected or superseded sheet gets. These five say only "still here, back in a moment", and sit beside the Highlighter chosen for the speaker (shown live on the other tiles). Each option also shows the card you see for your own call on hold.</p>
+  </header>
+</div>
+
+<div class="bar"><div class="wrap" id="controls"></div></div>
+
+<div class="wrap">
+  <div class="glance" id="glance" aria-label="All five beside today's stamp, one tile on hold each"></div>
+  <main id="options"></main>
+
+  <section class="end">
+    <h2>Side by side</h2>
+    <div class="tablewrap">
+    <table>
+      <thead><tr><th>Option</th><th>Says it with</th><th>At 12 tiles</th><th>Needs learning</th><th>Touches the initial</th><th>Build (estimate)</th></tr></thead>
+      <tbody>
+        <tr><th>1 · Hold cell</th><td>The words, in the caption</td><td>Clear; the caption grows longer</td><td>No</td><td>Only softened</td><td>About 2 hours</td></tr>
+        <tr><th>2 · Hidden line</th><td>Dashed outline, pause glyph</td><td>Clear</td><td>A little</td><td>Drawn as an outline</td><td>About 2 hours</td></tr>
+        <tr><th>3 · Grey marker</th><td>Grey stroke on the name, pause glyph</td><td>Small; same size as the speaker mark</td><td>A little</td><td>Only softened</td><td>About 1.5 hours</td></tr>
+        <tr><th>4 · Break line</th><td>A broken edge, pause glyph</td><td>Clear to drafters; subtle to others</td><td>Yes, outside drafting</td><td>Only softened</td><td>About 3 hours</td></tr>
+        <tr><th>5 · Tracing sheet</th><td>A veil and a tape tab with the words</td><td>Clearest</td><td>No</td><td>Veiled, not crossed</td><td>About 4 hours</td></tr>
+      </tbody>
+    </table>
+    </div>
+    <p>In every option: nothing is drawn across the person's initial or name, amber is kept for what needs you (so hold turns neutral), no time is shown on another person's tile (a running clock on a colleague reads as timing them; the time stays on your own card only), and the line "… put the call on hold. You can wait here, or leave" loses its amber dashes for the same plain plate as the card.</p>
+    <p>Add about 3 hours to any option for the corner card and that line, the browser guest page (which lists people on hold itself), and the end-to-end script and user guide pictures that look for the stamp. The build figures are estimates, not measured.</p>
+  </section>
+</div>
+
+<script>
+const PEOPLE = [
+  ['Priya R', '#1c7680', 196], ['Ravi K', '#8a5a2b', 28], ['Anita D', '#6b4a9c', 268], ['Suresh I', '#2f6d3c', 130],
+  ['Meera N', '#a3476b', 332], ['Karthik R', '#3d5f9e', 218], ['Farah K', '#9a6a12', 44], ['Deepak S', '#40727a', 186],
+  ['Lakshmi V', '#7a4f8f', 290], ['Arjun M', '#566b2c', 84], ['Nisha T', '#a8503a', 14], ['Rohit B', '#34607f', 206],
+];
+const OPTIONS = [
+  { n: 1, name: 'Hold cell', why: 'The caption gains one more cell that says ON HOLD, the way a title block gains a status cell. Plain words, in the place people already read.',
+    risk: 'The most literal and the least likely to be misread. The caption gets longer, so on small tiles a long name is cut sooner.',
+    still: 'Unchanged: it only fades in.',
+    cost: 'About 2 hours. One more cell in the caption and three CSS rules; the words are already translated.' },
+  { n: 2, name: 'Hidden line', why: 'On a drawing, something that is there but out of view is drawn dashed. The tile and the initial turn to dashed outline: present, not in view.',
+    risk: 'Calm and wordless, so a newcomer has to learn it once (the pause glyph and the tooltip help). The initial losing its fill could feel like the person fading; it stays fully legible.',
+    still: 'Unchanged: it only fades in.',
+    cost: 'About 2 hours. CSS only, plus the pause glyph in the caption.' },
+  { n: 3, name: 'Grey marker', why: 'The same marker stroke as the speaker, in grey: yellow means speaking, grey means set aside for a moment. One vocabulary for both states.',
+    risk: 'Shares the Highlighter\'s limit: it is small, on the name only. Grey over a name must not look struck out, so the stroke sits behind the letters, never through them.',
+    still: 'The stroke appears at once.',
+    cost: 'About 1.5 hours. Reuses the Highlighter stroke with a second ink, plus the pause glyph.' },
+  { n: 4, name: 'Break line', why: 'The edge of the tile is broken off with a break line, as a long pipe run is on a sheet: it continues, the rest is not shown here.',
+    risk: 'The most drawing-office of the five and never touches the person. People outside drafting may not know a break line; the pause glyph carries it for them.',
+    still: 'The edge changes at once.',
+    cost: 'About 3 hours. A clipped edge and a drawn line that must hold at every tile size, plus the pause glyph.' },
+  { n: 5, name: 'Tracing sheet', why: 'A sheet of tracing paper is laid over the tile and held with a tab of tape that says ON HOLD. The person is still there underneath.',
+    risk: 'The strongest signal and it has the words. The veil lowers contrast on the initial on purpose; the name in the caption stays at full strength above the sheet.',
+    still: 'The sheet and the tab appear at once, without sliding.',
+    cost: 'About 4 hours. A veil layer and the tape tab, checked in both themes and at 12 tiles (the tab sits a little above the tile).' },
+];
+const state = { hold: 'on', camera: 'mixed', theme: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light', layout: '2', motion: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'reduced' : 'full' };
+const CONTROLS = [
+  ['hold', 'Hold', [['on', 'On hold'], ['off', 'Back']]],
+  ['camera', 'Others\' camera', [['on', 'On'], ['off', 'Off'], ['mixed', 'Mixed']]],
+  ['theme', 'Theme', [['light', 'Light'], ['dark', 'Dark']]],
+  ['layout', 'Tiles', [['2', '2'], ['12', '12']]],
+  ['motion', 'Motion', [['full', 'Full'], ['reduced', 'Reduced']]],
+];
+const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
+const PAUSE = '<svg class="pause" width="10" height="10" viewBox="0 0 10 10" fill="currentColor" aria-label="on hold"><rect x="1.5" y="1" width="2.4" height="8" rx=".6"/><rect x="6.1" y="1" width="2.4" height="8" rx=".6"/></svg>';
+const PAUSE_BIG = PAUSE.replace('class="pause" width="10" height="10"', 'width="16" height="16"');
+const zone = (i, cols) => String.fromCharCode(65 + Math.floor(i / cols)) + (i % cols + 1);
+const HELD = new Set([1, 6]);
+
+function tile(who, label) {
+  const [name, tint, hue] = PEOPLE[who];
+  const t = el('div', 'tile');
+  t.style.setProperty('--tint', tint); t.style.setProperty('--h', hue);
+  t.dataset.who = who;
+  t.innerHTML = `<div class="face"><div class="feed"></div><span class="av">${name[0]}</span><span class="stamp">ON HOLD</span></div>`
+    + `<svg class="brk" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><polyline points="96,0 96,38 91.5,45 100,55 96,62 96,100"/></svg>`
+    + `<span class="veil"></span><span class="tape">ON HOLD</span>`
+    + `<span class="cap"><b>${label}</b><span class="nm">${name.toUpperCase()}</span>${PAUSE}<span class="cell">ON HOLD</span></span>`;
+  return t;
+}
+function card(opt) {
+  const c = el('div', 'card'); c.dataset.card = opt;
+  c.innerHTML = `<span class="mark">${PAUSE_BIG}</span><div class="txt"><span class="lbl">ON HOLD · <span class="clock">02:14</span></span><strong>Pump skid model review</strong><span class="sub">3 still in it · they see you on hold</span></div><button type="button" class="solid">Resume</button><button type="button">End</button>`;
+  return c;
+}
+function controls() {
+  const host = document.getElementById('controls');
+  host.innerHTML = '';
+  for (const [key, label, opts] of CONTROLS) {
+    const s = el('div', 'seg'); s.append(el('span', '', label));
+    const g = el('div'); g.setAttribute('role', 'group'); g.setAttribute('aria-label', label);
+    for (const [v, text] of opts) {
+      const b = el('button', '', text); b.type = 'button'; b.setAttribute('aria-pressed', String(state[key] === v));
+      b.onclick = () => { const rebuild = key === 'layout'; state[key] = v; apply(rebuild); };
+      g.append(b);
+    }
+    s.append(g); host.append(s);
+  }
+}
+function build() {
+  const glance = document.getElementById('glance');
+  glance.innerHTML = '';
+  for (const o of [{ n: 0, name: 'Today', sub: 'Stamp over hatching' }, ...OPTIONS]) {
+    const f = el('figure'); f.dataset.opt = o.n;
+    f.append(tile(1, 'A2'));
+    f.append(el('figcaption', '', `<b>${o.n ? o.n + ' · ' : ''}${o.name}</b>${o.sub ?? ''}`));
+    glance.append(f);
+  }
+  const host = document.getElementById('options');
+  host.innerHTML = '';
+  for (const o of OPTIONS) {
+    const sec = el('section', 'opt');
+    const say = el('div', 'say', `<h2>${o.n} · ${o.name}</h2><p class="why">${o.why}</p><h3>How it could be read</h3><p>${o.risk}</p><h3>With reduced motion</h3><p>${o.still}</p><h3>Cost to build</h3><p>${o.cost}</p>`);
+    const box = el('div', 'stagebox');
+    const stage = el('div', 'stage l' + state.layout + (state.layout === '12' ? ' small' : '')); stage.dataset.opt = o.n;
+    const n = state.layout === '2' ? 2 : 12;
+    for (let i = 0; i < n; i++) stage.append(tile(i, zone(i, n === 2 ? 2 : 4)));
+    box.append(stage, card(o.n));
+    sec.append(say, box); host.append(sec);
+  }
+}
+function apply(rebuild) {
+  document.documentElement.dataset.theme = state.theme;
+  document.documentElement.classList.toggle('rm', state.motion === 'reduced');
+  controls();
+  if (rebuild) build();
+  for (const t of document.querySelectorAll('.tile')) {
+    const who = Number(t.dataset.who);
+    t.classList.toggle('held', state.hold === 'on' && HELD.has(who));
+    t.classList.toggle('cam', state.camera === 'on' || (state.camera === 'mixed' && who % 2 === 1 && who !== 1));
+  }
+}
+// the speaker beside the person on hold: Priya talks, with pauses, so the Highlighter is seen next to each hold mark
+function voice() {
+  const t = performance.now() / 1000;
+  const on = t % 7 < 5.2 && Math.sin(t * 1.9) < 0.9;
+  for (const tl of document.querySelectorAll('.tile[data-who="0"]')) tl.classList.toggle('speaking', on);
+  const s = 134 + Math.floor(t);
+  const text = String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+  for (const c of document.querySelectorAll('.clock')) if (c.textContent !== text) c.textContent = text;
+}
+apply(true);
+setInterval(voice, 100);
+</script>
+</body>
+</html>

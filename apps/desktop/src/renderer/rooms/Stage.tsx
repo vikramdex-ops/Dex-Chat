@@ -16,7 +16,7 @@ import {
 import type { Layout } from './engine.ts';
 import { keepVoices, stopVoices, useActiveSpeaker, useSpeaking, watchVoice } from './speech.ts';
 import { blurAvailable } from './blur.ts';
-import { OFFICE_BACKGROUNDS, backgroundThumb, setCustomBackground } from './backgrounds.ts';
+import { OFFICE_BACKGROUNDS, backdropOf, backgroundThumb, setCustomBackground, tileBackdrop, tileBackdropUrl } from './backgrounds.ts';
 import type { BackgroundId } from './backgrounds.ts';
 import { AudioOut, Clock, Glyph, Video } from './parts.tsx';
 import { ScreenPicker } from './RoomUi.tsx';
@@ -89,18 +89,25 @@ interface TileProps {
   hand: number; spotlit: boolean; pinned: boolean; onMenu: MenuOpen | null; className?: string;
   /** This seat is on hold: kept, not connected. */
   held?: boolean;
+  /** The background this person chose: drawn on the tile while their camera is off. */
+  backdrop?: string;
 }
 
-const Tile = memo(function Tile({ deviceId, userId, name, me, muted, camera, zone, hand, spotlit, pinned, onMenu, className, held }: TileProps) {
+const Tile = memo(function Tile({ deviceId, userId, name, me, muted, camera, zone, hand, spotlit, pinned, onMenu, className, held, backdrop }: TileProps) {
   const stream = useCall((s) => (me ? s.local : s.peers.get(deviceId)?.streams[0] ?? null));
   // a camera turned on mid-call adds a track to the same stream: follow the track count too
   const tracks = useCall((s) => (me ? s.local : s.peers.get(deviceId)?.streams[0])?.getVideoTracks().length ?? 0);
   const speaking = useSpeaking(me ? `self:${deviceId}` : deviceId) && !muted;
   const hasVideo = camera && tracks > 0 && !!stream && !held;
   const menuBtn = useRef<HTMLButtonElement>(null);
+  // camera off: the background they chose is behind the initial ("your picture" comes from their own device)
+  const picture = useCall((s) => (me ? s.picture : s.pictures.get(deviceId) ?? null));
+  const behind = tileBackdrop({ hasVideo, held, backdrop, picture });
+  const behindUrl = behind === 'custom' ? picture : behind ? tileBackdropUrl(behind) : null;
   return (
-    <div className={`room-tile${speaking && !held ? ' speaking' : ''}${hasVideo ? ' has-video' : ''}${hand ? ' hand-up' : ''}${held ? ' on-hold' : ''}${className ? ` ${className}` : ''}`} style={{ ['--tint' as string]: colorFor(userId) }}
-      data-device={deviceId} aria-label={`${zone} · ${me ? 'You' : name}${held ? ' · on hold' : ''}${muted ? ' · mic off' : ''}${speaking ? ' · speaking' : ''}${hand ? ` · hand raised (${hand})` : ''}`}>
+    <div className={`room-tile${speaking && !held ? ' speaking' : ''}${hasVideo ? ' has-video' : ''}${behindUrl ? ' has-backdrop' : ''}${hand ? ' hand-up' : ''}${held ? ' on-hold' : ''}${className ? ` ${className}` : ''}`}
+      style={{ ['--tint' as string]: colorFor(userId), ...(behindUrl ? { ['--backdrop' as string]: `url("${behindUrl}")` } : {}) }}
+      data-device={deviceId} data-backdrop={behindUrl ? behind : undefined} aria-label={`${zone} · ${me ? 'You' : name}${held ? ' · on hold' : ''}${muted ? ' · mic off' : ''}${speaking ? ' · speaking' : ''}${hand ? ` · hand raised (${hand})` : ''}`}>
       <div className="room-face">
         {hasVideo ? <Video stream={stream!} muted mirror={me} /> : <Avatar user={{ id: userId, displayName: name }} size="lg" />}
         {held && <span className="room-hold-stamp" aria-hidden="true">ON HOLD</span>}
@@ -321,10 +328,12 @@ function RoomSheet({ users: officeUsers, title, onOpenConversation, meDevice, me
   listed.forEach((s, i) => zones.set(s.deviceId, stripMode ? `${String.fromCharCode(66 + Math.floor(i / 9))}${(i % 9) + 1}` : zoneRef(i, cols)));
 
   const openMenu = useCallback<MenuOpen>((deviceId, anchor) => setPop({ kind: 'person', anchor, deviceId }), []);
+  const background = useCall((s) => s.background);
   const tileFor = (s: Seat, className?: string) => (
     <Tile key={s.deviceId} deviceId={s.deviceId} userId={s.userId} name={nameOf(s.userId)} me={s.me} zone={zones.get(s.deviceId) ?? '··'}
       muted={s.me ? muted : !!s.p?.muted} camera={s.me ? camera : !!s.p?.camera} hand={handOrder.get(s.deviceId) ?? 0}
-      spotlit={spotlight === s.deviceId} pinned={pinned === s.deviceId} onMenu={openMenu} className={className} held={!s.me && !!s.p?.held} />
+      spotlit={spotlight === s.deviceId} pinned={pinned === s.deviceId} onMenu={openMenu} className={className} held={!s.me && !!s.p?.held}
+      backdrop={s.me ? backdropOf(background) : s.p?.backdrop} />
   );
 
   const run = (p: Promise<unknown>) => void p.catch((e: Error) => toast(e.message, true));
@@ -373,7 +382,6 @@ function RoomSheet({ users: officeUsers, title, onOpenConversation, meDevice, me
     : convKind === 'space' ? 'SPACE' : convMembers.length > 2 ? 'GROUP' : 'DIRECT';
   const canFloat = typeof document !== 'undefined' && 'pictureInPictureEnabled' in document;
   const canRecord = recordSupported() && (policy.allowRecording || myRec);
-  const background = useCall((s) => s.background);
   const bgLabel = background === 'none' ? 'Background' : background === 'blur' ? 'Blur on' : background === 'custom' ? 'Your picture' : OFFICE_BACKGROUNDS.find((b) => b.id === background)?.label ?? 'Background';
   const layoutLabel = layout === 'gallery' ? 'Gallery' : layout === 'speaker' ? 'Speaker' : 'Presentation';
 

@@ -17,7 +17,7 @@ the rest of the app.
   Nothing is polled faster than once a second. Targets: join in under 1.5 s on the office network,
   first remote frame in under 2 s, and under 15% CPU for a 6-person gallery on an office PC.
 - **Our look.** The Room is a drawing sheet. Its controls sit in the title block, people are tiles
-  with zone captions, and the speaker gets a revision cloud. Every new panel uses the same
+  with zone captions, and the speaker's name gets a highlighter stroke. Every new panel uses the same
   vocabulary: sheet tabs, ruled cells and mono captions.
 - **Works where people are.** In the office, media goes PC to PC, or through the hub's relay for
   more than 8 people. From outside it goes through TURN. Guests without the app join from a browser
