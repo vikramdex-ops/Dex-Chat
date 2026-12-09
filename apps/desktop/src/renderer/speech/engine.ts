@@ -6,7 +6,7 @@ import { useSyncExternalStore } from 'react';
 import { applyVocab, correctionsIn, prepareVocab, removeFillers, spokenFormatting } from '@dex/core';
 import type { Vocab } from '@dex/core';
 import type { SpeechState } from '../../shared/speech-models.ts';
-import { Segmenter, worthKeeping } from './segment.ts';
+import { Segmenter, onceOnly, worthKeeping } from './segment.ts';
 import type { Stretch } from './segment.ts';
 import workletUrl from './tap-worklet.js?url';
 
@@ -49,7 +49,7 @@ export async function vocabulary(names: string[]): Promise<Vocab> {
 
 /** Text for a stretch of speech, cleaned of what models write for noise; '' when nothing was said. */
 export async function transcribe(s: Stretch, v?: Vocab): Promise<string> {
-  const text = await window.dex.speech!.transcribe(s.pcm);
+  const text = onceOnly(await window.dex.speech!.transcribe(s.pcm));
   if (!worthKeeping(text, s.endAt - s.at)) return '';
   return v ? applyVocab(text, v) : text;
 }
