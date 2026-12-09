@@ -110,9 +110,8 @@ const Tile = memo(function Tile({ deviceId, userId, name, me, muted, camera, zon
       data-device={deviceId} data-backdrop={behindUrl ? behind : undefined} aria-label={`${zone} · ${me ? 'You' : name}${held ? ' · on hold' : ''}${muted ? ' · mic off' : ''}${speaking ? ' · speaking' : ''}${hand ? ` · hand raised (${hand})` : ''}`}>
       <div className="room-face">
         {hasVideo ? <Video stream={stream!} muted mirror={me} /> : <Avatar user={{ id: userId, displayName: name }} size="lg" />}
-        {held && <span className="room-hold-stamp" aria-hidden="true">ON HOLD</span>}
       </div>
-      <span className="room-cap"><b>{zone}</b><span>{me ? 'YOU' : capName(name)}</span>{muted && <Icon name="mic-off" size={12} />}</span>
+      <span className="room-cap"><b>{zone}</b><span>{me ? 'YOU' : capName(name)}</span>{muted && <Icon name="mic-off" size={12} />}{held && <em className="room-hold-cell" aria-hidden="true">ON HOLD</em>}</span>
       {(hand > 0 || spotlit || pinned) && (
         <span className="room-tags">
           {hand > 0 && <span className="room-hand" title={hand === 1 ? 'Hand raised, first in line' : `Hand raised, number ${hand} in line`}><Glyph name="hand" size={13} />{hand}</span>}

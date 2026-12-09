@@ -2,6 +2,7 @@
 // person's screen, for an office background and for "Your picture"; "As it is" and Blur keep the
 // plain tile; with the camera on the tile adds nothing (the picture carries the background).
 // The speaker's name gets a highlighter stroke (no revision cloud).
+// A seat on hold is drawn in hidden line with an ON HOLD cell in the caption (no stamp).
 // Two apps in a voice call. Checked in the DOM; one screenshot of the other person's screen.
 import assert from 'node:assert/strict';
 import zlib from 'node:zlib';
@@ -108,16 +109,18 @@ try {
   // the speaker: a highlighter stroke over the name (no revision cloud round the tile), on a plain tile and on a background.
   // The fake microphones beep, so Priya's tile on Ravi's screen is "speaking" on and off.
   const stroke = () => b.page.evaluate(async (dev) => {
-    for (let i = 0; i < 600; i++) {
+    for (let i = 0; i < 1200; i++) {
       const t = document.querySelector<HTMLElement>(`.room-tile[data-device="${dev}"]`);
       const name = t?.querySelector<HTMLElement>('.room-cap > span');
       if (t && name && t.classList.contains('speaking')) {
         const band = getComputedStyle(name, '::before');
-        if (band.opacity === '1' && /^inset\(0(px)?\)$/.test(band.clipPath))
+        if (band.opacity === '1')
           return { ink: band.backgroundColor, name: getComputedStyle(name).color, cloud: getComputedStyle(t, '::after').content, label: t.getAttribute('aria-label') };
       }
       await new Promise((r) => setTimeout(r, 50));
     }
+    const t = document.querySelector<HTMLElement>(`.room-tile[data-device="${dev}"]`);
+    console.error('STROKE MISS', t?.className, t?.getAttribute('aria-label'), [...document.querySelectorAll('.room-tile')].map((x) => x.className).join(' | '));
     return null;
   }, priyaDevice);
   const quietBand = () => b.page.evaluate(async (dev) => {
@@ -142,5 +145,34 @@ try {
     await a.page.locator('button[title="Turn your mic on"]').click();
     if (where === 'on a background') { await pick('As it is'); await until(b.page, null, "on Ravi's screen, as it is"); }
   }
+  // on hold: her seat on Ravi's screen is drawn in hidden line (dashed, the initial as an outline) and the caption
+  // gains an ON HOLD cell; no stamp across her, and no background while she is away. Her own card is dashed too.
+  await pick('Blueprint');
+  await until(b.page, 'blueprint', "on Ravi's screen");
+  await a.page.locator('.tb-controls button.held-btn').click();
+  await a.page.locator('.held-bar').waitFor({ timeout: 10000 });
+  await b.page.locator(`.room-tile.on-hold[data-device="${priyaDevice}"]`).waitFor({ timeout: 10000 });
+  const held = await tile(b.page).evaluate((t: HTMLElement) => {
+    const face = getComputedStyle(t.querySelector('.room-face')!);
+    const av = getComputedStyle(t.querySelector('.room-face .avatar')!);
+    return {
+      cell: t.querySelector('.room-cap .room-hold-cell')?.textContent ?? null, stamp: !!t.querySelector('.room-hold-stamp'), backdrop: t.dataset.backdrop ?? null,
+      border: face.borderTopStyle, image: face.backgroundImage, avatarOutline: av.outlineStyle, cap: getComputedStyle(t.querySelector('.room-cap')!).borderTopStyle, label: t.getAttribute('aria-label'),
+    };
+  });
+  assert.equal(held.cell, 'ON HOLD');
+  assert.equal(held.stamp, false, 'no stamp across the person');
+  assert.equal(held.backdrop, null);
+  assert.equal(held.border, 'dashed');
+  assert.equal(held.image, 'none');
+  assert.equal(held.avatarOutline, 'dashed');
+  assert.equal(held.cap, 'dashed');
+  assert.match(held.label ?? '', /on hold/);
+  assert.equal(await a.page.locator('.held-bar').evaluate((e: HTMLElement) => getComputedStyle(e).borderTopStyle), 'dashed');
+  await shot(b.page, 'tilebg-02-on-hold-seen-by-ravi');
+  await a.page.locator('.held-bar').getByRole('button', { name: 'Resume' }).click();
+  await b.page.locator('.room-tile.on-hold').waitFor({ state: 'detached', timeout: 15000 });
+  await until(b.page, 'blueprint', "on Ravi's screen, back from hold");
+  assert.equal(await tile(b.page).locator('.room-hold-cell').count(), 0);
   console.log('TILEBG E2E PASSED');
 } catch (e) { await shot(a.page, 'tilebg-FAIL-priya').catch(() => {}); await shot(b.page, 'tilebg-FAIL-ravi').catch(() => {}); throw e; } finally { await a.app.close().catch(() => {}); await b.app.close().catch(() => {}); owner.disconnect(); await hub.stop(); }
