@@ -27,6 +27,7 @@ import { SettingsView } from './views/Settings.tsx';
 import { ChatView } from './chat/ChatView.tsx';
 import { addConversation, chatState, loadDrafts, markReadUpTo, replyFromNotification, startChat, useChat } from './chat/store.ts';
 import { convTitle } from './chat/Switchboard.tsx';
+import { kindIcon, kindLabel } from './chat/spaceKind.ts';
 import type { Chip } from './chat/Switchboard.tsx';
 import { closePane, focusPane, openInPane, panesNow } from './chat/panes.ts';
 import { CLOSE, LUNCH, endOfToday, hm, todayAt } from './chat/officeTime.ts';
@@ -733,8 +734,8 @@ function Shell({ state, session }: { state: AppState; session: Session }) {
   const users = useMemo(() => new Map(session.users.map((u) => [u.id, u] as const)), [session.users]);
   const commands = useMemo(() => [
     ...[...conversations.values()].filter((c) => c.joined).map((c) => ({
-      id: `conv-${c.id}`, label: convTitle(c, users, session.me.id), icon: (c.kind === 'space' ? 'grid' : 'direct') as IconName,
-      hint: c.kind === 'space' ? 'Space' : 'Direct', run: () => openConversation(c.id, c.kind),
+      id: `conv-${c.id}`, label: convTitle(c, users, session.me.id), icon: kindIcon(c) as IconName,
+      hint: kindLabel(c) ?? 'Direct', run: () => openConversation(c.id, c.kind),
     })),
     { id: 'new-space', label: 'Create a Space', icon: 'plus' as IconName, run: () => setLens('spaces') },
     { id: 'search', label: 'Search messages and files', icon: 'search' as IconName, hint: keyText(keyFor('search')) || 'Search', run: () => openSearch({}) },
