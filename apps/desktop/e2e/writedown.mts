@@ -48,7 +48,7 @@ try {
   await shot(a.page, '01-direct-not-written');
 
   // ------------------------------------------------------------ Priya asks; Ravi is asked and agrees
-  await a.page.getByRole('button', { name: 'Write it down' }).click();
+  await a.page.locator('.write-down-btn').click();
   const ask = b.page.locator('.room-write-ask');
   await ask.waitFor({ timeout: 15000 });
   assert.match(await ask.innerText(), /Priya Raman asks to make this a meeting that is written down/);
@@ -73,7 +73,7 @@ try {
   assert.equal(room.transcribe, true);
   assert.ok(room.writtenFrom && room.occurrenceId && room.meetingId);
   const from = room.writtenFrom!;
-  assert.equal(await a.page.getByRole('button', { name: 'Write it down' }).count(), 0, 'nothing more to ask');
+  assert.equal(await a.page.locator('.write-down-btn').count(), 0, 'nothing more to ask');
 
   // both PCs load the speech model now, and lines arrive
   let lines: TranscriptLine[] = [];

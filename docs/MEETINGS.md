@@ -850,7 +850,9 @@ Delivered December 2026. A call in a Direct conversation is not written down. Pe
 - **Afterwards.** It ends like any meeting: recap card in the meeting's Space, minutes by the office model (or the rules), heard action points, draft decisions, Office memory. There is no second pipeline. The register shows the first people from when they joined the call; the transcript starts at the switch.
 - **Limits.** There is no way back to an unwritten call (leave and call again). The recap of the Direct call's own part lists no attendance, since the Room's register moved with it.
 
-Tests: `apps/hub/test/write-down.test.ts`; end to end `apps/desktop/e2e/writedown.mts`.
+- **On a phone.** The phone app runs the same Room screen, so the ask, the prompt and the notices are the same there; a phone writes nothing itself, a desktop in the meeting writes its voice.
+
+Tests: `apps/hub/test/write-down.test.ts`; end to end `apps/desktop/e2e/writedown.mts` and `writedown-phone.mts` (the prompt at a phone's size).
 
 ## Decision DNA
 

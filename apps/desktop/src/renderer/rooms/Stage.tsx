@@ -425,7 +425,7 @@ function RoomSheet({ users: officeUsers, title, onOpenConversation, meDevice, me
             </div>
           )}
           {ask && (ask.by === meId || ask.agreed.includes(meId)) && (
-            <div className="room-held-by-others" role="status">
+            <div className="room-held-by-others room-write-wait" role="status">
               <Icon name="textsize" size={16} />
               <span>{ask.by === meId ? 'You asked to make this a meeting that is written down.' : 'You agreed to make this a meeting that is written down.'} Waiting for {others.filter((p) => p.userId !== ask.by && !ask.agreed.includes(p.userId)).map((p) => nameOf(p.userId)).filter((n, i, a) => a.indexOf(n) === i).join(', ') || 'the others'}. Nothing is written until everyone agrees.</span>
             </div>
