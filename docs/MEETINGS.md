@@ -591,6 +591,86 @@ work as in any Room. Nobody watching does not close it: it stays until the prese
 the other side's ON HOLD, call waiting with Hold and answer, swap, end; Show screen watched with no
 microphone).
 
+### Joining from a browser with no app, and a guest's position (December 2026)
+
+**The https link beside the app link.** Every meeting has two links: `dexconnect://meet/<ID>`,
+which opens the app, and its page on the office's meeting site,
+`https://dexterity-meet.pages.dev/<ID or name>`. Pasted into a browser, the first only asks to open
+an app; the second is a page. The app shows both wherever it offers a meeting's link: the Meet lens
+(your personal room, On now, Upcoming), the Calendar's meeting dialog (**Copy app link** and the
+page), and now the Room's title block, where **ID 482-913-207** copies the app link and **Browser
+link** beside it copies the https one.
+
+- For the host or a co-host, **Browser link** copies the page with the passcode
+  (`…/482-913-207#Hx7kP2qR`). If the meeting's browser link was off, it is turned on first, and
+  the notice says so. When the office has turned guest links off, or the gateway is not set up,
+  nothing is copied and the notice says why.
+- For anyone else in the meeting it copies the page without the passcode: only hosts see a
+  meeting's passcode. The page then asks for it.
+
+**The page: two ways in.** Every meeting's page (with the passcode, before it, and for an ID that
+shows nothing) offers **Open in the app** (the `dexconnect://` link) and **Join in this browser**,
+which leads to the name (or to the passcode first).
+
+**How a colleague is identified in the browser: a named guest, through the lobby.** A person at
+Dexterity with no app on the computer in front of them joins exactly as a guest from outside does:
+they type their name, wait in the lobby, and a host lets them in. They are shown as a guest, they
+get the meeting and nothing else (no Directory, no conversations), and their name is marked as not
+verified where the host decides. The other choice, signing in to their account in the browser, was
+not taken:
+
+- A browser can only sign in to the office with a code made on a device that is already signed in
+  (docs/REMOTE-ACCESS.md). Someone with no app has no such device, so it would not work for the
+  person this is for; and a password typed into a page on the internet is what pairing avoids.
+- The guest path exists, is rate-limited and audited, and the host stays in charge: the lobby is
+  the check, by a person who knows who they expect.
+- Someone who has paired the web app (apps/web, the iPhone app) is signed in there already and
+  joins from it as themselves.
+
+**A call started in a Direct chat.** Its Room is held under a meeting like any other (kind
+`conversation`, the person who started it is the host), so it has an ID, an app link and a page.
+**Browser link** in its title block turns the browser link on and copies it. Whoever joins that
+way is in the call only: a browser guest never becomes a member of the Direct conversation, whose
+messages stay end-to-end encrypted between the two people. Before the passcode the page shows no
+title and no host for such a call.
+
+**Position.** Beside **Your name**, the page has an optional **Position** field (for example
+*Piping Lead*). It is the guest's own claim, like the name: nobody verifies it.
+
+- *Checked twice.* The page checks it, and the hub checks it again (`positionProblem` in
+  `packages/core/src/meet-position.ts`): up to 60 characters; letters, digits and spaces of any
+  language and `. , & / ' + # -`; no brackets, quotes, colons, line breaks or markup. A position
+  that fails is refused with a message and the guest is not put in the lobby. It is always put on
+  screens as text.
+- *Kept with the attendance.* It travels in the join frame through the gateway (which passes
+  guest frames as they are) to the guest's session on the hub, and is stored with the guest's
+  attendance (`meeting_attendance.position`), so it outlasts the meeting. The audit trail's
+  `meeting.guestKnocked` and `meeting.guestJoined` entries carry it.
+- *Shown.* In the Room's lobby list and the knock (*Asha Rao (Piping Lead, guest, name not
+  verified)*), beside the name in the People list, in the meeting's report, and in the recap's
+  attendance. Other guests see it on the guest's tile flag.
+- *In minutes, decisions and Office memory.* The office model's list of people names a guest as
+  *Asha Rao (Piping Lead, guest)*; a decision's proposer and approver are written that way in the
+  minutes, in the decision drafts and the register (so in Office memory, which reads the register).
+  Transcript lines keep the plain name, so lines still match their speakers.
+
+**Deploying.** The page's changes are part of the gateway and meeting site, which the agent cannot
+deploy: an owner clicks **Update the gateway** in Control room ▸ Outside the office. Until then the
+old page is served (no Position field, the small *Open in Dexterity Connect* line); the hub and
+app changes work with either page.
+
+**Code.** `packages/core/src/meet-position.ts`, `meet.ts` (`GuestUp` join, `RoomVisitor`,
+`GuestSeat`, `MeetingReportPerson`), `meet-lobby.ts` (`KnockView`, `knockWho`), `meet-threads.ts`
+(`RecapPerson`); `apps/hub/src/meet-guests.ts`, `meet-reports.ts`, `meet-threads.ts`,
+`meet-lobby.ts`, `meet-ai.ts`, `hub.ts` (`occPeople`, the register's `findPerson`);
+`apps/gateway/meet/landing.ts` (`waysIn`, `joinPanel`), `room.ts`;
+`apps/desktop/src/renderer/meet/GuestLink.tsx` (`BrowserLinkButton`), `rooms/Stage.tsx`,
+`meet/Recap.tsx`, `Report.tsx`, `knocks.ts`.
+**Tests.** `packages/core/test/meet-position.test.ts`; `apps/hub/test/meet-position.test.ts` (a
+Direct chat's call joined from a browser, the hub's validation, the report, the recap and a
+decision's proposer); end to end `apps/desktop/e2e/m2-guest.mts` (Browser link, the two ways in,
+the position in the lobby, the People list and the report).
+
 ## Meeting threads, action points and recaps
 
 *Delivered (November 2026): designed first, described here as built.* After any meeting, everyone

@@ -8,6 +8,7 @@ export * from './flows.ts';
 export * from './bots.ts';
 export * from './meet.ts';
 export * from './meet-lobby.ts';
+export * from './meet-position.ts';
 export * from './meetlink.ts';
 export * from './message-kinds.ts';
 export * from './webinar.ts';

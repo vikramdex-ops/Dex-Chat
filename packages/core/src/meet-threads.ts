@@ -206,7 +206,7 @@ export function inWorkingHours(t: number, workdays: number[], start: string, end
 export interface AgendaItem { id: string; n: number; text: string; minutes: number | null; doneAt: number | null }
 
 // ---------------------------------------------------------------- the recap
-export interface RecapPerson { userId: string; name: string; guest: boolean; firstJoin: number; lastLeave: number; totalMs: number; joins: number }
+export interface RecapPerson { userId: string; name: string; guest: boolean; /** A browser guest's position as they typed it. */ position?: string | null; firstJoin: number; lastLeave: number; totalMs: number; joins: number }
 export interface RecapFile { file: FileInfo; messageId: string; authorId: string; authorName: string; at: number }
 export interface RecapDecision { messageId: string; question: string; authorId: string; at: number; reached: number; outcomes: Array<{ label: string; count: number }> }
 export interface RecapPoll { messageId: string; question: string; options: Array<{ text: string; votes: number }>; voters: number }

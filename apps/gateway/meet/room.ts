@@ -36,6 +36,8 @@ export interface RoomStart {
   meetingId: string;
   passcode: string;
   name: string;
+  /** Optional, typed beside the name ("Piping Lead"); the hub checks it. */
+  position?: string;
   local: MediaStream | null;
   micOn: boolean;
   camOn: boolean;
@@ -53,6 +55,7 @@ let speaker = '';
 const state = {
   step: 'connecting' as Step,
   name: '',
+  position: '',
   local: null as MediaStream | null,
   screen: null as MediaStream | null,
   micOn: true,
@@ -111,7 +114,7 @@ function connect(): void {
   const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/m/${meetingId}/ws`);
   state.ws = ws;
   ws.onopen = () => {
-    send({ t: 'join', name: state.name, passcode });
+    send({ t: 'join', name: state.name, passcode, ...(state.position ? { position: state.position } : {}) });
     pingTimer = setInterval(() => send({ t: 'ping' }), 25_000);
   };
   ws.onmessage = (e) => {
@@ -438,7 +441,7 @@ function tile(s: GuestSeat, zoneRef: string): HTMLElement {
   const tags = h('span', { class: 'tags' },
     s.hand ? h('span', { class: 'hand', title: `Hand raised, number ${s.hand} in line` }, icon('hand', 12), String(s.hand)) : null,
     s.host ? h('span', { class: 'flag' }, 'HOST') : null,
-    s.guest && !me ? h('span', { class: 'flag' }, 'GUEST') : null,
+    s.guest && !me ? h('span', { class: 'flag', title: s.position ? `Guest · ${s.position}` : 'Guest' }, 'GUEST') : null,
   );
   const reacts = el.querySelector('.reacts') ?? h('div', { class: 'reacts', 'aria-hidden': 'true' });
   el.replaceChildren(face, cap, tags, reacts);
@@ -730,7 +733,7 @@ matchMedia('(max-width: 720px)').addEventListener?.('change', (e) => { if (e.mat
 
 function start(o: RoomStart): { leave(): void; setMic(on: boolean): void } {
   app = o.mount; meetingId = o.meetingId; passcode = o.passcode; on = o.on; speaker = o.speaker;
-  state.name = o.name; state.local = o.local; state.micOn = o.micOn; state.camOn = o.camOn;
+  state.name = o.name; state.position = o.position ?? ''; state.local = o.local; state.micOn = o.micOn; state.camOn = o.camOn;
   state.step = 'connecting'; state.attempts = 0; state.joinedAt = null; state.ended = ''; state.endKind = null;
   applyMic();
   connect();

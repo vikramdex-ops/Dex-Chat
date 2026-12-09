@@ -3,7 +3,7 @@
 // breakouts; and the office's meeting totals by week for the Control room. Attendance is written
 // as people come and go, so a report survives the hub restarting mid-meeting.
 import type { DatabaseSync } from 'node:sqlite';
-import { isWebGuest } from '@dex/core';
+import { GUEST_POSITION_MAX, isWebGuest } from '@dex/core';
 import type { MeetingKind, MeetingReport, MeetingReportPerson, MeetingUsage, PublicUser, RecordingInfo, RoomInfo, WebinarReport } from '@dex/core';
 import type { Meeting } from './meetings.ts';
 
@@ -47,7 +47,8 @@ export class ReportError extends Error {}
 /** What the Rooms tell the reports as a meeting runs (all keyed by the meeting's main Room). */
 export interface RoomTracker {
   opened(room: RoomInfo & { meeting: Meeting | null }): void;
-  joined(roomId: string, userId: string, deviceId: string, name: string): void;
+  /** `position`: a browser guest's, as they typed it (checked by meet-guests.ts). */
+  joined(roomId: string, userId: string, deviceId: string, name: string, position?: string | null): void;
   left(roomId: string, userId: string, deviceId: string): void;
   hand(roomId: string, userId: string): void;
   reaction(roomId: string, userId: string, emoji: string): void;
@@ -57,7 +58,7 @@ export interface RoomTracker {
 }
 
 interface SessionRow { room_id: string; meeting_id: string | null; title: string; kind: MeetingKind; conv_id: string; host_id: string; started_at: number; ended_at: number | null; peak: number; breakouts: number }
-interface Seg { user_id: string; device_id: string; name: string; guest: number; joined_at: number; left_at: number | null }
+interface Seg { user_id: string; device_id: string; name: string; guest: number; joined_at: number; left_at: number | null; position: string | null }
 
 const DAY = 86400_000;
 
@@ -95,6 +96,8 @@ export class MeetReports implements RoomTracker {
   constructor(db: DatabaseSync) {
     this.db = db;
     db.exec(SCHEMA);
+    // a browser guest's position, kept with their attendance (the participant record)
+    try { db.exec('ALTER TABLE meeting_attendance ADD COLUMN position TEXT'); } catch { /* already there */ }
     // meetings that were running when the hub stopped: close them where the last person left
     const open = db.prepare('SELECT room_id, started_at FROM meeting_sessions WHERE ended_at IS NULL').all() as Array<{ room_id: string; started_at: number }>;
     for (const s of open) {
@@ -110,12 +113,18 @@ export class MeetReports implements RoomTracker {
       .run(room.id, room.meeting?.id ?? null, room.meeting?.title ?? '', room.meeting?.kind ?? 'conversation', room.convId, room.hostId ?? room.startedBy, room.startedAt);
   }
 
-  joined(roomId: string, userId: string, deviceId: string, name: string, now = Date.now()): void {
+  joined(roomId: string, userId: string, deviceId: string, name: string, position: string | null = null, now = Date.now()): void {
     if (this.db.prepare('SELECT 1 FROM meeting_attendance WHERE room_id = ? AND device_id = ? AND left_at IS NULL').get(roomId, deviceId)) return;
-    this.db.prepare('INSERT INTO meeting_attendance (room_id, user_id, device_id, name, guest, joined_at) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(roomId, userId, deviceId, name.slice(0, 80), isWebGuest(userId) ? 1 : 0, now);
+    this.db.prepare('INSERT INTO meeting_attendance (room_id, user_id, device_id, name, guest, joined_at, position) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(roomId, userId, deviceId, name.slice(0, 80), isWebGuest(userId) ? 1 : 0, now, isWebGuest(userId) && position ? position.slice(0, GUEST_POSITION_MAX) : null);
     const here = (this.db.prepare('SELECT COUNT(DISTINCT user_id) AS n FROM meeting_attendance WHERE room_id = ? AND left_at IS NULL').get(roomId) as { n: number }).n;
     this.db.prepare('UPDATE meeting_sessions SET peak = MAX(peak, ?) WHERE room_id = ?').run(here, roomId);
+  }
+
+  /** The position a browser guest typed when they joined (their id is theirs for one visit), or null. */
+  positionOf(userId: string): string | null {
+    if (!isWebGuest(userId)) return null;
+    return (this.db.prepare('SELECT position FROM meeting_attendance WHERE user_id = ? AND position IS NOT NULL LIMIT 1').get(userId) as { position: string } | undefined)?.position ?? null;
   }
 
   left(roomId: string, _userId: string, deviceId: string, now = Date.now()): void {
@@ -159,7 +168,7 @@ export class MeetReports implements RoomTracker {
       const spans = list.map((g): [number, number] => [g.joined_at, g.left_at ?? end]);
       const { total, spans: joins } = sumIntervals(spans);
       return {
-        userId, name: list[list.length - 1].name, guest: !!list[0].guest,
+        userId, name: list[list.length - 1].name, guest: !!list[0].guest, position: list.find((g) => g.position)?.position ?? null,
         firstJoin: Math.min(...spans.map((x) => x[0])), lastLeave: Math.max(...spans.map((x) => x[1])), totalMs: total, joins,
         hands: acts.filter((a) => a.user_id === userId && a.kind === 'hand').length,
         reactions: acts.filter((a) => a.user_id === userId && a.kind === 'reaction').length,

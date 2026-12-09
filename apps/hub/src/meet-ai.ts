@@ -4,7 +4,7 @@
 // The decisions in them become Decision DNA drafts. Without the model (off, not downloaded, or it
 // failed) the rule-written minutes stand and their decisions become the drafts instead.
 import type { DatabaseSync } from 'node:sqlite';
-import { AI_MERGE_SCHEMA, AI_MINUTES_SCHEMA, AI_MINUTES_SYSTEM, aiMergePrompt, aiMinutesPrompt, checkAiDraft, chunkLines } from '@dex/core';
+import { AI_MERGE_SCHEMA, AI_MINUTES_SCHEMA, AI_MINUTES_SYSTEM, aiMergePrompt, aiMinutesPrompt, checkAiDraft, chunkLines, labelDecisionPeople } from '@dex/core';
 import type { AiDraft, AiLine, MeetOccurrence, Minutes, NibPerson, PublicUser } from '@dex/core';
 import type { Llm } from './llm.ts';
 
@@ -108,7 +108,9 @@ export class MeetAi {
     tell('running');
     try {
       const people = this.d.people(occId);
-      const names = [...new Set([...people.map((p) => p.name), ...lines.map((l) => l.speaker)])];
+      // a guest is listed with the position they gave ("Asha Rao (Piping Lead, guest)"); a speaker listed so is not listed again by name alone
+      const listed = new Set(people.map((p) => p.name));
+      const names = [...new Set([...people.map((p) => p.label ?? p.name), ...lines.map((l) => l.speaker).filter((n) => !listed.has(n))])];
       const parts = chunkLines(lines);
       const drafts: AiDraft[] = [];
       for (let i = 0; i < parts.length; i++) {
@@ -125,7 +127,7 @@ export class MeetAi {
         drafts.unshift({ overview: merged.overview, summary: merged.summary, topics: [], decisions: [], actions: [], open_questions: [] });
         for (const d of drafts.slice(1)) { d.overview = ''; d.summary = []; }
       }
-      const m = checkAiDraft(drafts, { lines, people, today: localDate(occ.startedAt) }, { model: this.d.modelId(), at: this.now(), speakers: rules.speakers });
+      const m = labelDecisionPeople(checkAiDraft(drafts, { lines, people, today: localDate(occ.startedAt) }, { model: this.d.modelId(), at: this.now(), speakers: rules.speakers }), people);
       if (m.empty) { await fallback('The model found nothing it could support from the transcript.'); tell('failed', 'The model found nothing it could support from the transcript.'); return; }
       this.d.db.prepare(`UPDATE meet_ai_minutes SET state = 'done', json = ?, done_at = ?, error = NULL WHERE occ_id = ?`).run(JSON.stringify(m), this.now(), occId);
       this.d.log('info', 'AI minutes written', { occ: occId, parts: parts.length, kept: m.ai?.checked, dropped: m.ai?.dropped });

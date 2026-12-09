@@ -58,7 +58,8 @@ import { MeetAi } from './meet-ai.ts';
 import { FollowUpError, FollowUps } from './meet-followup.ts';
 import { OfficeGraph } from './office-graph.ts';
 import { DecisionError as DnaError, Decisions as DecisionDna } from './decision-dna.ts';
-import { findPerson as findNibPerson } from '@dex/core';
+import { findPerson as findNibPerson, guestLabel } from '@dex/core';
+import type { NibPerson } from '@dex/core';
 import { Recordings, RecordingError } from './recordings.ts';
 import { Webinars, WebinarError } from './webinars.ts';
 import { MEET_ORG_DEFAULT, isWebGuest, isWebGuestDevice, normalizeSlug, siteBase, siteUrlProblem } from '@dex/core';
@@ -734,8 +735,10 @@ export class Hub {
       deliver: (userIds, name, data) => this.deliver(userIds, name, () => data),
       findPerson: (name, occId) => {
         const staff = this.store.activeUsers().filter((u) => u.role !== 'bot').map((u) => ({ id: u.id, name: u.displayName }));
-        const p = findNibPerson(name, [...staff, ...(occId ? this.transcripts.people(occId) : [])]);
-        return p ? { id: staff.some((s) => s.id === p.id) ? p.id : null, name: p.name } : { id: null, name };
+        // a guest is written with the position they gave: "Asha Rao (Piping Lead, guest)" (the minutes may name them so already)
+        const guests = occId ? this.occPeople(occId).filter((g) => g.label) : [];
+        const p = guests.find((g) => g.label === name) ?? findNibPerson(name, [...staff, ...guests]);
+        return p ? { id: staff.some((s) => s.id === p.id) ? p.id : null, name: p.label ?? p.name } : { id: null, name };
       },
       actionStatuses: (ids) => ids.length ? this.store.db.prepare(`SELECT id, status FROM action_points WHERE id IN (${ids.map(() => '?').join(',')})`).all(...ids) as Array<{ id: string; status: 'open' | 'done' | 'dropped' }> : [],
       judge: async (a, b) => {
@@ -754,7 +757,7 @@ export class Hub {
       modelId: () => this.policies.get().aiModel ?? DEFAULT_LLM,
       occurrence: (id) => this.meetThreads.occurrence(id),
       lines: (occId) => linesForAi(this.transcripts, this.store.db, this.meetThreads, occId),
-      people: (occId) => this.transcripts.people(occId),
+      people: (occId) => this.occPeople(occId),
       ruleMinutes: (occId) => this.transcripts.minutesOf(null, this.meetThreads.occurrence(occId)!),
       written: async (occ, m, lines, source) => {
         if (!m.empty) await this.dna.fromMinutes(occ, m, lines.map((l) => ({ at: l.at, speaker: l.speaker, text: l.text, id: l.id })), source);
@@ -917,6 +920,7 @@ export class Hub {
       answer: (me, meetingId, deviceIds, allow) => this.rooms.answer(me, meetingId, deviceIds, allow),
       userById: (uid) => this.store.userById(uid),
       guestName: (uid) => this.meetGuests.visitors([uid])[0]?.name ?? null,
+      guestPosition: (uid) => this.meetGuests.visitors([uid])[0]?.position ?? null,
       deliver: (userIds, name, data) => this.deliver(userIds, name, () => data),
       card: (uid, ref, body) => this.nib.postKnock(uid, ref, body),
       cardsChanged: (uids) => this.nib.touch(uids, 'knock'),
@@ -1398,6 +1402,11 @@ export class Hub {
 
   private emit(name: string, data: unknown, filter: (c: Conn) => boolean = () => true): void {
     for (const c of this.conns) if (c.ready && filter(c)) this.send(c, { t: 'evt', name, data });
+  }
+
+  /** An occurrence's people for minutes and the register: guests carry a label with the position they typed ("Asha Rao (Piping Lead, guest)"). */
+  private occPeople(occId: string): NibPerson[] {
+    return this.transcripts.people(occId).map((p) => (isWebGuest(p.id) ? { ...p, label: guestLabel(p.name, this.reports.positionOf(p.id)) } : p));
   }
 
   /** Send an event to every connected device of the given people. */

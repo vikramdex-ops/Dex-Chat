@@ -26,6 +26,8 @@ interface Knock {
   userId: string;
   name: string;
   guest: boolean;
+  /** A browser guest's position as they typed it. */
+  position: string;
   at: number;
   state: KnockState;
   by: string | null;
@@ -46,6 +48,8 @@ export interface LobbyDeps {
   userById(id: string): PublicUser | null;
   /** A browser guest's name as they typed it. */
   guestName(userId: string): string | null;
+  /** The position a browser guest typed beside their name, or null. */
+  guestPosition?(userId: string): string | null;
   deliver(userIds: string[], name: string, data: unknown): void;
   /** A card in someone's conversation with Nib (once per knock and person); false when Nib cannot reach them. */
   card(userId: string, ref: string, body: string): boolean;
@@ -81,7 +85,7 @@ export class MeetLobby {
     const m = snap?.meeting ?? this.d.meeting(k.meetingId);
     const s = snap === undefined ? this.d.lobbyOf(k.meetingId) : snap;
     return {
-      id: k.id, meetingId: k.meetingId, title: m?.title || 'Meeting', kind: m?.kind ?? 'instant', name: k.name, userId: k.guest ? '' : k.userId, guest: k.guest,
+      id: k.id, meetingId: k.meetingId, title: m?.title || 'Meeting', kind: m?.kind ?? 'instant', name: k.name, userId: k.guest ? '' : k.userId, guest: k.guest, ...(k.position ? { position: k.position } : {}),
       at: k.at, state: k.state, by: k.by, decidedAt: k.decidedAt, joinedAt: k.joinedAt, live: !!s?.room, hostIn: !!s?.hostIn,
     };
   }
@@ -96,7 +100,7 @@ export class MeetLobby {
     for (const w of waiting) {
       if (openNow.has(w.deviceId)) continue;
       const { name, guest } = this.nameOf(w.userId);
-      const k: Knock = { id: ulid(), meetingId, deviceId: w.deviceId, userId: w.userId, name, guest, at: w.at, state: 'waiting', by: null, decidedAt: null, joinedAt: null, told: new Set() };
+      const k: Knock = { id: ulid(), meetingId, deviceId: w.deviceId, userId: w.userId, name, guest, position: guest ? this.d.guestPosition?.(w.userId) ?? '' : '', at: w.at, state: 'waiting', by: null, decidedAt: null, joinedAt: null, told: new Set() };
       openNow.set(w.deviceId, k);
       this.knocks.set(k.id, k);
       fresh.push(k);
