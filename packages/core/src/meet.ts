@@ -165,7 +165,7 @@ export interface MeetingUsage {
 /** From the browser guest, through the gateway, to the hub. */
 export type GuestUp =
   /** `position` is optional ("Piping Lead"): checked on the hub (meet-position.ts), shown beside the name. */
-  | { t: 'join'; name: string; passcode: string; position?: string }
+  | { t: 'join'; name: string; passcode: string; position?: string; /** Optional too ("Acme Engineering"): the hub keeps it with the position as one line. */ company?: string }
   | { t: 'signal'; to: string; data: unknown }
   | { t: 'media'; muted: boolean; camera: boolean; screen: boolean }
   | { t: 'hand'; up: boolean }

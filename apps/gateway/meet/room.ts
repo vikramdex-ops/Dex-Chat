@@ -40,6 +40,7 @@ export interface RoomStart {
   name: string;
   /** Optional, typed beside the name ("Piping Lead"); the hub checks it. */
   position?: string;
+  company?: string;
   local: MediaStream | null;
   micOn: boolean;
   camOn: boolean;
@@ -58,6 +59,7 @@ const state = {
   step: 'connecting' as Step,
   name: '',
   position: '',
+  company: '',
   local: null as MediaStream | null,
   screen: null as MediaStream | null,
   micOn: true,
@@ -116,7 +118,7 @@ function connect(): void {
   const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/m/${meetingId}/ws`);
   state.ws = ws;
   ws.onopen = () => {
-    send({ t: 'join', name: state.name, passcode, ...(state.position ? { position: state.position } : {}) });
+    send({ t: 'join', name: state.name, passcode, ...(state.position ? { position: state.position } : {}), ...(state.company ? { company: state.company } : {}) });
     pingTimer = setInterval(() => send({ t: 'ping' }), 25_000);
   };
   ws.onmessage = (e) => {
@@ -777,7 +779,7 @@ matchMedia('(max-width: 720px)').addEventListener?.('change', (e) => { if (e.mat
 
 function start(o: RoomStart): { leave(): void; setMic(on: boolean): void } {
   app = o.mount; meetingId = o.meetingId; passcode = o.passcode; on = o.on; speaker = o.speaker;
-  state.name = o.name; state.position = o.position ?? ''; state.local = o.local; state.micOn = o.micOn; state.camOn = o.camOn;
+  state.name = o.name; state.position = o.position ?? ''; state.company = o.company ?? ''; state.local = o.local; state.micOn = o.micOn; state.camOn = o.camOn;
   state.step = 'connecting'; state.attempts = 0; state.joinedAt = null; state.ended = ''; state.endKind = null;
   applyMic();
   connect();

@@ -48,16 +48,20 @@ try {
   g.on('console', (m: any) => { if (m.type() === 'error') console.log('[guest console]', m.text()); });
   await g.goto(url);
   await g.locator('#join-name').waitFor();
+  await g.locator('#join-name').fill('Dana Wright');
+  // position and company: the host reads them as one line beside her name
+  await g.locator('#join-position').fill('Piping Lead');
+  await g.locator('#join-company').fill('Acme Engineering');
   // the landing page a client sees when they open the link, light and dark
   await sleep(800);
   await gShot(g, 'guesttile-01-landing-light');
   await g.emulateMedia({ colorScheme: 'dark' }); await sleep(300); await gShot(g, 'guesttile-01-landing-dark'); await g.emulateMedia({ colorScheme: 'light' });
-  await g.locator('#join-name').fill('Dana Wright');
   await g.getByRole('button', { name: 'Check camera and mic' }).click();
   await g.locator('.preview video').waitFor({ timeout: 15000 });
   await g.getByRole('button', { name: /Join the meeting|Ask to join/ }).click();
   const row = a.page.locator('.room-lobby li', { hasText: 'Dana Wright' });
   await row.waitFor({ timeout: 20000 });
+  assert.match(await row.innerText(), /Piping Lead, Acme Engineering/);
   await row.getByRole('button', { name: 'Admit' }).click();
   await g.locator('.room .tile').first().waitFor({ timeout: 20000 });
 
