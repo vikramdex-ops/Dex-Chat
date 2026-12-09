@@ -20,6 +20,9 @@ body.in-room #app { display: block; padding: 0; }
 .banner.amber { border-left-color: var(--amber); background: var(--amber-soft); }
 .banner.amber .mono { color: var(--amber-ink); }
 .banner .icon-btn { margin-left: auto; }
+/* people on hold: hidden line, as their seat is drawn in the app (there, but out of view), with the ON HOLD cell */
+.banner.held { border: 1.5px dashed var(--text-3); background: var(--layer); }
+.banner.held .mono { font-weight: 500; letter-spacing: .1em; color: var(--text-2); padding-right: 10px; border-right: 1px dashed var(--text-3); }
 .field { grid-area: field; min-height: 0; overflow: auto; display: grid; align-content: center; gap: 14px; padding: 18px; border: 1px solid var(--text-3); outline: 1px solid var(--stroke-strong); outline-offset: 4px; background: var(--layer); }
 .field.sharing { grid-template-rows: minmax(0, 1fr) auto; align-content: stretch; }
 .grid { display: grid; grid-template-columns: repeat(var(--cols, 2), minmax(0, 1fr)); gap: 16px; }
@@ -27,6 +30,21 @@ body.in-room #app { display: block; padding: 0; }
 .tile { position: relative; aspect-ratio: 16 / 10; min-width: 0; }
 .face-box { position: absolute; inset: 0; display: grid; place-items: center; overflow: hidden; border-radius: var(--radius); border: 1px solid var(--stroke-strong); background-color: color-mix(in srgb, var(--tint) 12%, var(--tile)); }
 .tile .face { background: var(--tint); }
+/* camera off, an office background chosen: it is behind the initial, as in the app */
+.tile.has-backdrop .face-box { background: var(--backdrop) center / cover no-repeat, var(--tile); }
+.tile.has-backdrop .face { box-shadow: 0 0 0 3px var(--layer), 0 0 0 4px var(--stroke-strong); }
+/* the speaker: a highlighter stroke over the name, drawn left to right (the app's mark; one ink for everyone) */
+.tile { --hl: #ffe45c; --hl-ink: #15191b; }
+.tile .cap > span { position: relative; isolation: isolate; transition: color .12s; }
+.tile .cap > span::before {
+  content: ''; position: absolute; z-index: -1; inset: 2px 3px 2px 2px; background: var(--hl);
+  border-radius: 2px 7px 3px 6px / 6px 2px 7px 3px; transform: rotate(-.6deg) skewX(-5deg);
+  clip-path: inset(0 100% 0 0); opacity: 0;
+  transition: clip-path .5s cubic-bezier(.2, .8, .2, 1), opacity .5s .1s;
+}
+.tile.speaking .cap > span::before { clip-path: inset(0 0 0 0); opacity: 1; transition: clip-path .34s cubic-bezier(.2, .8, .2, 1), opacity .01s; }
+.tile.speaking .cap > span { color: var(--hl-ink); }
+@media (prefers-reduced-motion: reduce) { .tile .cap > span::before, .tile.speaking .cap > span::before { clip-path: none; transition: opacity .12s; } }
 .tile.hand-up .face-box { border-color: var(--amber); box-shadow: 0 0 0 2px var(--amber-soft); }
 .tags { position: absolute; right: 8px; top: 8px; display: flex; gap: 4px; }
 /* the tile's tags (a raised hand's place in line, HOST, GUEST): scoped to .tags, so the Raise hand
