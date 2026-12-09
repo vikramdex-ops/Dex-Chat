@@ -101,3 +101,24 @@ export const worthKeeping = (text: string, ms: number): boolean => {
   const w = t.toLowerCase().split(/\s+/);
   return !(w.length >= 6 && new Set(w).size <= 2);
 };
+
+/**
+ * A model stuck in a loop writes one phrase over and over ("I'm good at it. I'm good at it. I'm
+ * good at it."): a phrase of up to eight words said three or more times in a row is kept once.
+ * Twice in a row is left alone, because people do say "no, no" and "very, very".
+ */
+export const onceOnly = (text: string): string => {
+  const words = text.trim().split(/\s+/);
+  const same = words.map((w) => w.toLowerCase().replace(/[^\p{L}\p{N}']/gu, ''));
+  const out: string[] = [];
+  for (let i = 0; i < words.length;) {
+    let skipped = false;
+    for (let n = 1; n <= 8 && i + n * 3 <= words.length; n++) {
+      let reps = 1;
+      while (i + (reps + 1) * n <= words.length && same.slice(i, i + n).every((w, k) => w && w === same[i + reps * n + k])) reps++;
+      if (reps >= 3) { out.push(...words.slice(i + (reps - 1) * n, i + reps * n)); i += reps * n; skipped = true; break; }
+    }
+    if (!skipped) out.push(words[i++]);
+  }
+  return out.join(' ');
+};
