@@ -25,7 +25,7 @@ assert.ok((await owner.request('admin.remote.get')).status.connected, 'hub reach
 
 const a = await launch('priya', 'Priya Raman', { audio: voices().a });
 const browser = await pw.chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-audio-capture=${voices().b}`] });
-const gShot = (p: any, name: string) => p.screenshot({ path: path.join(OUT, `${name}.png`) });
+const gShot = (p: any, name: string) => p.screenshot({ path: path.join(OUT, `${name}.png`), fullPage: /landing/.test(name) });
 try {
   await a.page.reload(); await a.page.locator('.frame').waitFor();
   // Priya starts a meeting with her camera off, picks Blueprint, and turns the guest link on
