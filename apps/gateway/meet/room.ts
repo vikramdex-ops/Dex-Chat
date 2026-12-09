@@ -12,6 +12,8 @@ import { InputBatcher, KEYS, domButton, fromPicture, wheelNotches } from '@dex/c
 import type { InputEvent, MouseButton } from '@dex/core/assist';
 import { BROWSER_VIEW_ONLY } from '@dex/core/meet-control';
 import { capName, elapsed, h, icon, initials, tintFor, toast } from './shared.ts';
+// the same office backgrounds the app paints, for a tile with the camera off
+import { tileBackdrop, tileBackdropUrl } from '../../desktop/src/renderer/rooms/backgrounds.ts';
 
 type Step = 'connecting' | 'lobby' | 'room' | 'ended';
 interface Link { pc: RTCPeerConnection; polite: boolean; makingOffer: boolean; ignoreOffer: boolean; senders: RTCRtpSender[]; streams: MediaStream[] }
@@ -425,6 +427,11 @@ function tile(s: GuestSeat, zoneRef: string): HTMLElement {
   el.style.setProperty('--tint', tintFor(s.deviceId));
   el.classList.toggle('has-video', camLive);
   el.classList.toggle('hand-up', s.hand > 0);
+  // camera off: the office background they chose is behind the initial
+  const behind = tileBackdrop({ hasVideo: camLive, backdrop: s.backdrop });
+  el.classList.toggle('has-backdrop', !!behind && behind !== 'custom');
+  if (behind && behind !== 'custom') { el.dataset.backdrop = behind; el.style.setProperty('--backdrop', `url("${tileBackdropUrl(behind)}")`); }
+  else { delete el.dataset.backdrop; el.style.removeProperty('--backdrop'); }
   el.setAttribute('aria-label', `${zoneRef} · ${me ? 'You' : s.name}${s.muted ? ' · mic off' : ''}${s.hand ? ` · hand raised (${s.hand})` : ''}`);
   // keep the video element (and its playback) when only the caption changes
   let v = el.querySelector('video');
@@ -550,7 +557,7 @@ function renderBanners(): void {
   // let in before the host came: they have been told and join from wherever they are
   if (r.hostAway) out.push(h('div', { class: 'banner', role: 'status' }, h('span', { class: 'mono' }, 'HOST · ON THE WAY'), h('span', {}, `${r.hostAway} let you in and has been told you are here. They join you shortly.`)));
   // people who put the meeting on hold keep their seat; they are not connected until they come back
-  if (r.held?.length) out.push(h('div', { class: 'banner', role: 'status' }, h('span', { class: 'mono' }, 'ON HOLD'),
+  if (r.held?.length) out.push(h('div', { class: 'banner held', role: 'status' }, h('span', { class: 'mono' }, 'ON HOLD'),
     h('span', {}, r.held.length === 1 ? `${r.held[0].name} put the meeting on hold and will be back.` : `${r.held.map((x) => x.name).join(', ')} put the meeting on hold and will be back.`)));
   if (state.askUnmute && !state.micOn) {
     out.push(h('div', { class: 'banner amber', role: 'alertdialog' }, h('span', {}, `${state.askUnmute} asks you to turn your mic on`),
@@ -679,6 +686,43 @@ function ensureLink(deviceId: string): Link {
   pc.onconnectionstatechange = () => { if (pc.connectionState === 'failed') pc.restartIce(); };
   return link;
 }
+
+// ------------------------------------------------------------------ who is speaking
+// As in the app (rooms/speech.ts): each voice is read ten times a second; a short pause in a sentence
+// still counts as speaking. The tile's name gets the highlighter stroke; a muted seat never does.
+const VOICE_TICK = 100, VOICE_LOUD = 0.045, VOICE_HOLD = 4;
+interface Voice { stream: MediaStream; src: MediaStreamAudioSourceNode; an: AnalyserNode; buf: Uint8Array<ArrayBuffer>; quiet: number }
+const voices = new Map<string, Voice>();
+let voiceCtx: AudioContext | null = null;
+function voiceTick(): void {
+  const self = state.self?.deviceId;
+  if (!state.room || !self) { for (const v of voices.values()) v.src.disconnect(); voices.clear(); return; }
+  const want = new Map<string, MediaStream>();
+  if (state.micOn && state.local?.getAudioTracks().length) want.set(self, state.local);
+  for (const [dev, l] of state.links) { const s = l.streams[0]; if (s?.getAudioTracks().length) want.set(dev, s); }
+  for (const [dev, v] of voices) if (want.get(dev) !== v.stream) { v.src.disconnect(); voices.delete(dev); tileEls.get(dev)?.classList.remove('speaking'); }
+  for (const [dev, stream] of want) {
+    if (voices.has(dev)) continue;
+    try {
+      voiceCtx ??= new AudioContext();
+      const src = voiceCtx.createMediaStreamSource(stream);
+      const an = voiceCtx.createAnalyser();
+      an.fftSize = 512;
+      src.connect(an);
+      voices.set(dev, { stream, src, an, buf: new Uint8Array(new ArrayBuffer(an.fftSize)), quiet: VOICE_HOLD });
+    } catch { /* no audio here: no speaker mark */ }
+  }
+  if (voiceCtx?.state === 'suspended') void voiceCtx.resume().catch(() => {});
+  for (const [dev, v] of voices) {
+    v.an.getByteTimeDomainData(v.buf);
+    let sum = 0;
+    for (let i = 0; i < v.buf.length; i++) { const x = (v.buf[i] - 128) / 128; sum += x * x; }
+    v.quiet = Math.sqrt(sum / v.buf.length) > VOICE_LOUD ? 0 : v.quiet + 1;
+    const muted = state.room.seats.find((s) => s.deviceId === dev)?.muted ?? true;
+    tileEls.get(dev)?.classList.toggle('speaking', v.quiet < VOICE_HOLD && !muted);
+  }
+}
+setInterval(voiceTick, VOICE_TICK);
 
 const audioEls = new Map<string, HTMLAudioElement>();
 function playAudio(deviceId: string, stream: MediaStream): void {

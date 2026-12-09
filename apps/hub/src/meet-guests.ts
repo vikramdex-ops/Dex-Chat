@@ -394,6 +394,7 @@ export class MeetGuests {
         deviceId: p.deviceId, name: nameOf(p.userId), muted: p.muted, camera: p.camera, screen: p.screen,
         host: p.userId === r.hostId || (r.coHosts ?? []).includes(p.userId), guest: isWebGuest(p.userId), hand: hands.get(p.deviceId) ?? 0,
         ...(p.screen && !presenterRefusal(p) && r.meetingKind !== 'webinar' ? { controllable: true } : {}),
+        ...(p.backdrop && p.backdrop !== 'custom' ? { backdrop: p.backdrop } : {}),
       })),
       control: c ? { presenterDevice: c.presenterDevice, controllerDevice: c.controllerDevice, controllerName: nameOf(c.controllerId) } : null,
       breakout: r.breakoutName ?? null,
