@@ -56,6 +56,26 @@ try {
   await sleep(800);
   await gShot(g, 'guesttile-01-landing-light');
   await g.emulateMedia({ colorScheme: 'dark' }); await sleep(300); await gShot(g, 'guesttile-01-landing-dark'); await g.emulateMedia({ colorScheme: 'light' });
+  // the same page at phone width: the three fields and Join are one above the other, nothing wider than the screen
+  const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+  const gp = await phone.newPage();
+  await gp.goto(url);
+  await gp.locator('#join-name').fill('Dana Wright');
+  await gp.locator('#join-position').fill('Piping Lead');
+  await gp.locator('#join-company').fill('Acme Engineering');
+  await sleep(600);
+  const fit = await gp.evaluate(() => {
+    const box = (q: string) => { const r = document.querySelector(q)!.getBoundingClientRect(); return { l: Math.round(r.left), r: Math.round(r.right), t: Math.round(r.top), b: Math.round(r.bottom), h: Math.round(r.height) }; };
+    return { wide: document.documentElement.scrollWidth, view: window.innerWidth, name: box('#join-name'), position: box('#join-position'), company: box('#join-company'), join: box('form.join button[type=submit]') };
+  });
+  console.log('phone fit', JSON.stringify(fit));
+  assert.ok(fit.wide <= fit.view, `the page is no wider than the phone (${fit.wide} > ${fit.view})`);
+  for (const k of ['name', 'position', 'company', 'join'] as const) { assert.ok(fit[k].l >= 0 && fit[k].r <= fit.view, `${k} is inside the screen`); assert.ok(fit[k].h >= 42, `${k} is tall enough to tap`); }
+  assert.ok(fit.name.b <= fit.position.t && fit.position.b <= fit.company.t && fit.company.b <= fit.join.t, 'name, position, company and Join are stacked in that order');
+  await gp.screenshot({ path: path.join(OUT, 'guesttile-01-landing-phone.png'), fullPage: true });
+  await gp.locator('#join-company').scrollIntoViewIfNeeded();
+  await gp.screenshot({ path: path.join(OUT, 'guesttile-01-landing-phone-form.png') });
+  await phone.close();
   await g.getByRole('button', { name: 'Check camera and mic' }).click();
   await g.locator('.preview video').waitFor({ timeout: 15000 });
   await g.getByRole('button', { name: /Join the meeting|Ask to join/ }).click();
