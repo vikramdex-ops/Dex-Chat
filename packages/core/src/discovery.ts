@@ -102,6 +102,8 @@ export class HubFinder extends EventEmitter {
       this.emit('hub', found, isNew);
     });
     socket.bind(0, () => {
+      // stopped (or stopped and started again) before the socket was bound: no timer is left running for it
+      if (this.socket !== socket) return;
       try { socket.setBroadcast(true); } catch { /* not fatal */ }
       this.probe();
       this.timer = setInterval(() => this.probe(), this.opts.intervalMs);
@@ -112,8 +114,11 @@ export class HubFinder extends EventEmitter {
     if (!this.socket) return;
     const msg = Buffer.from(JSON.stringify({ app: APP_ID, v: PROTOCOL_VERSION, kind: 'probe' } satisfies Probe));
     const targets = this.opts.targets.length ? this.opts.targets : broadcastTargets();
+    // the finder can be stopped while this loop runs (a send's error reaches a listener that stops it, the app is closing)
+    const socket = this.socket;
     for (const addr of targets) {
-      this.socket.send(msg, this.opts.port, addr, () => { /* unreachable subnets are normal */ });
+      if (this.socket !== socket) return;
+      try { socket.send(msg, this.opts.port, addr, () => { /* unreachable subnets are normal */ }); } catch { return; /* the socket closed under us */ }
     }
   }
 

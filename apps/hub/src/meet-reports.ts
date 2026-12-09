@@ -54,6 +54,8 @@ export interface RoomTracker {
   breakoutsOpened(roomId: string, rooms: number): void;
   breakoutsClosed(roomId: string): void;
   closed(roomId: string): void;
+  /** The Room moved to another meeting and conversation (a Direct call that became a meeting). */
+  moved?(room: RoomInfo & { meeting: Meeting | null }): void;
 }
 
 interface SessionRow { room_id: string; meeting_id: string | null; title: string; kind: MeetingKind; conv_id: string; host_id: string; started_at: number; ended_at: number | null; peak: number; breakouts: number }
@@ -135,6 +137,11 @@ export class MeetReports implements RoomTracker {
   }
 
   breakoutsClosed(): void { /* the count is kept when they open */ }
+
+  moved(room: RoomInfo & { meeting: Meeting | null }): void {
+    this.db.prepare('UPDATE meeting_sessions SET meeting_id = ?, title = ?, kind = ?, conv_id = ?, host_id = ? WHERE room_id = ?')
+      .run(room.meeting?.id ?? null, room.meeting?.title ?? '', room.meeting?.kind ?? 'conversation', room.convId, room.hostId ?? room.startedBy, room.id);
+  }
 
   closed(roomId: string, now = Date.now()): void {
     this.db.prepare('UPDATE meeting_attendance SET left_at = ? WHERE room_id = ? AND left_at IS NULL').run(now, roomId);

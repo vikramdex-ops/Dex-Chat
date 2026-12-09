@@ -369,7 +369,8 @@ export function startCalls(deviceId: string, notify: (title: string, body: strin
         d.room.share ? 'Watch it: no microphone or camera needed' : state.room ? 'You are in a call: hold it and answer, or not now' : `${d.room.video ? 'Video' : 'Voice'} Room · join with voice or video`);
     } else if (name === 'room.updated') {
       const r = data as RoomInfo;
-      const active = r.parentId || r.purpose ? state.active : new Map(state.active).set(r.convId, r);
+      // a Room is listed under one conversation: a Direct call that became a meeting moved to the meeting's Space
+      const active = r.parentId || r.purpose ? state.active : new Map([...state.active].filter(([, x]) => x.id !== r.id)).set(r.convId, r);
       if (state.held?.room.id === r.id) { set({ held: { ...state.held, room: r }, active }); return; }
       if (state.room?.id === r.id) {
         // close links to devices that left, or went on hold (they reach out again when they come back)
@@ -383,11 +384,16 @@ export function startCalls(deviceId: string, notify: (title: string, body: strin
         const sharing = r.participants.some((p) => p.screen && p.deviceId !== myDevice);
         const layout = sharing && !wasSharing ? 'presentation' : !sharing && wasSharing && state.layout === 'presentation' && !state.screen ? layoutPref() : state.layout;
         const pinned = state.pinned && r.participants.some((p) => p.deviceId === state.pinned) ? state.pinned : null;
+        // a Direct call that everyone agreed to make a meeting: say so
+        if (r.writtenFrom && !state.room.writtenFrom) tell('This call is now a meeting. From now it is written down.');
         set({ room: r, active, layout, pinned });
       } else if (state.incoming?.room.id === r.id && !r.ringing.includes(selfUser())) {
         stopRing();
         set({ incoming: null, active });
       } else set({ active });
+    } else if (name === 'room.write.declined') {
+      const d = data as { roomId: string; by: string | null };
+      if (state.room?.id === d.roomId) tell(d.by === selfUser() ? 'You declined. The call is not written down.' : d.by ? `${nameOf(d.by)} declined. The call is not written down.` : 'Not everyone answered. The call is not written down.');
     } else if (name === 'room.moved') {
       // a host moved this PC to another Room of the meeting (a breakout, or back to the main Room)
       const d = data as { from: string; room: RoomInfo };
