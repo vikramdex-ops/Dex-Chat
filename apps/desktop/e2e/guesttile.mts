@@ -56,6 +56,17 @@ try {
   await sleep(800);
   await gShot(g, 'guesttile-01-landing-light');
   await g.emulateMedia({ colorScheme: 'dark' }); await sleep(300); await gShot(g, 'guesttile-01-landing-dark'); await g.emulateMedia({ colorScheme: 'light' });
+  // the user guide's picture of the form (docs/guide/figures/fig-meet-join-form.png), named as the guide's example is
+  const figCtx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+  const fig = await figCtx.newPage();
+  await fig.goto(url);
+  await fig.locator('#join-name').fill('Asha Rao');
+  await fig.locator('#join-position').fill('Piping Lead');
+  await fig.locator('#join-company').fill('Acme Engineering');
+  await fig.locator('#join-company').blur();
+  await sleep(600);
+  await fig.locator('form.join').screenshot({ path: path.join(OUT, 'guesttile-fig-join-form.png') });
+  await figCtx.close();
   // the same page at phone width: the three fields and Join are one above the other, nothing wider than the screen
   const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
   const gp = await phone.newPage();
