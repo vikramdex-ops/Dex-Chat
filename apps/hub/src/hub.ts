@@ -430,6 +430,7 @@ export class Hub {
     this.meetings.pageUrl = (meetingId) => this.meetPublic.pageUrl(meetingId);
     this.rooms = new Rooms({
       members: (convId) => this.messaging.members(convId),
+      convKind: (convId) => this.messaging.convKind(convId),
       deliverToUsers: (userIds, name, data) => {
         // browser guests are not connections of the hub: their events go through the gateway
         const guests = userIds.filter(isWebGuest);
@@ -461,6 +462,7 @@ export class Hub {
         missed: (main, me, before) => this.meetThreads.missed(main, me, before),
         noteTaker: (roomId, userId) => { this.meetThreads.setNoteTaker(roomId, userId); },
         transcribes: (occId) => this.transcripts.writes(this.meetThreads.occurrence(occId)),
+        writingAllowed: () => this.policies.get().allowTranscription !== false,
         aiMinutes: () => this.policies.get().aiMinutes !== false && this.llm.available(),
         heard: (occId, roomId, me, deviceId, lines, speakerOf, notify) => this.transcripts.heard(occId, roomId, me, deviceId, lines, speakerOf, notify),
       },

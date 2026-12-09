@@ -286,6 +286,10 @@ body:has(.room-stage:not(.folded)) .scrim { z-index: 40; }
 }
 .room-ask > span { font-size: 13.5px; }
 .room-ask .rb-btn { height: 28px; }
+/* the ask to write a Direct call down: a few lines, below the scribe's dock */
+.room-write-ask { top: 56px; z-index: 7; white-space: normal; width: min(600px, calc(100% - 32px)); align-items: flex-start; }
+.room-write-ask > span { flex: 1; line-height: 1.4; }
+.room-write-ask .rb-btn, .room-write-ask > svg { flex: none; }
 
 /* ------------------------------------------------------------------ the People tab */
 .room-people { display: flex; flex-direction: column; min-height: 100%; }

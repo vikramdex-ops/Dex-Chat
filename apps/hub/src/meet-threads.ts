@@ -343,7 +343,8 @@ export class MeetThreads {
     this.db.prepare(`INSERT INTO meet_occurrences (id, conv_id, meeting_id, event_id, title, kind, host_id, slot_start, slot_end, started_at, last_at, state, seq)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'live', ?)`)
       .run(id, convId, m?.id ?? null, found?.ev.id ?? null, title, kind, host, slot?.startAt ?? null, slot?.endAt ?? null, room.startedAt || t, t, seq);
-    this.db.prepare('INSERT OR IGNORE INTO meet_occ_rooms (room_id, occ_id) VALUES (?, ?)').run(room.id, id);
+    // OR REPLACE: a Direct call that became a meeting keeps its Room, which belongs to this occurrence from now on
+    this.db.prepare('INSERT OR REPLACE INTO meet_occ_rooms (room_id, occ_id) VALUES (?, ?)').run(room.id, id);
     this.ensureThreadRow(convId, { eventId: found?.ev.id ?? null, meetingId: m?.id ?? null, own: kind === 'instant' || kind === 'personal' });
     // the agenda written beforehand belongs to this occurrence now
     this.db.prepare('UPDATE meet_agenda SET occ_id = ? WHERE conv_id = ? AND occ_id IS NULL').run(id, convId);

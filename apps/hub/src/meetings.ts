@@ -237,6 +237,12 @@ export class Meetings {
     return (this.db.prepare('SELECT COUNT(*) AS n FROM event_attendees WHERE event_id = ?').get(m.eventId) as { n: number }).n;
   }
 
+  /** A member of the office (not a bot or a guest account): may be rung into an instant meeting. */
+  colleague(userId: string): boolean {
+    const u = this.userById(userId);
+    return !!u && u.role !== 'bot' && u.role !== 'guest';
+  }
+
   /** Inside the meeting: its host, a member of its conversation, or invited to its Calendar event. */
   insider(m: Meeting, userId: string): boolean {
     if (m.hostId === userId) return true;

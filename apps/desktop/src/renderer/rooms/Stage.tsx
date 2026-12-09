@@ -329,9 +329,17 @@ function RoomSheet({ users: officeUsers, title, onOpenConversation, meDevice, me
 
   const run = (p: Promise<unknown>) => void p.catch((e: Error) => toast(e.message, true));
   const host: HostOp = (op, params) => window.dex.request(op as never, { roomId: room.id, ...params } as never);
+  const ringAnyone = room.meetingKind === 'instant' && isHost;
+  // a call in a Direct conversation is not written down; anyone in it may ask the others to make it a meeting that is
+  const ask = room.writeAsk;
+  const canAskWrite = !room.transcribe && !room.writtenFrom && convKind === 'direct' && !room.purpose && !room.parentId
+    && (!room.meetingKind || room.meetingKind === 'conversation') && policy.allowTranscription !== false && others.length > 0;
+  const askWrite = () => run(window.dex.request('room.write.ask', { roomId: room.id }).then(() => toast('Asked. It becomes a meeting when everyone here agrees.')));
+  const answerWrite = (agree: boolean) => run(window.dex.request('room.write.answer', { roomId: room.id, agree }));
   const addToCall = async (userId: string) => {
     try {
-      if (convMembers.includes(userId)) { await window.dex.request('room.invite', { roomId: room.id, userIds: [userId] }); toast(`Ringing ${firstName(userId)}`); return; }
+      // an instant meeting's host and co-hosts ring any colleague into it (they join its Space as they come in)
+      if (convMembers.includes(userId) || ringAnyone) { await window.dex.request('room.invite', { roomId: room.id, userIds: [userId] }); toast(`Ringing ${firstName(userId)}`); return; }
       // a Direct Room grows into a group Direct and a new Room there
       const rest = convMembers.filter((u) => u !== meId);
       const c = await window.dex.request('conv.create', { kind: 'direct', members: [...rest, userId] });
@@ -352,7 +360,7 @@ function RoomSheet({ users: officeUsers, title, onOpenConversation, meDevice, me
     else void toggleCamera();
   };
   const ringable = adding ? [...users.values()].filter((u) => u.role !== 'bot' && u.id !== meId && !room.participants.some((p) => p.userId === u.id) && !room.ringing.includes(u.id)
-    && (convMembers.includes(u.id) || convKind === 'direct') && u.displayName.toLowerCase().includes(who.trim().toLowerCase())) : [];
+    && (convMembers.includes(u.id) || convKind === 'direct' || (ringAnyone && u.role !== 'guest')) && u.displayName.toLowerCase().includes(who.trim().toLowerCase())) : [];
   // arrow keys move between the panel's tabs (and open the one reached), as in any tab list
   const tabKeys = (e: React.KeyboardEvent<HTMLElement>) => {
     const step = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? -1 : 0;
@@ -406,6 +414,20 @@ function RoomSheet({ users: officeUsers, title, onOpenConversation, meDevice, me
               <span><b>{nameOf(unmuteAsk.by)}</b> asks you to turn your mic on</span>
               <button className="rb-btn solid" onClick={() => answerUnmute(true)}>Turn mic on</button>
               <button className="rb-btn plain" onClick={() => answerUnmute(false)}>Stay muted</button>
+            </div>
+          )}
+          {ask && ask.by !== meId && !ask.agreed.includes(meId) && (
+            <div className="room-ask room-write-ask" role="alertdialog" aria-label="Asked to have this call written down">
+              <Icon name="textsize" size={16} />
+              <span><b>{nameOf(ask.by)}</b> asks to make this a meeting that is written down from now on, with minutes and action points. Nothing said so far is written.</span>
+              <button className="rb-btn solid" onClick={() => answerWrite(true)}>Agree</button>
+              <button className="rb-btn plain" onClick={() => answerWrite(false)}>Not now</button>
+            </div>
+          )}
+          {ask && (ask.by === meId || ask.agreed.includes(meId)) && (
+            <div className="room-held-by-others" role="status">
+              <Icon name="textsize" size={16} />
+              <span>{ask.by === meId ? 'You asked to make this a meeting that is written down.' : 'You agreed to make this a meeting that is written down.'} Waiting for {others.filter((p) => p.userId !== ask.by && !ask.agreed.includes(p.userId)).map((p) => nameOf(p.userId)).filter((n, i, a) => a.indexOf(n) === i).join(', ') || 'the others'}. Nothing is written until everyone agrees.</span>
             </div>
           )}
           {layout === 'presentation' && shareStream && (
@@ -509,6 +531,12 @@ function RoomSheet({ users: officeUsers, title, onOpenConversation, meDevice, me
               <button ref={addBtn} aria-expanded={adding} title="Ring someone into the Room" onClick={() => setAdding(!adding)}>
                 <Glyph name="ring" /><span>Ring someone</span>
               </button>
+              {canAskWrite && (
+                <button className="write-down-btn" disabled={!!ask} onClick={askWrite}
+                  title={ask ? 'Everyone here has been asked' : 'Make this call a meeting that is written down from now on: minutes, action points and decisions, its own meeting ID, and others can join. Everyone here is asked first; nothing said so far is written.'}>
+                  <Icon name="textsize" size={18} /><span>{ask ? 'Asked' : 'Write it down'}</span>
+                </button>
+              )}
               {holdable(room) && (
                 <button className="held-btn" disabled={otherHeld} onClick={() => run(hold())}
                   title={otherHeld ? 'Another call is on hold: resume or end it first' : 'Put the call on hold: your seat is kept, your mic, camera and screen stop, and you hear nothing until you resume'}>
