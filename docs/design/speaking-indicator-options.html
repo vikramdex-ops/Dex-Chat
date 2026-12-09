@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Who is speaking: five options for the meeting tile</title>
+<meta name="claude:search" content="A design comparison page for a meetings app: five alternative ways to show who is speaking on a meeting tile, replacing a revision-cloud outline. Live animated mock tiles with toggles for camera on or off, light or dark, speaking or quiet, 2 tiles, 12 tiles or speaker layout, and reduced motion. Each option has a name, a rationale, a risk and a build cost, with a comparison table. Drawing-office look: grid paper tiles, title-block captions, highlighter, dimension line, plotted trace, view frame.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600&family=Martian+Mono:wght@500;600&display=swap" rel="stylesheet">
+<style>
+@property --leg { syntax: '<length>'; inherits: true; initial-value: 0px; }
+:root {
+  --font-display: 'Chakra Petch', 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif;
+  --font-body: 'IBM Plex Sans', 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'Martian Mono', 'Cascadia Mono', Consolas, ui-monospace, monospace;
+  --ease: cubic-bezier(.2, .8, .2, 1);
+  --page: #f6fafa; --stage: #eaf1f1; --layer-solid: #ffffff;
+  --subtle-2: rgba(19, 43, 46, .08); --stroke: rgba(19, 43, 46, .09); --stroke-strong: rgba(19, 43, 46, .16);
+  --text: #15191b; --text-2: #43585b; --text-3: #56696c;
+  --accent: #1c7680; --accent-text: #ffffff; --accent-ink: #1e6066; --accent-soft: rgba(42, 140, 152, .12);
+  --amber: #f7af44; --amber-ink: #7a4a00;
+  --hl: #ffe45c; --hl-text: #15191b;
+  color-scheme: light;
+}
+:root[data-theme='dark'] {
+  --page: #0e1b1d; --stage: #0a1517; --layer-solid: #172729;
+  --subtle-2: rgba(232, 242, 243, .09); --stroke: rgba(232, 242, 243, .08); --stroke-strong: rgba(232, 242, 243, .16);
+  --text: #e8f2f3; --text-2: #b0c5c8; --text-3: #99b0b3;
+  --accent: #47b0a4; --accent-text: #0b1a1c; --accent-ink: #7dd0c4; --accent-soft: rgba(71, 176, 164, .16);
+  --amber-ink: #f7c372;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { background: var(--page); }
+body { margin: 0; font: 400 15px/1.55 var(--font-body); color: var(--text); -webkit-font-smoothing: antialiased; }
+::selection { background: var(--accent); color: var(--accent-text); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.wrap { max-width: 1240px; margin: 0 auto; padding: 0 28px; }
+header.top { padding: 44px 0 22px; }
+h1 { font: 600 clamp(28px, 3.4vw, 40px)/1.12 var(--font-display); letter-spacing: -.01em; margin: 0 0 12px; text-wrap: balance; }
+.lede { max-width: 70ch; color: var(--text-2); margin: 0; }
+h2 { font: 600 22px/1.2 var(--font-display); margin: 0 0 8px; }
+h3 { font: 600 13px/1.3 var(--font-body); margin: 16px 0 2px; color: var(--text-2); }
+p { margin: 0; }
+
+/* controls: one bar that stays in reach */
+.bar { position: sticky; top: 0; z-index: 5; background: color-mix(in srgb, var(--page) 92%, transparent); backdrop-filter: blur(8px); border-bottom: 1px solid var(--stroke-strong); }
+.bar .wrap { display: flex; flex-wrap: wrap; gap: 10px 22px; padding-top: 10px; padding-bottom: 10px; }
+.seg { display: flex; align-items: center; gap: 8px; }
+.seg > span { font: 500 10.5px/1 var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--text-3); }
+.seg div { display: inline-flex; border: 1px solid var(--stroke-strong); border-radius: 4px; overflow: hidden; background: var(--layer-solid); }
+.seg button { font: 500 13px/1 var(--font-body); color: var(--text-2); background: none; border: 0; padding: 8px 11px; cursor: pointer; border-right: 1px solid var(--stroke); }
+.seg button:last-child { border-right: 0; }
+.seg button:hover { background: var(--subtle-2); color: var(--text); }
+.seg button[aria-pressed='true'] { background: var(--accent); color: var(--accent-text); }
+
+/* ------------------------------------------------------------------ the mock tile (as the app draws it) */
+.tile { position: relative; aspect-ratio: 16 / 10; min-width: 0; --lvl: 0; }
+.face {
+  position: absolute; inset: 0; display: grid; place-items: center; overflow: hidden; container-type: size;
+  border-radius: 4px; border: 1px solid var(--stroke-strong);
+  background-color: color-mix(in srgb, var(--tint) 6%, var(--layer-solid));
+  background-image: linear-gradient(var(--stroke) 1px, transparent 1px), linear-gradient(90deg, var(--stroke) 1px, transparent 1px);
+  background-size: 16px 16px; background-position: center;
+  transition: border-color .15s, box-shadow .15s;
+}
+.av {
+  width: clamp(26px, 30cqh, 96px); aspect-ratio: 1; display: grid; place-items: center; border-radius: 22%;
+  background: var(--tint); color: #fff; font: 600 clamp(12px, 13cqh, 40px)/1 var(--font-display);
+  box-shadow: 0 0 0 3px var(--layer-solid), 0 0 0 4px var(--stroke-strong);
+}
+/* a stand-in for a camera picture: a person out of focus in a room */
+.feed { position: absolute; inset: 0; display: none;
+  background:
+    radial-gradient(ellipse 15% 21% at 50% 40%, hsl(var(--h) 26% 62% / .95) 55%, transparent 100%),
+    radial-gradient(ellipse 34% 40% at 50% 102%, hsl(var(--h) 30% 34%) 60%, transparent 100%),
+    radial-gradient(ellipse 80% 60% at 24% 16%, hsl(calc(var(--h) + 30) 22% 46% / .7), transparent 70%),
+    linear-gradient(160deg, hsl(var(--h) 16% 30%), hsl(calc(var(--h) + 20) 20% 15%));
+  filter: blur(1.2px) saturate(.9);
+}
+.tile.cam .feed { display: block; }
+.tile.cam .av { display: none; }
+.tile.cam .face { background: #0b1416; }
+.cap {
+  position: absolute; z-index: 1; top: 8px; left: 8px; max-width: calc(100% - 16px);
+  display: inline-flex; align-items: center; height: 22px; overflow: hidden;
+  font: 600 11px/1 var(--font-mono); letter-spacing: .06em; color: var(--text);
+  background: var(--layer-solid); border: 1px solid var(--stroke-strong); border-radius: 2px;
+  transition: border-color .15s;
+}
+.cap b { align-self: stretch; display: grid; place-items: center; padding: 0 6px; background: var(--subtle-2); color: var(--accent-ink); border-right: 1px solid var(--stroke-strong); font-weight: 600; transition: background-color .15s, color .15s; }
+.cap .nm { position: relative; isolation: isolate; margin: 0 7px; white-space: nowrap; overflow: visible; transition: color .2s; }
+.cap svg { flex: none; margin-right: 6px; color: var(--text-3); }
+.small .cap { top: 5px; left: 5px; height: 19px; font-size: 9.5px; }
+.small .cap b { padding: 0 4px; }
+.small .cap .nm { margin: 0 5px; }
+.dim, .trace { display: none; }
+
+/* 0 · today: the amber revision cloud */
+[data-opt='0'] .tile::after {
+  content: ''; position: absolute; inset: -8px; pointer-events: none; opacity: 0; transition: opacity .15s;
+  --c: color-mix(in srgb, var(--amber) 72%, var(--amber-ink));
+  background:
+    radial-gradient(circle at 50% 100%, transparent 5.6px, var(--c) 6px 7.4px, transparent 7.8px) top / 14px 8px repeat-x,
+    radial-gradient(circle at 50% 0, transparent 5.6px, var(--c) 6px 7.4px, transparent 7.8px) bottom / 14px 8px repeat-x,
+    radial-gradient(circle at 100% 50%, transparent 5.6px, var(--c) 6px 7.4px, transparent 7.8px) left / 8px 14px repeat-y,
+    radial-gradient(circle at 0 50%, transparent 5.6px, var(--c) 6px 7.4px, transparent 7.8px) right / 8px 14px repeat-y;
+  background-repeat: round no-repeat, round no-repeat, no-repeat round, no-repeat round;
+}
+[data-opt='0'] .tile.speaking::after { opacity: 1; }
+[data-opt='0'] .tile.speaking .cap { border-color: var(--amber); }
+[data-opt='0'] .tile.speaking .cap b { background: var(--amber); color: #2b1a00; }
+
+/* 1 · highlighter: a marker stroke over the name, drawn left to right */
+[data-opt='1'] .nm::before {
+  content: ''; position: absolute; z-index: -1; inset: -3px -5px -3px -4px; background: var(--hl);
+  border-radius: 2px 7px 3px 6px / 6px 2px 7px 3px; transform: rotate(-.6deg) skewX(-5deg);
+  clip-path: inset(0 100% 0 0); opacity: 0;
+  transition: clip-path .5s var(--ease), opacity .5s .1s;
+}
+[data-opt='1'] .tile.speaking .nm::before { clip-path: inset(0 0 0 0); opacity: 1; transition: clip-path .34s var(--ease), opacity .01s; }
+[data-opt='1'] .tile.speaking .nm { color: var(--hl-text); }
+.rm [data-opt='1'] .nm::before { transition: opacity .15s; clip-path: none; }
+
+/* 2 · lit cell: the zone cell of the caption fills, the sheet border firms up */
+[data-opt='2'] .tile.speaking .cap { border-color: var(--accent); }
+[data-opt='2'] .tile.speaking .cap b { background: var(--accent); color: var(--accent-text); border-right-color: var(--accent); }
+[data-opt='2'] .tile.speaking .face { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+
+/* 3 · dimension line: it opens and closes with the voice, and carries no figure */
+[data-opt='3'] .dim {
+  display: block; position: absolute; z-index: 1; left: 50%; bottom: 8px; height: 16px; translate: -50% 0;
+  width: calc(26% + var(--lvl) * 46%); padding: 0 9px; opacity: 0;
+  background: var(--layer-solid); border: 1px solid var(--stroke-strong); border-radius: 2px;
+  transition: opacity .25s, width .16s linear;
+}
+[data-opt='3'] .dim i { position: absolute; left: 9px; right: 9px; top: 50%; height: 1.5px; margin-top: -.75px; background: var(--accent); }
+[data-opt='3'] .dim i::before, [data-opt='3'] .dim i::after { content: ''; position: absolute; top: -4.5px; width: 1.5px; height: 10.5px; background: var(--accent); rotate: 45deg; }
+[data-opt='3'] .dim i::before { left: 0; } [data-opt='3'] .dim i::after { right: 0; }
+[data-opt='3'] .tile.speaking .dim { opacity: 1; }
+.small [data-opt='3'] .dim, [data-opt='3'] .small .dim { bottom: 5px; height: 13px; }
+.rm [data-opt='3'] .dim { width: 50%; transition: opacity .15s; }
+
+/* 4 · pen trace: the voice as a plotter would draw it, on a strip at the foot of the tile */
+[data-opt='4'] .trace {
+  display: block; position: absolute; z-index: 1; left: 8px; right: 8px; bottom: 8px; width: calc(100% - 16px); height: 20px; opacity: 0;
+  background: var(--layer-solid); border: 1px solid var(--stroke-strong); border-radius: 2px; transition: opacity .25s;
+}
+[data-opt='4'] .trace polyline { fill: none; stroke: var(--accent-ink); stroke-width: 1.4; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+[data-opt='4'] .tile.speaking .trace { opacity: 1; }
+[data-opt='4'] .small .trace, .small [data-opt='4'] .trace { left: 5px; right: 5px; bottom: 5px; width: calc(100% - 10px); height: 14px; }
+
+/* 5 · view frame: corner marks close round the tile, as round a view on a sheet */
+[data-opt='5'] .tile::after {
+  content: ''; position: absolute; inset: -6px; pointer-events: none; --leg: 0px; --w: 2px; --c: var(--accent);
+  transition: --leg .3s var(--ease);
+  background:
+    linear-gradient(var(--c) 0 0) left top / var(--leg) var(--w), linear-gradient(var(--c) 0 0) left top / var(--w) var(--leg),
+    linear-gradient(var(--c) 0 0) right top / var(--leg) var(--w), linear-gradient(var(--c) 0 0) right top / var(--w) var(--leg),
+    linear-gradient(var(--c) 0 0) left bottom / var(--leg) var(--w), linear-gradient(var(--c) 0 0) left bottom / var(--w) var(--leg),
+    linear-gradient(var(--c) 0 0) right bottom / var(--leg) var(--w), linear-gradient(var(--c) 0 0) right bottom / var(--w) var(--leg);
+  background-repeat: no-repeat;
+}
+[data-opt='5'] .tile.speaking::after { --leg: 16px; }
+[data-opt='5'] .tile.main.speaking::after { --leg: 26px; }
+[data-opt='5'] .small .tile.speaking::after, .small [data-opt='5'] .tile.speaking::after { --leg: 11px; }
+.rm [data-opt='5'] .tile::after { transition: none; }
+
+/* ------------------------------------------------------------------ the page */
+.glance { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 22px 18px; padding: 26px 0 8px; }
+.glance figure { margin: 0; }
+.glance figcaption { margin-top: 12px; font: 500 12.5px/1.3 var(--font-body); color: var(--text-2); }
+.glance figcaption b { display: block; color: var(--text); font: 600 14px/1.3 var(--font-display); }
+.opt { display: grid; grid-template-columns: minmax(250px, 330px) minmax(0, 1fr); gap: 34px; padding: 34px 0; border-top: 1px solid var(--stroke-strong); align-items: start; }
+.opt .say p { color: var(--text-2); max-width: 46ch; }
+.opt .say p.why { color: var(--text); font-size: 16px; }
+.stagebox { background: var(--stage); border: 1px solid var(--stroke-strong); border-radius: 6px; padding: 18px; }
+.stage { display: grid; gap: 14px; }
+.stage.l2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.stage.l12 { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 13px; }
+.stage.ls { grid-template-columns: minmax(0, 1fr) 21%; align-items: start; }
+.stage.ls .strip { display: grid; gap: 12px; }
+.swatches { display: flex; gap: 8px; margin-top: 8px; }
+.swatches button { width: 44px; height: 26px; border-radius: 3px 8px 4px 7px / 7px 3px 8px 4px; border: 1px solid var(--stroke-strong); background: var(--c); cursor: pointer; padding: 0; }
+.swatches button[aria-pressed='true'] { outline: 2px solid var(--text); outline-offset: 2px; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 10px 12px 10px 0; border-bottom: 1px solid var(--stroke-strong); vertical-align: top; }
+thead th { font: 500 10.5px/1.3 var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--text-3); }
+tbody th { font: 600 14px/1.4 var(--font-display); white-space: nowrap; }
+.tablewrap { overflow-x: auto; }
+section.end { padding: 34px 0 70px; border-top: 1px solid var(--stroke-strong); }
+section.end p { max-width: 72ch; color: var(--text-2); margin-top: 14px; }
+@media (max-width: 900px) {
+  .opt { grid-template-columns: 1fr; gap: 18px; }
+  .glance { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .wrap { padding: 0 16px; }
+  .bar { position: static; }
+}
+@media (max-width: 520px) { .glance { grid-template-columns: repeat(2, minmax(0, 1fr)); } .stagebox { padding: 12px; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <h1>Who is speaking: five ways to show it without marking anyone</h1>
+    <p class="lede">Today the speaker's tile gets an amber revision cloud. On a drawing, a cloud means "this was changed, check it", and a senior engineer may read it as being flagged. These five keep the drawing-office feel and only say "this person has the floor". The tiles below are live: a scripted conversation passes between people, with pauses, so the hand-over can be judged.</p>
+  </header>
+</div>
+
+<div class="bar"><div class="wrap" id="controls"></div></div>
+
+<div class="wrap">
+  <div class="glance" id="glance" aria-label="All five beside today's cloud, one speaking tile each"></div>
+  <main id="options"></main>
+
+  <section class="end">
+    <h2>Side by side</h2>
+    <div class="tablewrap">
+    <table>
+      <thead><tr><th>Option</th><th>Where the eye goes</th><th>At 12 tiles</th><th>Follows loudness</th><th>Moves</th><th>Build (estimate)</th></tr></thead>
+      <tbody>
+        <tr><th>1 · Highlighter</th><td>The name</td><td>Small but clear; colour does the work</td><td>No</td><td>One stroke in, then still</td><td>About 1 day</td></tr>
+        <tr><th>2 · Lit cell</th><td>The caption and the sheet border</td><td>Clear</td><td>No</td><td>Nothing moves</td><td>About 2 hours</td></tr>
+        <tr><th>3 · Dimension line</th><td>Foot of the tile</td><td>Clear; motion draws the eye</td><td>Yes</td><td>Continuously while speaking</td><td>About 1 day</td></tr>
+        <tr><th>4 · Pen trace</th><td>Foot of the tile</td><td>Readable; busiest of the five</td><td>Yes</td><td>Continuously while speaking</td><td>About 1.5 days</td></tr>
+        <tr><th>5 · View frame</th><td>The whole tile</td><td>Clearest</td><td>No</td><td>Corners close once, then still</td><td>About 3 hours</td></tr>
+      </tbody>
+    </table>
+    </div>
+    <p>Whichever is chosen: the raised-hand mark, the ON HOLD tile and the mic-off glyph stay as they are, and the speaker layout keeps its present rule (someone must lead for about 0.8 s before the large tile changes, a 0.4 s pause still counts as speaking). Add about 2 hours to any option for the browser guest page, which draws its own tiles, and for the screenshots in the user guide. The build figures are estimates, not measured.</p>
+    <p>Two can be combined without clashing: 1 or 2 (on the name) with 5 (round the tile).</p>
+  </section>
+</div>
+
+<script>
+const PEOPLE = [
+  ['Priya R', '#1c7680', 196], ['Ravi K', '#8a5a2b', 28], ['Anita D', '#6b4a9c', 268], ['Suresh I', '#2f6d3c', 130],
+  ['Meera N', '#a3476b', 332], ['Karthik R', '#3d5f9e', 218], ['Farah K', '#9a6a12', 44], ['Deepak S', '#40727a', 186],
+  ['Lakshmi V', '#7a4f8f', 290], ['Arjun M', '#566b2c', 84], ['Nisha T', '#a8503a', 14], ['Rohit B', '#34607f', 206],
+];
+const OPTIONS = [
+  { n: 1, name: 'Highlighter', why: 'A marker stroke over the name, as on a printed list in the office: it says "this one, now" and nothing about the person.',
+    risk: 'The smallest signal of the five: it is on the name, not on the picture. Yellow is the neutral marker; pink and green can read as a category if they differ per person, so one colour for everyone.',
+    still: 'The stroke appears at once instead of being drawn.',
+    cost: 'About 1 day. One stroke shape, four inks, a dark version (the stroke stays bright and the name turns to ink), the draw-in, and a contrast test for the name on each ink.' },
+  { n: 2, name: 'Lit cell', why: 'The zone cell of the caption fills, like the cell of a title block being filled in, and the sheet border firms up.',
+    risk: 'Quiet enough to be missed by someone not looking at the caption; the firmer border is there for that. Teal, not amber, so it does not read as a warning.',
+    still: 'Unchanged: nothing moves in this option.',
+    cost: 'About 2 hours. Three CSS rules on the existing tile; nothing new to feed it.' },
+  { n: 3, name: 'Dimension line', why: 'A dimension line at the foot of the tile opens and closes with the voice. It carries no figure, so it measures nothing.',
+    risk: 'A dimension is a measurement: without a number it should not read as a score, but this is the option closest to "being measured". Loud and soft speakers look different.',
+    still: 'The line is shown at one fixed length while the person speaks.',
+    cost: 'About 1 day. The tile needs the voice level ten times a second (speech.ts has it; tiles get only speaking or not today), fed as a CSS value without re-rendering.' },
+  { n: 4, name: 'Pen trace', why: 'The voice drawn as a plotter would draw it, on a strip at the foot of the tile: plainly sound, plainly not a judgement.',
+    risk: 'The busiest: twelve tiles with several people talking gives several moving traces. Like the dimension line, it shows who is loud.',
+    still: 'A still trace is shown, with no scrolling.',
+    cost: 'About 1.5 days. The voice level feed as in option 3, a drawn line per tile, and a check of processor use with 12 tiles on an office PC.' },
+  { n: 5, name: 'View frame', why: 'Four corner marks close round the tile, the way a view is framed on a sheet: the room is looking at this view.',
+    risk: 'Nearest in strength to the cloud, so the clearest at 12 tiles; corner marks carry no "changed" meaning on a drawing. Teal, not amber.',
+    still: 'The corners appear at once instead of closing in.',
+    cost: 'About 3 hours. One CSS layer in place of the cloud; nothing new to feed it.' },
+];
+const INKS = [['Yellow', '#ffe45c'], ['Green', '#b9f06e'], ['Pink', '#ffb7d3'], ['Blue', '#a9dcff']];
+const state = { camera: 'mixed', theme: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light', voice: 'speaking', layout: '2', motion: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'reduced' : 'full' };
+const CONTROLS = [
+  ['camera', 'Camera', [['on', 'On'], ['off', 'Off'], ['mixed', 'Mixed']]],
+  ['theme', 'Theme', [['light', 'Light'], ['dark', 'Dark']]],
+  ['voice', 'Voice', [['speaking', 'Speaking'], ['quiet', 'Quiet']]],
+  ['layout', 'Tiles', [['2', '2'], ['12', '12'], ['s', 'Speaker layout']]],
+  ['motion', 'Motion', [['full', 'Full'], ['reduced', 'Reduced']]],
+];
+const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
+const MIC = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-label="mic off"><path d="M6 3.5a2 2 0 0 1 4 0V8a2 2 0 0 1-.4 1.2M6 6.5V8a2 2 0 0 0 2 2M3.5 8a4.5 4.5 0 0 0 7.2 3.6M12.5 8c0 .5-.1 1-.2 1.4M8 12.5V14.5M2 2l12 12"/></svg>';
+const zone = (i, cols) => String.fromCharCode(65 + Math.floor(i / cols)) + (i % cols + 1);
+
+/** One mock tile. `who` is an index into PEOPLE. */
+function tile(who, label, extra) {
+  const [name, tint, hue] = PEOPLE[who];
+  const t = el('div', 'tile' + (extra ? ' ' + extra : ''));
+  t.style.setProperty('--tint', tint); t.style.setProperty('--h', hue);
+  t.dataset.who = who;
+  t.innerHTML = `<div class="face"><div class="feed"></div><span class="av">${name[0]}</span></div>`
+    + `<span class="cap"><b>${label}</b><span class="nm">${name.toUpperCase()}</span>${who === 3 ? MIC : ''}</span>`
+    + `<span class="dim"><i></i></span><svg class="trace" viewBox="0 0 100 20" preserveAspectRatio="none" aria-hidden="true"><polyline points="0,10 100,10"/></svg>`;
+  return t;
+}
+const camOn = (who) => state.camera === 'on' || (state.camera === 'mixed' && who % 2 === 1);
+
+// ------------------------------------------------------------------ the scripted conversation
+// [who, seconds]; person 3 is muted and never speaks. A short "yes" overlaps now and then.
+const SCRIPT = [[0, 5.2], [1, 4.4], [0, 2.6], [2, 4.8], [1, 3.4], [4, 4.2], [0, 3.8], [5, 3.6]];
+const TOTAL = SCRIPT.reduce((a, s) => a + s[1], 0);
+const HOLD = 0.4, SWITCH = 0.8;
+function segment(t) { let x = ((t % TOTAL) + TOTAL) % TOTAL; for (let i = 0; i < SCRIPT.length; i++) { if (x < SCRIPT[i][1]) return { i, into: x, who: SCRIPT[i][0], len: SCRIPT[i][1] }; x -= SCRIPT[i][1]; } return { i: 0, into: 0, who: 0, len: 1 }; }
+const mapWho = (who, n) => (n === 2 ? who % 2 : who % n);
+/** How loud this person is at time t (0..1): syllables, and short pauses inside a sentence. */
+function level(who, t, n) {
+  if (state.voice === 'quiet') return 0;
+  const s = segment(t);
+  let on = mapWho(s.who, n) === who;
+  // a short word from the next speaker while this one is still talking
+  if (!on && s.len - s.into < 1.1 && s.len - s.into > 0.75 && mapWho(SCRIPT[(s.i + 1) % SCRIPT.length][0], n) === who) on = true;
+  if (!on) return 0;
+  if (Math.sin(t * 1.9 + who) > 0.9) return 0; // a breath
+  return Math.min(1, 0.22 + 0.78 * Math.abs(Math.sin(t * 7.3 + who) * Math.sin(t * 2.3 + who * 2)));
+}
+/** Speaking, as speech.ts decides it: loud now, or loud within the last 0.4 s. */
+function speaking(who, t, n) { for (let b = 0; b <= HOLD; b += 0.1) if (level(who, t - b, n) > 0.05) return true; return false; }
+/** The large tile in the speaker layout: whoever has led for 0.8 s. */
+const activeAt = (t, n) => mapWho(segment(t - SWITCH).who, n);
+
+// ------------------------------------------------------------------ build
+function controls() {
+  const host = document.getElementById('controls');
+  host.innerHTML = '';
+  for (const [key, label, opts] of CONTROLS) {
+    const s = el('div', 'seg'); s.append(el('span', '', label));
+    const g = el('div'); g.setAttribute('role', 'group'); g.setAttribute('aria-label', label);
+    for (const [v, text] of opts) {
+      const b = el('button', '', text); b.type = 'button'; b.setAttribute('aria-pressed', String(state[key] === v));
+      b.onclick = () => { state[key] = v; apply(); };
+      g.append(b);
+    }
+    s.append(g); host.append(s);
+  }
+}
+function fill(stage, opt) {
+  stage.innerHTML = '';
+  stage.className = 'stage l' + state.layout;
+  stage.dataset.opt = opt;
+  if (state.layout === '2') for (const i of [0, 1]) stage.append(tile(i, zone(i, 2)));
+  else if (state.layout === '12') { stage.classList.add('small'); for (let i = 0; i < 12; i++) stage.append(tile(i, zone(i, 4))); }
+  else {
+    stage.append(tile(0, 'A0', 'main'));
+    const strip = el('div', 'strip small');
+    for (let i = 1; i < 5; i++) strip.append(tile(i, 'B' + i));
+    stage.append(strip);
+  }
+}
+function build() {
+  const glance = document.getElementById('glance');
+  glance.innerHTML = '';
+  for (const o of [{ n: 0, name: 'Today', sub: 'Revision cloud' }, ...OPTIONS]) {
+    const f = el('figure'); f.dataset.opt = o.n; f.dataset.glance = '1';
+    f.append(tile(0, 'A1'));
+    f.append(el('figcaption', '', `<b>${o.n ? o.n + ' · ' : ''}${o.name}</b>${o.sub ?? ''}`));
+    glance.append(f);
+  }
+  const host = document.getElementById('options');
+  host.innerHTML = '';
+  for (const o of OPTIONS) {
+    const sec = el('section', 'opt');
+    const say = el('div', 'say', `<h2>${o.n} · ${o.name}</h2><p class="why">${o.why}</p><h3>How it could be read</h3><p>${o.risk}</p><h3>With reduced motion</h3><p>${o.still}</p><h3>Cost to build</h3><p>${o.cost}</p>`);
+    if (o.n === 1) {
+      say.append(el('h3', '', 'Ink'));
+      const sw = el('div', 'swatches');
+      for (const [label, c] of INKS) { const b = el('button'); b.type = 'button'; b.title = label; b.setAttribute('aria-label', label + ' ink'); b.style.setProperty('--c', c); b.setAttribute('aria-pressed', String(getComputedStyle(document.documentElement).getPropertyValue('--hl').trim() === c)); b.onclick = () => { document.documentElement.style.setProperty('--hl', c); for (const x of sw.children) x.setAttribute('aria-pressed', String(x === b)); }; sw.append(b); }
+      say.append(sw);
+    }
+    const box = el('div', 'stagebox'); const stage = el('div'); fill(stage, o.n); box.append(stage);
+    sec.append(say, box); host.append(sec);
+  }
+}
+function apply() {
+  document.documentElement.dataset.theme = state.theme;
+  document.documentElement.classList.toggle('rm', state.motion === 'reduced');
+  controls(); build(); frame(performance.now(), true);
+}
+
+// ------------------------------------------------------------------ run
+const STILL = 2.4; // the moment shown when motion is reduced
+function trace(poly, who, t, n) {
+  let pts = '';
+  for (let i = 0; i <= 48; i++) { const tt = t - (48 - i) * 0.035; pts += `${(i / 48 * 100).toFixed(1)},${(10 - level(who, tt, n) * 8 * Math.sin(tt * 34)).toFixed(1)} `; }
+  poly.setAttribute('points', pts);
+}
+let last = 0;
+function frame(now, force) {
+  if (!force && now - last < 33) return;
+  last = now;
+  const t = now / 1000, reduced = state.motion === 'reduced';
+  for (const host of document.querySelectorAll('[data-opt]')) {
+    const opt = host.dataset.opt, glance = host.dataset.glance === '1';
+    const tiles = host.querySelectorAll('.tile');
+    const n = glance ? -2 : state.layout === '2' ? 2 : state.layout === '12' ? 12 : 5;
+    // the speaker layout: the large tile is the active speaker, the strip holds the others in order
+    let order = null;
+    if (!glance && state.layout === 's') { const a = activeAt(t, 5); order = [a, ...[0, 1, 2, 3, 4].filter((x) => x !== a)]; }
+    tiles.forEach((tl, i) => {
+      let who = order ? order[i] : Number(tl.dataset.who);
+      if (order && Number(tl.dataset.who) !== who) { const fresh = tile(who, i === 0 ? 'A0' : 'B' + i, i === 0 ? 'main' : ''); tl.replaceWith(fresh); tl = fresh; }
+      tl.classList.toggle('cam', glance ? state.camera === 'on' || (state.camera === 'mixed' && opt % 2 === 0 && opt !== '0') : camOn(who));
+      const sp = who !== 3 && speaking(who, t, n);
+      tl.classList.toggle('speaking', sp);
+      if (opt === '3' && !reduced) tl.style.setProperty('--lvl', sp ? level(who, t, n).toFixed(2) : '0');
+      if (opt === '4' && sp) trace(tl.querySelector('polyline'), who, reduced ? STILL + who : t, reduced ? -1 : n);
+      if (opt === '4' && glance && reduced) tl.classList.toggle('speaking', sp);
+    });
+  }
+}
+// with motion reduced the still trace is drawn from a voice that is always on
+const _level = level;
+// and the row at the top has one person talking alone, with a pause every few seconds (n = -2)
+level = function (who, t, n) {
+  if (n >= 0) return _level(who, t, n);
+  if (n === -2 && (state.voice === 'quiet' || t % 7 > 5.4 || Math.sin(t * 1.9) > 0.9)) return 0;
+  return Math.min(1, 0.22 + 0.78 * Math.abs(Math.sin(t * 7.3 + who) * Math.sin(t * 2.3 + who * 2)));
+};
+apply();
+(function loop(now) { frame(now); requestAnimationFrame(loop); })(performance.now());
+</script>
+</body>
+</html>

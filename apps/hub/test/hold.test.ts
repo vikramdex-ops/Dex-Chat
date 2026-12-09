@@ -103,3 +103,21 @@ test('show a screen: no voice asked for, members are told, it waits for watchers
   assert.equal(watching.share, true);
   assert.equal(watching.participants.length, 2);
 });
+
+test('the chosen background reaches the others for the tile with the camera off; "as it is" and unknown names do not', async () => {
+  const { owner, priya } = await office();
+  const group = await owner.request('conv.create', { kind: 'space', name: 'Piping desk', members: [me(priya)] });
+  const room = await owner.request('room.start', { convId: group.id, video: false });
+  await priya.request('room.join', { roomId: room.id });
+
+  const told = nextEvent<RoomInfo>(owner, 'room.updated', (r) => !!seat(r, me(priya))?.backdrop);
+  await priya.request('room.media', { roomId: room.id, muted: false, camera: false, screen: false, backdrop: 'blueprint' });
+  assert.equal(seat(await told, me(priya))?.backdrop, 'blueprint');
+
+  await priya.request('room.media', { roomId: room.id, muted: false, camera: false, screen: false, backdrop: 'url(x)' as never });
+  assert.equal(seat((await owner.request('room.list'))[0], me(priya))?.backdrop, undefined);
+  await priya.request('room.media', { roomId: room.id, muted: false, camera: false, screen: false, backdrop: 'custom' });
+  assert.equal(seat((await owner.request('room.list'))[0], me(priya))?.backdrop, 'custom');
+  await priya.request('room.media', { roomId: room.id, muted: false, camera: false, screen: false });
+  assert.equal(seat((await owner.request('room.list'))[0], me(priya))?.backdrop, undefined);
+});

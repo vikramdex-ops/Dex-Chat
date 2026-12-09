@@ -5,11 +5,12 @@
 import { RelayClient } from './relay.ts';
 import { backdropTrack } from './blur.ts';
 import type { BackdropSpec, Blurred } from './blur.ts';
-import { customBackground, officeBackground } from './backgrounds.ts';
+import { backdropOf, customBackdropUrl, customBackground, isBackdropPicture, officeBackground } from './backgrounds.ts';
 import type { BackgroundId } from './backgrounds.ts';
 import { stopVoices } from './speech.ts';
 import { isProcessed, processMic, rawMic, releaseNoise, setNoisePref, suppressNoise } from './noise.ts';
 import { useSyncExternalStore } from 'react';
+import { isWebGuest } from '@dex/core';
 import type { ControlOff, HubFeature, MeetingInfo, RelayProducer, RoomInfo } from '@dex/core';
 import { formatTime } from '../time.ts';
 import { policyNow } from '../policy.ts';
@@ -57,6 +58,10 @@ export interface CallState {
   /** How the Room is laid out on this PC, and the tile pinned for yourself. */
   layout: Layout;
   pinned: string | null;
+  /** Your own picture, small, for your tile while the camera is off (null unless "Your picture" is chosen). */
+  picture: string | null;
+  /** Other people's own pictures, by device: each device sends its picture to the others itself. */
+  pictures: Map<string, string>;
   /** The ID of the meeting someone asked to join from outside the Room UI (a link, the Meet lens). */
   joining: string | null;
   /**
@@ -87,7 +92,7 @@ const startBg = bgPref();
 let state: CallState = {
   room: null, incoming: null, local: null, screen: null, peers: new Map(), muted: false, camera: false, blur: startBg === 'blur', background: startBg,
   minimized: false, error: null, active: new Map(), lobby: null, unmuteAsk: null, notice: null, layout: layoutPref(), pinned: null, joining: null,
-  held: null, heldByOthers: false, hubFeatures: [],
+  held: null, heldByOthers: false, hubFeatures: [], picture: null, pictures: new Map(),
 };
 
 // ------------------------------------------------------------------ backgrounds (blur, office backgrounds, your own picture)
@@ -141,6 +146,9 @@ export async function setBackground(id: BackgroundId): Promise<void> {
     try { await applyBackground(state.local, id); } catch { set({ error: 'The background could not be changed on this PC.' }); return; }
     set({ blur: id === 'blur', background: id, local: new MediaStream(state.local.getTracks()) });
   } else set({ blur: id === 'blur', background: id });
+  // the others see the choice on your tile while your camera is off
+  pictureSent.clear();
+  void announceMedia();
 }
 export const toggleBlur = (): Promise<void> => setBackground(state.background === 'blur' ? 'none' : 'blur');
 
@@ -387,6 +395,7 @@ export function startCalls(deviceId: string, notify: (title: string, body: strin
         // a Direct call that everyone agreed to make a meeting: say so
         if (r.writtenFrom && !state.room.writtenFrom) tell('This call is now a meeting. From now it is written down.');
         set({ room: r, active, layout, pinned });
+        void sharePicture();
       } else if (state.incoming?.room.id === r.id && !r.ringing.includes(selfUser())) {
         stopRing();
         set({ incoming: null, active });
@@ -460,7 +469,9 @@ export function startCalls(deviceId: string, notify: (title: string, body: strin
     } else if (name === 'room.signal') {
       const d = data as { roomId: string; fromDevice: string; fromUser: string; data: SignalData };
       // one signal at a time per link, in the order they came: an answer and the next offer must not overlap
-      if (state.room?.id === d.roomId) { const l = ensureLink(d.fromDevice, d.fromUser); l.chain = l.chain.then(() => onSignal(d.fromDevice, d.fromUser, d.data)).catch(() => {}); }
+      if (d.data?.backdrop !== undefined) {
+        if (state.room?.id === d.roomId && isBackdropPicture(d.data.backdrop)) set({ pictures: new Map(state.pictures).set(d.fromDevice, d.data.backdrop) });
+      } else if (state.room?.id === d.roomId) { const l = ensureLink(d.fromDevice, d.fromUser); l.chain = l.chain.then(() => onSignal(d.fromDevice, d.fromUser, d.data)).catch(() => {}); }
     }
   });
 }
@@ -609,7 +620,8 @@ function detach(): HeldCall | null {
   state.screen?.getTracks().forEach((t) => t.stop());
   releaseNoise();
   stopVoices();
-  set({ room: null, local: null, screen: null, peers: new Map(), camera: false, muted: false, minimized: false, unmuteAsk: null, pinned: null, layout: state.layout === 'presentation' ? layoutPref() : state.layout });
+  pictureSent.clear();
+  set({ room: null, local: null, screen: null, peers: new Map(), pictures: new Map(), camera: false, muted: false, minimized: false, unmuteAsk: null, pinned: null, layout: state.layout === 'presentation' ? layoutPref() : state.layout });
   return held;
 }
 
@@ -799,7 +811,8 @@ function cleanup(): void {
   state.screen?.getTracks().forEach((t) => t.stop());
   releaseNoise();
   stopVoices();
-  set({ room: null, local: null, screen: null, peers: new Map(), camera: false, muted: false, minimized: false, unmuteAsk: null, pinned: null, layout: state.layout === 'presentation' ? layoutPref() : state.layout });
+  pictureSent.clear();
+  set({ room: null, local: null, screen: null, peers: new Map(), pictures: new Map(), camera: false, muted: false, minimized: false, unmuteAsk: null, pinned: null, layout: state.layout === 'presentation' ? layoutPref() : state.layout });
 }
 
 export function toggleMute(): void {
@@ -929,11 +942,35 @@ async function announceMedia(): Promise<void> {
   const r = state.room;
   if (!r) return;
   await window.dex.request('room.media', {
-    roomId: r.id, muted: state.muted, camera: state.camera, screen: !!state.screen,
+    roomId: r.id, muted: state.muted, camera: state.camera, screen: !!state.screen, backdrop: backdropOf(state.background),
     // a single window cannot be controlled: only a whole screen
     controllable: controlCaps.controllable && !!state.screen && wholeScreen(), controlOff: controlCaps.off ?? (state.screen && !wholeScreen() ? 'window' : null), desktop: controlCaps.desktop,
     stt: sttReady,
   }).catch(() => {});
+  void sharePicture();
+}
+
+/**
+ * "Your picture" is kept on this PC, so the hub cannot hand it out: this device sends a small copy
+ * to each person in the Room once (and again to whoever comes in later), for the tile with the camera off.
+ */
+const pictureSent = new Set<string>();
+let pictureRoom = '';
+async function sharePicture(): Promise<void> {
+  if (state.background !== 'custom') { if (state.picture) set({ picture: null }); return; }
+  const picture = await customBackdropUrl().catch(() => null);
+  if (picture !== state.picture) set({ picture });
+  const r = state.room;
+  if (!r || !picture) return;
+  if (pictureRoom !== r.id) { pictureRoom = r.id; pictureSent.clear(); }
+  const here = new Set(r.participants.map((p) => p.deviceId));
+  for (const dev of pictureSent) if (!here.has(dev)) pictureSent.delete(dev);
+  for (const p of r.participants) {
+    // a seat on hold is not reached: it is sent when it comes back; a guest's browser page draws its own tiles
+    if (p.deviceId === myDevice || p.held || isWebGuest(p.userId) || pictureSent.has(p.deviceId)) continue;
+    pictureSent.add(p.deviceId);
+    signal(p.deviceId, { backdrop: picture });
+  }
 }
 
 /** This PC's speech model is ready: it writes down its own person's voice (speech/meeting.ts). */
@@ -945,7 +982,7 @@ export function setSttReady(on: boolean): void {
 }
 
 // ------------------------------------------------------------------ peer connections
-type SignalData = { description?: RTCSessionDescriptionInit; candidate?: RTCIceCandidateInit | null };
+type SignalData = { description?: RTCSessionDescriptionInit; candidate?: RTCIceCandidateInit | null; /** a person's own background picture, for their tile (not part of connecting) */ backdrop?: string };
 
 function signal(toDevice: string, data: SignalData): void {
   const r = state.room;

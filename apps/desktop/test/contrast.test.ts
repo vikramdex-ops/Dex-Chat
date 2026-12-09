@@ -59,3 +59,13 @@ for (const [name, t] of [['light', light], ['dark', dark]] as const) {
     assert.deepEqual(fails, []);
   });
 }
+
+test("the speaker's highlighter: the name in its ink reads at AA on the stroke, in both themes (one ink, one stroke colour)", () => {
+  const rooms = fs.readFileSync(path.join(import.meta.dirname, '../src/renderer/rooms/rooms.css'), 'utf8');
+  const hl = rooms.match(/--hl:\s*(#[0-9a-f]{6})/i)?.[1];
+  const ink = rooms.match(/--hl-ink:\s*(#[0-9a-f]{6})/i)?.[1];
+  assert.ok(hl && ink, 'the stroke and its ink are set in rooms.css');
+  assert.ok(ratio(colour(ink!), colour(hl!)) >= 7, `--hl-ink on --hl: ${ratio(colour(ink!), colour(hl!)).toFixed(2)}`);
+  // the stroke itself stands out from the caption plate it is drawn on, in the dark theme and by hue in the light one
+  assert.ok(ratio(colour(hl!), colour(dark['layer-solid'])) >= 3);
+});

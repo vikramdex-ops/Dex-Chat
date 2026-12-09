@@ -1,7 +1,7 @@
 /* Rooms, drawn like a drawing sheet: a ruled frame on the drafting grid, people in zones
    (A1, B1 …), a schedule of who is in the Room top right, and a title block bottom right that
-   holds the controls. Amber marks what needs you (the Room chip, the banner, the speaker's
-   revision cloud); red is kept for recording. Every colour comes from the theme tokens. */
+   holds the controls. Amber marks what needs you (the Room chip, the banner); the speaker's name
+   gets a highlighter stroke; red is kept for recording. Every colour comes from the theme tokens. */
 
 /* ------------------------------------------------------------------ the stage */
 .room-stage {
@@ -81,6 +81,8 @@
   background-size: 16px 16px; background-position: center;
 }
 .room-tile.has-video .room-face { background: #0b1416; }
+/* camera off, a background chosen: it is behind the initial, as it would be behind the person */
+.room-tile.has-backdrop .room-face { background: var(--backdrop) center / cover no-repeat, var(--layer-solid); }
 .room-face video { position: absolute; inset: 0; width: 100%; height: 100%; }
 .room-face .avatar, .room-face .avatar.lg { --size: clamp(32px, 30cqh, 96px); box-shadow: 0 0 0 3px var(--layer-solid), 0 0 0 4px var(--stroke-strong); }
 
@@ -95,21 +97,18 @@
 .room-cap > span { padding: 0 7px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .room-cap svg { flex: none; margin-right: 6px; color: var(--text-3); }
 
-/* the speaker: an amber revision cloud around the tile */
-.room-tile::after {
-  content: ''; position: absolute; inset: -8px; pointer-events: none; opacity: 0;
-  transition: opacity var(--fast);
-  --c: color-mix(in srgb, var(--amber) 72%, var(--amber-ink));
-  background:
-    radial-gradient(circle at 50% 100%, transparent 5.6px, var(--c) 6px 7.4px, transparent 7.8px) top / 14px 8px repeat-x,
-    radial-gradient(circle at 50% 0, transparent 5.6px, var(--c) 6px 7.4px, transparent 7.8px) bottom / 14px 8px repeat-x,
-    radial-gradient(circle at 100% 50%, transparent 5.6px, var(--c) 6px 7.4px, transparent 7.8px) left / 8px 14px repeat-y,
-    radial-gradient(circle at 0 50%, transparent 5.6px, var(--c) 6px 7.4px, transparent 7.8px) right / 8px 14px repeat-y;
-  background-repeat: round no-repeat, round no-repeat, no-repeat round, no-repeat round;
+/* the speaker: a highlighter stroke over the name, as on a printed list in the office. It says
+   "this one, now" and nothing about the person; one ink for everyone, drawn left to right. */
+.room-tile { --hl: #ffe45c; --hl-ink: #15191b; }
+.room-cap > span { position: relative; isolation: isolate; transition: color var(--fast); }
+.room-cap > span::before {
+  content: ''; position: absolute; z-index: -1; inset: 2px 2px 2px 1px; background: var(--hl);
+  border-radius: 2px 7px 3px 6px / 6px 2px 7px 3px; transform: rotate(-.6deg) skewX(-5deg);
+  clip-path: inset(0 100% 0 0); opacity: 0;
+  transition: clip-path .5s var(--ease), opacity .5s .1s;
 }
-.room-tile.speaking::after { opacity: 1; }
-.room-tile.speaking .room-cap { border-color: var(--amber); }
-.room-tile.speaking .room-cap b { background: var(--amber); color: #2b1a00; border-color: var(--amber); }
+.room-tile.speaking .room-cap > span::before { clip-path: inset(0 0 0 0); opacity: 1; transition: clip-path .34s var(--ease), opacity .01s; }
+.room-tile.speaking .room-cap > span { color: var(--hl-ink); }
 
 /* nobody else here yet: an open seat, hatched, with a dimension line drawing itself */
 .room-tile.open-seat .room-face {
@@ -510,6 +509,7 @@ body:has(.room-stage:not(.folded)) .scrim { z-index: 40; }
 }
 @media (prefers-reduced-motion: reduce) {
   .open-seat-line::before, .room-chip-pip, .ring-tag { animation: none; }
+  .room-cap > span::before, .room-tile.speaking .room-cap > span::before { clip-path: none; transition: opacity var(--fast); }
   .room-reacts span { animation: react-fade 2.4s linear forwards; }
 }
 @keyframes react-fade { 0%, 100% { opacity: 0; } 10%, 80% { opacity: 1; } }
@@ -563,16 +563,15 @@ body:has(.room-stage:not(.folded)) .scrim { z-index: 40; }
 .room-banner.share .avatar { box-shadow: 0 0 0 2px var(--accent), 0 0 0 3.5px var(--accent-text); }
 .room-banner.share::after { border-bottom-color: color-mix(in srgb, var(--accent-text) 45%, transparent); }
 
-/* the call on hold: a small title block in the corner, an amber rule down its edge (it waits for you) */
+/* the call on hold: a small title block in the corner, in hidden line like the seat it left in the Room */
 .held-bar {
   position: fixed; z-index: 44; left: 16px; bottom: 16px; display: flex; align-items: center; gap: 12px; width: min(460px, calc(100vw - 32px));
-  padding: 10px 12px 10px 14px; border: 1px solid var(--stroke-strong); border-radius: var(--radius-m); background: var(--layer-solid); color: var(--text);
-  box-shadow: inset 4px 0 0 var(--amber), var(--shadow-2); animation: enter var(--med) var(--ease);
+  padding: 10px 12px 10px 12px; border: 1.5px dashed var(--text-3); border-radius: var(--radius-m); background: var(--layer-solid); color: var(--text);
+  box-shadow: var(--shadow-2); animation: enter var(--med) var(--ease);
 }
-.held-mark { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 4px; color: var(--amber-ink);
-  background: repeating-linear-gradient(135deg, var(--amber-soft) 0 3px, transparent 3px 6px); border: 1px solid var(--amber); }
+.held-mark { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 4px; color: var(--text-2); border: 1.5px dashed var(--text-3); }
 .held-text { display: grid; gap: 1px; min-width: 0; flex: 1; }
-.held-label { font-size: 10px; letter-spacing: .12em; color: var(--amber-ink); }
+.held-label { font-size: 10px; letter-spacing: .12em; color: var(--text-2); }
 .held-text strong { font: 600 14px/1.25 var(--font-display); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .held-sub { font-size: 11.5px; color: var(--text-2); }
 .held-bar .rb-btn { height: 30px; border-color: var(--stroke-strong); color: var(--text); }
@@ -581,12 +580,16 @@ body:has(.room-stage:not(.folded)) .scrim { z-index: 40; }
 .held-bar .rb-btn.solid:hover { background: var(--accent-hover); }
 .held-bar .rb-btn:focus-visible { box-shadow: 0 0 0 2px var(--layer-solid), 0 0 0 4px var(--accent); }
 
-/* a seat on hold in the Room: the face hatched like a section, an ON HOLD stamp across it */
-.room-tile.on-hold .room-face { background: repeating-linear-gradient(135deg, var(--subtle-2) 0 4px, transparent 4px 9px), var(--layer-2); }
-.room-tile.on-hold .room-face .avatar { opacity: .45; filter: grayscale(.6); }
-.room-hold-stamp { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%) rotate(-6deg); padding: 3px 9px; font: 700 12px/1 var(--font-mono); letter-spacing: .16em;
-  color: var(--amber-ink); border: 2px solid var(--amber); border-radius: 3px; background: color-mix(in srgb, var(--layer-solid) 85%, transparent); pointer-events: none; }
+/* a seat on hold in the Room: drawn as a hidden line (there, but out of view: dashed outline, the
+   initial as an outline) and the caption gains an ON HOLD cell, as a title block gains a status cell.
+   Nothing is drawn across the person; amber is kept for what needs you. */
+.room-tile.on-hold .room-face { border: 1.5px dashed var(--text-3); background: transparent; }
+.room-tile.on-hold .room-face .avatar { background: transparent; color: var(--text-2); box-shadow: none; outline: 1.5px dashed var(--text-3); outline-offset: -1px; }
+.room-tile.on-hold .room-face .avatar img { opacity: .4; filter: grayscale(1); }
+.room-tile.on-hold .room-cap { border-style: dashed; border-color: var(--text-3); }
+.room-tile.on-hold .room-cap > span { color: var(--text-2); }
+.room-hold-cell { flex: none; align-self: stretch; display: grid; place-items: center; padding: 0 7px; border-left: 1px dashed var(--text-3); color: var(--text-2); font-style: normal; font-weight: 500; letter-spacing: .1em; white-space: nowrap; }
 /* everyone else put the call on hold: a quiet line across the sheet */
-.room-held-by-others { display: flex; align-items: center; gap: 10px; padding: 8px 12px; margin: 0 0 8px; border: 1px dashed var(--amber); border-radius: var(--radius-s); background: var(--amber-soft); color: var(--text); font-size: 13px; }
+.room-held-by-others { display: flex; align-items: center; gap: 10px; padding: 8px 12px; margin: 0 0 8px; border: 1.5px dashed var(--text-3); border-radius: var(--radius-s); background: var(--layer-solid); color: var(--text); font-size: 13px; }
 .tb-controls button.held-btn { color: var(--amber-ink); }
 @media (max-width: 720px) { .held-bar { left: 8px; right: 8px; width: auto; bottom: calc(76px + env(safe-area-inset-bottom)); flex-wrap: wrap; } }

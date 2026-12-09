@@ -2,7 +2,7 @@
 // signalling (who is in the call, offers, answers and ICE candidates) and the meeting's rules
 // (lobby, lock, host and co-hosts, hands, reactions, spotlight, mute requests). Audio and video
 // travel directly between the PCs on the LAN, or through the hub's relay for large Rooms.
-import { MEETING_REACTIONS, ROOM_CHAT_MAX, isWebGuest, ulid } from '@dex/core';
+import { MEETING_REACTIONS, ROOM_CHAT_MAX, TILE_BACKDROPS, isWebGuest, ulid } from '@dex/core';
 import type { LobbyEntry, MeetingInfo, PublicUser, RaisedHand, RoomChatLine, RoomInfo, RoomPurpose, RoomVisitor } from '@dex/core';
 import { MeetingError, Meetings } from './meetings.ts';
 import type { Meeting } from './meetings.ts';
@@ -778,6 +778,9 @@ export class Rooms {
         if (!p) throw new RoomError('Not in this call.');
         p.muted = d.muted === true; p.camera = d.camera === true; p.screen = d.screen === true && !p.held;
         if (p.muted) p.speaking = false;
+        // the background they chose: their tile shows it while the camera is off
+        const backdrop = TILE_BACKDROPS.find((b) => b === d.backdrop);
+        if (backdrop) p.backdrop = backdrop; else delete p.backdrop;
         // what this device can do about remote control: be controlled (Windows, Linux with xdotool), or control another's screen (the desktop app)
         p.controllable = d.controllable === true && !isWebGuest(me.id);
         if (d.controlOff === 'mac' || d.controlOff === 'window' || d.controlOff === 'unavailable') p.controlOff = d.controlOff; else delete p.controlOff;
