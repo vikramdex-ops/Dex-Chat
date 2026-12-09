@@ -19,6 +19,7 @@ Rules:
 - When a proposal is turned down, write the proposal itself as the decision with status "rejected" (for example "Outsource the testing", rejected), not its opposite as approved.
 - Cite the line where it was settled: the line that agrees to it or turns it down.
 - An action point is work someone was asked to do or offered to do; give its owner and its due date exactly as said, or null.
+- Work one person will do by a date ("Ravi will update the drawing by Friday") is an action point, never a decision. A decision is a choice the meeting made.
 - Leave out small talk, greetings and talk about the call itself.
 - Write in plain English, third person, past tense ("Ravi proposed…", "It was agreed…").`;
 
@@ -76,6 +77,9 @@ export function chunkLines(lines: AiLine[], maxChars = 18_000): AiLine[][] {
 const APPROVE = /\b(?:agree[ds]?|approv\w*|decid\w*|go (?:ahead )?with|go ahead|fine|okay|ok|yes|yeah|sounds good|makes sense|let's|let us|we will|we'll|done|confirm\w*|settled|final\w*|accept\w*|sure|right|correct)\b/i;
 const OWN_RULING = /\b(?:not|no|never|stays?|keeps?|kept|remains?|instead|rather than|without|in[- ]house)\b/i;
 const PROPOSES = /\b(?:propos\w*|suggest\w*|recommend\w*|how about|what if|why don't we|should we|shall we|could we)\b/i;
+// one person given work with a date ("Ravi will update the layout drawing by Friday"): an action point, whatever the model called it
+const ASSIGNS = /^\W*(?:(?:and|so|then|okay|ok)\W+)?(?!(?:we|it|this|that|they|there)\b)([\p{L}][\p{L}.']*)\s+(?:will|shall|is going to|to)\s+\p{L}+.*\b(?:by|before|on)\s+((?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|tomorrow|today|tonight|next\s+\p{L}+|(?:the\s+)?end\s+of\s+(?:the\s+)?\p{L}+|\d{1,2}(?:st|nd|rd|th)?(?:\s+\p{L}+)?))/iu;
+const SETTLES = /\b(?:agree[ds]?|decid\w*|approv\w*|settled|go (?:ahead )?with)\b/i;
 const STRONG_NO = /^(?:no|nope)\b|\b(?:don't agree|do not agree|disagree|let's not|let us not|rather not|not now|i object)\b/i;
 const REJECT = /\b(?:no|not|don't|do not|won't|reject\w*|rather|instead|keep|disagree|against|let's not|not now|later|next week|hold)\b/i;
 
@@ -150,9 +154,12 @@ export function checkAiDraft(drafts: AiDraft[], ctx: CheckContext, meta: { model
       if (had) { had.points.push(...points); had.to = Math.max(had.to, ...at); continue; }
       topics.push({ title: t.title.trim(), from: Math.min(...at), to: Math.max(...at), speakers: [...new Set(points.map((p) => p.by))], points });
     }
+    const given: AiDraft['actions'] = [];
     for (const x of d.decisions ?? []) {
       const l = byN.get(x.line);
       if (!accept(!!l && supported(x.decision, x.line), true)) continue;
+      const work = ASSIGNS.exec(l!.text);
+      if (work && !SETTLES.test(l!.text)) { given.push({ task: x.decision, owner: /^i$/i.test(work[1]) ? l!.speaker : work[1], due: work[2], line: x.line }); continue; }
       const around = near(x.line, 4);
       let proposed = person(x.proposed_by, x.line);
       const approved = person(x.approved_by, x.line);
@@ -171,7 +178,7 @@ export function checkAiDraft(drafts: AiDraft[], ctx: CheckContext, meta: { model
       if (decisions.some((y) => same(y.text, x.decision))) continue;
       decisions.push({ text: x.decision.trim(), at: l!.at, by: l!.speaker, status, proposedBy: proposed, approvedBy: status === 'deferred' ? null : approved });
     }
-    for (const a of d.actions ?? []) {
+    for (const a of [...(d.actions ?? []), ...given]) {
       const l = byN.get(a.line);
       if (!accept(!!l && supported(a.task, a.line), true)) continue;
       // a date only when it was said there

@@ -48,6 +48,9 @@ test('a phrase the model repeats three or more times in a row is written once', 
   assert.equal(onceOnly('No, no, that is very, very tight.'), 'No, no, that is very, very tight.');
   assert.equal(onceOnly('Check the nozzle loads on the pump and then check the nozzle loads on the vessel.'), 'Check the nozzle loads on the pump and then check the nozzle loads on the vessel.');
   assert.equal(onceOnly('10 10 10 inch schedule 40'), '10 inch schedule 40');
+  assert.equal(onceOnly('I am going to get up tomorrow. I am going to get up tomorrow.'), 'I am going to get up tomorrow.');
+  assert.equal(onceOnly("It's a very beautiful place. It's a beautiful place. It's a beautiful place."), "It's a very beautiful place. It's a beautiful place.");
+  assert.equal(onceOnly('pump skid, pump skid layout'), 'pump skid, pump skid layout');
 });
 
 test('the scribe: the lowest writing device covers those who cannot write', () => {

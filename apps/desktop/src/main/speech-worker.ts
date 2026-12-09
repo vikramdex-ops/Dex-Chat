@@ -9,7 +9,7 @@ import Module from 'node:module';
 type In =
   | { type: 'init'; cacheDir: string; bundledDir: string | null; ortDir?: string }
   | { type: 'load'; id: number; repo: string; dtype: string; download: boolean }
-  | { type: 'run'; id: number; pcm: Float32Array; budget: boolean; language: string; multilingual: boolean }
+  | { type: 'run'; id: number; pcm: Float32Array; budget: boolean; language: string; multilingual: boolean; sure?: boolean }
   | { type: 'unload'; id: number };
 
 interface Asr {
@@ -21,6 +21,13 @@ const port = (process as unknown as { parentPort: { on(e: 'message', f: (m: { da
 let t: typeof import('@huggingface/transformers') | null = null;
 let asr: Asr | null = null;
 let loadedRepo = '';
+
+// How sure the model was of a line: the mean log-probability of the words it chose. Measured with
+// Moonshine Base on stretches cut by the app's own segmenter: clear speech scores -0.02 to -0.17;
+// speech played backwards, far-off speech and two voices at once (sound that is speech-like but
+// not words the model knows) score -0.47 to -1.16 and come out as fluent, invented sentences.
+// A meeting's record drops a line below this; dictation keeps everything, for the person to edit.
+const MIN_SURE = -0.4;
 
 async function lib(): Promise<typeof import('@huggingface/transformers')> {
   t ??= await import('@huggingface/transformers');
@@ -93,8 +100,28 @@ port.on('message', async ({ data: m }) => {
       if (m.budget || !/whisper/.test(loadedRepo)) opts.max_new_tokens = Math.ceil(seconds * 8) + 16;
       if (m.multilingual && m.language) opts.language = m.language;
       if (/whisper/.test(loadedRepo) && seconds > 30) opts.chunk_length_s = 30;
+      // watch each step: the chosen word is the likeliest one, so its log-probability is -log(sum(exp(logit - max)))
+      const x = await lib();
+      const steps: number[] = [];
+      class Watch extends x.LogitsProcessor {
+        _call(_ids: unknown, logits: { data: Float32Array }): unknown {
+          const d = logits.data;
+          let top = -Infinity;
+          for (let i = 0; i < d.length; i++) if (d[i] > top) top = d[i];
+          let sum = 0;
+          for (let i = 0; i < d.length; i++) sum += Math.exp(d[i] - top);
+          // a forced step (a model's language or task token) has one possible word: it says nothing about the speech
+          if (sum > 1.000001) steps.push(-Math.log(sum));
+          return logits;
+        }
+      }
+      const watch = new x.LogitsProcessorList();
+      watch.push(new Watch() as never);
+      opts.logits_processor = watch;
       const out = await asr(pcm, opts);
-      port.postMessage({ type: 'text', id: m.id, text: String(out?.text ?? '').trim() });
+      const sure = steps.length ? steps.reduce((a, b) => a + b, 0) / steps.length : 0;
+      const text = String(out?.text ?? '').trim();
+      port.postMessage({ type: 'text', id: m.id, text: m.sure && sure < MIN_SURE ? '' : text, sure, asked: !!m.sure, dropped: !!text && !!m.sure && sure < MIN_SURE, seconds });
     }
   } catch (err) {
     port.postMessage({ type: 'error', id: (m as { id?: number }).id ?? 0, message: String((err as Error)?.message ?? err) });

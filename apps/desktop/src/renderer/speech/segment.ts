@@ -104,8 +104,10 @@ export const worthKeeping = (text: string, ms: number): boolean => {
 
 /**
  * A model stuck in a loop writes one phrase over and over ("I'm good at it. I'm good at it. I'm
- * good at it."): a phrase of up to eight words said three or more times in a row is kept once.
- * Twice in a row is left alone, because people do say "no, no" and "very, very".
+ * good at it."). A phrase of up to eight words said three or more times in a row is kept once, and
+ * so is a phrase of three or more words said twice in a row ("I don't know what to do. I don't know
+ * what to do."). A word or two said twice is left alone, because people do say "no, no" and
+ * "very, very".
  */
 export const onceOnly = (text: string): string => {
   const words = text.trim().split(/\s+/);
@@ -113,10 +115,10 @@ export const onceOnly = (text: string): string => {
   const out: string[] = [];
   for (let i = 0; i < words.length;) {
     let skipped = false;
-    for (let n = 1; n <= 8 && i + n * 3 <= words.length; n++) {
+    for (let n = 1; n <= 8 && i + n * 2 <= words.length; n++) {
       let reps = 1;
       while (i + (reps + 1) * n <= words.length && same.slice(i, i + n).every((w, k) => w && w === same[i + reps * n + k])) reps++;
-      if (reps >= 3) { out.push(...words.slice(i + (reps - 1) * n, i + reps * n)); i += reps * n; skipped = true; break; }
+      if (reps >= (n >= 3 ? 2 : 3)) { out.push(...words.slice(i + (reps - 1) * n, i + reps * n)); i += reps * n; skipped = true; break; }
     }
     if (!skipped) out.push(words[i++]);
   }

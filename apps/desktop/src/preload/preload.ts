@@ -101,7 +101,7 @@ const bridge: DexBridge = {
     choose: (id) => unwrap(ipcRenderer.invoke('speech:choose', id)),
     remove: (id) => unwrap(ipcRenderer.invoke('speech:remove', id)),
     setWords: (vocabulary, language) => unwrap(ipcRenderer.invoke('speech:words', vocabulary, language)),
-    transcribe: (pcm) => unwrap(ipcRenderer.invoke('speech:transcribe', pcm)),
+    transcribe: (pcm, sure) => unwrap(ipcRenderer.invoke('speech:transcribe', pcm, sure === true)),
   },
   checkForUpdates: () => ipcRenderer.invoke('update:check'),
   downloadUpdate: () => ipcRenderer.invoke('update:download'),

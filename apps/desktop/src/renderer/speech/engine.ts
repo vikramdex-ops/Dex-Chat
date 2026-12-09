@@ -48,8 +48,8 @@ export async function vocabulary(names: string[]): Promise<Vocab> {
 }
 
 /** Text for a stretch of speech, cleaned of what models write for noise; '' when nothing was said. */
-export async function transcribe(s: Stretch, v?: Vocab): Promise<string> {
-  const text = onceOnly(await window.dex.speech!.transcribe(s.pcm));
+export async function transcribe(s: Stretch, v?: Vocab, sure = false): Promise<string> {
+  const text = onceOnly(await window.dex.speech!.transcribe(s.pcm, sure));
   if (!worthKeeping(text, s.endAt - s.at)) return '';
   return v ? applyVocab(text, v) : text;
 }

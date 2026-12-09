@@ -68,9 +68,11 @@ export class Speech {
       env: { ...process.env, NODE_PATH: nodePath(), ORT_DISABLE_TELEMETRY: '1' },
     });
     p.stderr?.on('data', (b: Buffer) => appLog.info('main', 'speech worker', { out: String(b).slice(0, 400) }));
-    p.on('message', (m: { type: string; id?: number; text?: string; message?: string; received?: number; total?: number }) => {
+    p.on('message', (m: { type: string; id?: number; text?: string; message?: string; received?: number; total?: number; sure?: number; asked?: boolean; dropped?: boolean; seconds?: number }) => {
       const w = m.id !== undefined ? this.waiting.get(m.id) : undefined;
       if (m.type === 'progress') { w?.progress?.(m.received ?? 0, m.total ?? 0); return; }
+      // how sure the model was, never what was said
+      if (m.type === 'text' && m.asked && (m.dropped || m.text)) appLog.info('main', m.dropped ? 'speech line not kept: the model was not sure of it' : 'speech line kept', { sure: Number((m.sure ?? 0).toFixed(2)), seconds: Number((m.seconds ?? 0).toFixed(1)) });
       if (!w) return;
       this.waiting.delete(m.id!);
       if (m.type === 'error') w.fail(new Error(m.message ?? 'The speech model failed.'));
@@ -129,11 +131,11 @@ export class Speech {
   }
 
   /** Text for one stretch of speech (16 kHz mono samples). */
-  transcribe(pcm: Float32Array): Promise<string> {
+  transcribe(pcm: Float32Array, sure = false): Promise<string> {
     const run = this.chain.then(async () => {
       await this.ensure();
       const m = speechModel(this.saved.model);
-      return this.ask<string>({ type: 'run', pcm, budget: !!m.budget, language: this.saved.language, multilingual: !!m.multilingual });
+      return this.ask<string>({ type: 'run', pcm, budget: !!m.budget, language: this.saved.language, multilingual: !!m.multilingual, sure });
     });
     this.chain = run.catch(() => {});
     this.idleLater();
@@ -194,9 +196,9 @@ export function wireSpeech(): Speech {
   ipcMain.handle('speech:choose', (_e, id: unknown) => wrap(() => s.choose(String(id))));
   ipcMain.handle('speech:remove', (_e, id: unknown) => wrap(() => s.remove(String(id))));
   ipcMain.handle('speech:words', (_e, vocabulary: unknown, language: unknown) => wrap(() => s.setWords(vocabulary, language)));
-  ipcMain.handle('speech:transcribe', (_e, pcm: unknown) => wrap(() => {
+  ipcMain.handle('speech:transcribe', (_e, pcm: unknown, sure: unknown) => wrap(() => {
     if (!(pcm instanceof Float32Array) || pcm.length < 1600 || pcm.length > 16000 * 120) throw new Error('Speech must be 0.1 to 120 seconds of 16 kHz samples.');
-    return s.transcribe(pcm);
+    return s.transcribe(pcm, sure === true);
   }));
   app.on('before-quit', () => s.stop());
   return s;
