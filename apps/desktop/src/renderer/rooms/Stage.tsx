@@ -26,6 +26,7 @@ import { recordSupported, startRecording, stopRecording, useRecorder } from './r
 import { usePolicy } from '../policy.ts';
 import { LobbySheet } from '../meet/Lobby.tsx';
 import { HostExtras, SoundMenu, useRoomUsers } from '../meet/RoomExtras.tsx';
+import { BrowserLinkButton } from '../meet/GuestLink.tsx';
 import { BreakoutBanner } from '../meet/Breakouts.tsx';
 import { MeetingAids } from '../meet/Capture.tsx';
 import { CaptionsLayer, ScribeDock, WrittenTag, setCaptions, useCaptionsOn } from '../meet/Captions.tsx';
@@ -381,7 +382,7 @@ function RoomSheet({ users: officeUsers, title, onOpenConversation, meDevice, me
     next.focus();
     next.click();
   };
-  const copyLink = () => { if (room.meetingId) void navigator.clipboard.writeText(meetingLink(room.meetingId)).then(() => toast('Meeting link copied')); };
+  const copyLink = () => { if (room.meetingId) void navigator.clipboard.writeText(meetingLink(room.meetingId)).then(() => toast('App link copied: it opens Dexterity Connect')); };
 
   // a breakout room is named for itself; its meeting's name is on the banner
   const name = room.breakoutName ?? (room.title || title(room.convId));
@@ -491,10 +492,11 @@ function RoomSheet({ users: officeUsers, title, onOpenConversation, meDevice, me
               <span className="tb-kind mono">{kind}</span>
               <WrittenTag room={room} meDevice={meDevice} />
               {room.meetingId && (
-                <button className="tb-id mono" onClick={copyLink} title={`Copy the meeting link (${meetingLink(room.meetingId)})`}>
+                <button className="tb-id mono" onClick={copyLink} title={`Copy the app link (${meetingLink(room.meetingId)})`}>
                   ID {formatMeetingId(room.meetingId)}<Glyph name="copy" size={13} />
                 </button>
               )}
+              {room.meetingId && !room.parentId && room.meetingKind !== 'webinar' && <BrowserLinkButton meetingId={room.meetingId} isHost={isHost} />}
               {room.locked && <span className="tb-lock mono" title="No one new can come in"><Icon name="lock" size={11} />LOCKED</span>}
             </div>
             <div className="tb-facts">
@@ -714,6 +716,8 @@ function PeoplePanel({ room, seats, zones, users, meId, muted, camera, isHost, i
   isHost: boolean; isMainHost: boolean; handOrder: Map<string, number>; onMenu: MenuOpen; run: (p: Promise<unknown>) => void; host: HostOp; meDevice: string;
 }) {
   const nameOf = (id: string) => users.get(id)?.displayName ?? 'Someone';
+  // a browser guest's position, as they typed it beside their name (not verified)
+  const positionOf = (id: string) => room.visitors?.find((v) => v.userId === id)?.position ?? '';
   const waiting = room.lobby ?? [];
   const hands = room.hands ?? [];
   const conv = useChat((s) => s.conversations.get(room.convId));
@@ -731,7 +735,7 @@ function PeoplePanel({ room, seats, zones, users, meId, muted, camera, isHost, i
             {waiting.map((l) => (
               <li key={l.deviceId}>
                 <Avatar user={{ id: l.userId, displayName: nameOf(l.userId) }} size="sm" />
-                <span className="who"><b>{nameOf(l.userId)}</b><small>{users.get(l.userId)?.role === 'guest' ? 'Guest' : conv && !conv.members.includes(l.userId) ? 'From outside' : 'Member'} · waiting since {clock(l.at)}</small></span>
+                <span className="who"><b>{nameOf(l.userId)}</b><small>{users.get(l.userId)?.role === 'guest' ? (positionOf(l.userId) ? <><span translate="no">{positionOf(l.userId)}</span> · Guest</> : 'Guest') : conv && !conv.members.includes(l.userId) ? 'From outside' : 'Member'} · waiting since {clock(l.at)}</small></span>
                 <button className="btn sm ghost" onClick={() => run(host('room.admit', { deviceIds: [l.deviceId], allow: false }))}>Deny</button>
                 <button className="btn sm primary" onClick={() => run(host('room.admit', { deviceIds: [l.deviceId], allow: true }))}>Admit</button>
               </li>
@@ -759,7 +763,7 @@ function PeoplePanel({ room, seats, zones, users, meId, muted, camera, isHost, i
               return (
                 <tr key={s.deviceId} className={hand ? 'hand-up' : undefined}>
                   <td className="mono ref">{zones.get(s.deviceId) ?? '··'}</td>
-                  <td className="who">{nameOf(s.userId)}{s.me && <span className="faint"> (you)</span>}{role && <span className="role-tag">{role}</span>}{notes && <span className="role-tag">NOTE-TAKER</span>}{p?.recording && <span className="rec-tag">REC</span>}</td>
+                  <td className="who">{nameOf(s.userId)}{positionOf(s.userId) && <span className="faint guest-position" translate="no"> · {positionOf(s.userId)}</span>}{isWebGuest(s.userId) && <span className="role-tag">GUEST</span>}{s.me && <span className="faint"> (you)</span>}{role && <span className="role-tag">{role}</span>}{notes && <span className="role-tag">NOTE-TAKER</span>}{p?.recording && <span className="rec-tag">REC</span>}</td>
                   <td className="hand-cell" title={hand === 1 ? 'Hand raised · first in line' : hand ? `Hand raised · number ${hand} in line` : undefined}>{hand ? <span className="room-hand"><Glyph name="hand" size={12} />{hand}</span> : null}</td>
                   <td className={isMuted ? 'off' : ''} title={isMuted ? 'Mic off' : 'Mic on'}><Icon name={isMuted ? 'mic-off' : 'mic'} size={14} /></td>
                   <td className={cam ? '' : 'off'} title={cam ? 'Camera on' : 'Camera off'}><Icon name={cam ? 'video' : 'video-off'} size={14} /></td>

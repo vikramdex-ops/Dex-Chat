@@ -250,7 +250,7 @@ export interface NibWelcome {
 // ---------------------------------------------------------------- the parser
 export type NibIntent = 'got' | 'done' | 'progress' | 'blocked' | 'leave' | 'nothing' | 'remind' | 'where' | 'who' | 'meeting' | 'brief' | 'help' | 'wrap' | 'sheets' | 'unknown';
 export const NIB_WORK_INTENTS: NibIntent[] = ['got', 'done', 'progress', 'blocked'];
-export interface NibPerson { id: string; name: string; giver?: boolean }
+export interface NibPerson { id: string; name: string; giver?: boolean; /** How minutes and the register write them when it is more than the name: a guest with their position (meet-position.ts). */ label?: string }
 export interface NibParseContext {
   people: NibPerson[];
   projects?: NibProject[];

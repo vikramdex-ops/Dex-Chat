@@ -5,7 +5,7 @@
 // A guest has no office account: no Directory, no conversations, no presence, and the names of
 // the people in the meeting are all they learn about the office. Guests always wait in the lobby.
 import crypto from 'node:crypto';
-import { GUEST_FILE_CHUNK, GUEST_FILE_MAX, GUEST_NAME_MAX, MEETING_ID_RE, WEB_GUEST_DEVICE_PREFIX, WEB_GUEST_PREFIX, controlEndText, formatMeetingId, isWebGuest, isWebGuestDevice, presenterRefusal, ulid } from '@dex/core';
+import { GUEST_FILE_CHUNK, GUEST_FILE_MAX, GUEST_NAME_MAX, MEETING_ID_RE, WEB_GUEST_DEVICE_PREFIX, WEB_GUEST_PREFIX, cleanPosition, controlEndText, formatMeetingId, isWebGuest, isWebGuestDevice, positionProblem, presenterRefusal, ulid } from '@dex/core';
 import type { ControlEndReason, GuestDown, GuestRoomView, IceServer, PublicUser, RoomChatLine, RoomInfo, RoomVisitor, WebinarDown } from '@dex/core';
 import { decodeInputBatch } from '@dex/core/assist';
 import type { Meeting, Meetings } from './meetings.ts';
@@ -29,6 +29,8 @@ interface Session {
   kind: 'meeting' | 'webinar';
   state: 'new' | 'waiting' | 'in';
   name: string;
+  /** The position they typed beside their name ("Piping Lead"), checked but never verified; '' for none. */
+  position: string;
   userId: string;
   deviceId: string;
   roomId: string | null;
@@ -88,7 +90,7 @@ export class MeetGuests {
     if (!MEETING_ID_RE.test(meetingId)) meetingId = this.host.resolve?.(meetingId) ?? '';
     if (!MEETING_ID_RE.test(meetingId)) { this.host.close(gid, GUEST_CLOSE.badPasscode, 'That meeting link is not valid.'); return; }
     const id = ulid();
-    this.sessions.set(gid, { gid, ip: ip.slice(0, 80), meetingId, kind: webinar ? 'webinar' : 'meeting', state: 'new', name: '', userId: `${WEB_GUEST_PREFIX}${id}`, deviceId: `${WEB_GUEST_DEVICE_PREFIX}${id}`, roomId: null });
+    this.sessions.set(gid, { gid, ip: ip.slice(0, 80), meetingId, kind: webinar ? 'webinar' : 'meeting', state: 'new', name: '', position: '', userId: `${WEB_GUEST_PREFIX}${id}`, deviceId: `${WEB_GUEST_DEVICE_PREFIX}${id}`, roomId: null });
   }
 
   /** The guest's connection closed: they leave the lobby or the Room. */
@@ -119,7 +121,7 @@ export class MeetGuests {
   }
 
   private user(s: Session): PublicUser {
-    return { id: s.userId, account: `web\\guest-${s.userId.slice(WEB_GUEST_PREFIX.length).toLowerCase()}`, displayName: s.name, role: 'guest', title: null, statusText: null, availability: 'available', createdAt: 0, profile: emptyProfile, availabilityUntil: null, ooo: null };
+    return { id: s.userId, account: `web\\guest-${s.userId.slice(WEB_GUEST_PREFIX.length).toLowerCase()}`, displayName: s.name, role: 'guest', title: s.position || null, statusText: null, availability: 'available', createdAt: 0, profile: emptyProfile, availabilityUntil: null, ooo: null };
   }
 
   /** Names for the apps (only guests the hub knows now). */
@@ -127,7 +129,7 @@ export class MeetGuests {
     const out: RoomVisitor[] = [];
     for (const u of userIds) {
       const s = this.sessions.get(this.byUser.get(u) ?? -1);
-      if (s) out.push({ userId: s.userId, deviceId: s.deviceId, name: s.name });
+      if (s) out.push({ userId: s.userId, deviceId: s.deviceId, name: s.name, ...(s.position ? { position: s.position } : {}) });
     }
     return out;
   }
@@ -182,7 +184,12 @@ export class MeetGuests {
     if (problem) { this.end(s, GUEST_CLOSE.refused, problem); return; }
     const name = pass ? pass.name : cleanName(f.name);
     if (!name) { this.host.send(s.gid, { t: 'error', message: 'Enter your name so the host knows who is asking.' }); return; }
+    // the position is optional, typed by the guest and verified by no one: its length and characters are checked here
+    const position = pass ? '' : cleanPosition(f.position);
+    const badPosition = f.position != null && typeof f.position !== 'string' ? 'A position is text.' : positionProblem(position);
+    if (badPosition) { this.host.send(s.gid, { t: 'error', message: badPosition }); return; }
     s.name = name;
+    s.position = position;
     if (pass) this.host.webinars?.().speakerJoined(m.id, s.userId, pass);
     const live = this.host.rooms.live(m.id);
     if (live?.mode === 'relay') {
@@ -201,7 +208,7 @@ export class MeetGuests {
       this.end(s, GUEST_CLOSE.refused, err instanceof RoomError ? err.message : 'The meeting could not be joined.');
       return;
     }
-    this.host.audit(null, 'meeting.guestKnocked', m.id, { name, ip: s.ip });
+    this.host.audit(null, 'meeting.guestKnocked', m.id, { name, ...(s.position ? { position: s.position } : {}), ip: s.ip });
     // still waiting (the hub may have let them in while this ran): the lobby, saying honestly whether a host is in
     if (s.state === 'waiting' && this.sessions.has(s.gid)) this.sendLobby(s, m);
   }
@@ -284,7 +291,7 @@ export class MeetGuests {
       Promise.resolve().then(() => this.host.rooms.handle('room.chatLog', this.user(s), s.deviceId, { roomId: room!.id }) as RoomChatLine[]).catch(() => []),
     ]);
     if (!this.sessions.has(s.gid)) return;
-    this.host.audit(null, 'meeting.guestJoined', s.meetingId, { name: s.name, ip: s.ip });
+    this.host.audit(null, 'meeting.guestJoined', s.meetingId, { name: s.name, ...(s.position ? { position: s.position } : {}), ip: s.ip });
     this.host.send(s.gid, { t: 'admitted', self: { deviceId: s.deviceId, name: s.name }, room: this.view(room), iceServers, chat: chat.map(forGuest) });
   }
 
@@ -381,6 +388,7 @@ export class MeetGuests {
   private view(r: RoomInfo): GuestRoomView {
     const hands = new Map((r.hands ?? []).map((h, i) => [h.deviceId, i + 1] as const));
     const nameOf = (userId: string) => this.nameOf(userId);
+    const positionOf = (userId: string) => (isWebGuest(userId) ? this.sessions.get(this.byUser.get(userId) ?? -1)?.position ?? '' : '');
     const c = r.control;
     // let in before the host came: the page says who has been told and will join
     const hostHere = r.participants.some((p) => p.userId === r.hostId || (r.coHosts ?? []).includes(p.userId));
@@ -393,6 +401,7 @@ export class MeetGuests {
       seats: r.participants.filter((p) => !p.held).map((p) => ({
         deviceId: p.deviceId, name: nameOf(p.userId), muted: p.muted, camera: p.camera, screen: p.screen,
         host: p.userId === r.hostId || (r.coHosts ?? []).includes(p.userId), guest: isWebGuest(p.userId), hand: hands.get(p.deviceId) ?? 0,
+        ...(positionOf(p.userId) ? { position: positionOf(p.userId) } : {}),
         ...(p.screen && !presenterRefusal(p) && r.meetingKind !== 'webinar' ? { controllable: true } : {}),
       })),
       control: c ? { presenterDevice: c.presenterDevice, controllerDevice: c.controllerDevice, controllerName: nameOf(c.controllerId) } : null,

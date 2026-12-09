@@ -120,7 +120,7 @@ export default function RecapSheet({ occurrenceId, users, meId, onClose, jump }:
                   <tbody>
                     {r.attendance.map((p) => (
                       <tr key={p.userId}>
-                        <td><span className="rt-who"><Avatar user={{ id: p.userId, displayName: p.name }} size="sm" /><span translate="no">{p.userId === meId ? 'You' : p.name}</span>{p.guest && <span className="tag mono">GUEST</span>}</span></td>
+                        <td><span className="rt-who"><Avatar user={{ id: p.userId, displayName: p.name }} size="sm" /><span translate="no">{p.userId === meId ? 'You' : p.name}</span>{p.position && <span className="faint small" translate="no">{p.position}</span>}{p.guest && <span className="tag mono">GUEST</span>}</span></td>
                         <td>{mins(p.totalMs)}{p.joins > 1 && <span className="faint">{` · joined ${p.joins} times`}</span>}</td>
                         <td className="mono">{hm(p.firstJoin)}</td><td className="mono">{hm(p.lastLeave)}</td>
                       </tr>

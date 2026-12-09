@@ -914,14 +914,14 @@ export class MeetThreads {
     const end = o.ended_at ?? this.now();
     const rooms = this.roomIds(o.id);
     // attendance: every Room of the occurrence, two devices counted once, rejoins summed
-    const segs = rooms.length ? this.db.prepare(`SELECT user_id, name, guest, joined_at, left_at FROM meeting_attendance WHERE room_id IN (${rooms.map(() => '?').join(',')}) ORDER BY joined_at`).all(...rooms) as Array<{ user_id: string; name: string; guest: number; joined_at: number; left_at: number | null }> : [];
+    const segs = rooms.length ? this.db.prepare(`SELECT user_id, name, guest, joined_at, left_at, position FROM meeting_attendance WHERE room_id IN (${rooms.map(() => '?').join(',')}) ORDER BY joined_at`).all(...rooms) as Array<{ user_id: string; name: string; guest: number; joined_at: number; left_at: number | null; position: string | null }> : [];
     const byUser = new Map<string, typeof segs>();
     for (const s of segs) (byUser.get(s.user_id) ?? byUser.set(s.user_id, []).get(s.user_id)!).push(s);
     const guestNames = new Map((this.db.prepare('SELECT user_id, name FROM meet_lines WHERE occ_id = ? AND guest = 1').all(o.id) as Array<{ user_id: string; name: string }>).map((r) => [r.user_id, r.name]));
     const attendance: RecapPerson[] = [...byUser.entries()].map(([userId, list]) => {
       const spans = list.map((s): [number, number] => [s.joined_at, s.left_at ?? end]);
       const { total, spans: joins } = sumIntervals(spans);
-      return { userId, name: guestNames.get(userId) ?? this.d.userById(userId)?.displayName ?? list[list.length - 1].name, guest: !!list[0].guest, firstJoin: Math.min(...spans.map((x) => x[0])), lastLeave: Math.max(...spans.map((x) => x[1])), totalMs: total, joins };
+      return { userId, name: guestNames.get(userId) ?? this.d.userById(userId)?.displayName ?? list[list.length - 1].name, guest: !!list[0].guest, position: list.find((s) => s.position)?.position ?? null, firstJoin: Math.min(...spans.map((x) => x[0])), lastLeave: Math.max(...spans.map((x) => x[1])), totalMs: total, joins };
     }).sort((a, b) => a.firstJoin - b.firstJoin);
     const came = new Set(attendance.map((p) => p.userId));
     const invited = o.event_id ? this.attendees(o.event_id) : this.isOwn(o.conv_id) ? this.d.messaging.members(o.conv_id) : [];

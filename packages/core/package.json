@@ -33,6 +33,7 @@
     "./eml": "./src/eml.ts",
     "./meet": "./src/meet.ts",
     "./meetlink": "./src/meetlink.ts",
+    "./meet-position": "./src/meet-position.ts",
     "./meet-csv": "./src/meet-csv.ts",
     "./assist": "./src/assist.ts",
     "./machine": "./src/machine.ts",

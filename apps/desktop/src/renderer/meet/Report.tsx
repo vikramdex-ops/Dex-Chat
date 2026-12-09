@@ -48,7 +48,7 @@ export function MeetingReportSheet({ roomId, onClose, onWatch }: { roomId: strin
                 <tbody>
                   {r.people.map((p) => (
                     <tr key={p.userId}>
-                      <td><b>{p.name}</b>{p.guest && <span className="role-tag">GUEST</span>}{p.userId === r.hostId && <span className="role-tag">HOST</span>}</td>
+                      <td><b>{p.name}</b>{p.position && <span className="faint small" translate="no"> · {p.position}</span>}{p.guest && <span className="role-tag">GUEST</span>}{p.userId === r.hostId && <span className="role-tag">HOST</span>}</td>
                       <td className="mono">{hm(p.firstJoin)}</td>
                       <td className="mono">{hm(p.lastLeave)}</td>
                       <td className="mono num">{mins(p.totalMs)}</td>

@@ -19,7 +19,7 @@ export function useRoomUsers(users: Map<string, PublicUser>, room: RoomInfo): Ma
     if (!visitors?.length) return users;
     const m = new Map(users);
     for (const v of visitors) {
-      m.set(v.userId, { id: v.userId, account: '', displayName: v.name, role: 'guest', title: 'Guest from a browser', statusText: null, availability: 'available', createdAt: 0, profile: emptyProfile, availabilityUntil: null, ooo: null });
+      m.set(v.userId, { id: v.userId, account: '', displayName: v.name, role: 'guest', title: v.position ? `${v.position} · guest from a browser` : 'Guest from a browser', statusText: null, availability: 'available', createdAt: 0, profile: emptyProfile, availabilityUntil: null, ooo: null });
     }
     return m;
   }, [users, visitors]);

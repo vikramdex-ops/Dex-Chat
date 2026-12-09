@@ -4,7 +4,9 @@
 // and time, "Meeting with <office>", and the title and the host's first name when they left that
 // on); with the passcode, the whole title block. Then: a live countdown or "In progress since …",
 // Add to calendar, a device check (camera preview, a mic level, a speaker test, choosing devices),
-// the guest's name and Join; for staff, "Open in Dexterity Connect". Waiting states (the room opens
+// the guest's name, an optional position and Join. Every meeting's page offers two ways in: "Open in
+// the app" (dexconnect://) and "Join in this browser" (as a named guest through the lobby, for a
+// colleague with no app installed as much as for someone outside). Waiting states (the room opens
 // at …, the lobby, reconnecting) and a closing page (time spent, the host's follow-up, the next
 // time of a repeating meeting) are drawn here too. The meeting itself (room.ts) loads on Join.
 //
@@ -13,6 +15,7 @@
 // Every piece of text from the office is put on the page as text, never as HTML.
 import { calendarLinks, meetPageUrl, parseMeetRef, refSegment } from '@dex/core/meetlink';
 import type { MeetPageDetails, MeetPagePublic } from '@dex/core/meetlink';
+import { GUEST_POSITION_MAX, cleanPosition, positionProblem } from '@dex/core/meet-position';
 import { buildIcs } from '@dex/core/ics';
 import { clock, dayText, elapsed, h, icon, initials, lengthText, localZone, pad, svg, tintFor, toast, zoneCity, zoneOffset } from './shared.ts';
 import type { EndKind, RoomEvents, RoomStart } from './room.ts';
@@ -30,6 +33,7 @@ const ROOM_CSS = root.dataset.roomCss ?? '';
 const parsed = parseMeetRef(REF);
 const PASS_RE = /^[A-Za-z0-9]{6,10}$/;
 const NAME_KEY = 'dex.guest.name';
+const POSITION_KEY = 'dex.guest.position';
 const passKey = (r: string) => `dex.guest.pass.${r}`;
 const store = {
   get(k: string): string { try { return sessionStorage.getItem(k) ?? ''; } catch { return ''; } },
@@ -53,6 +57,7 @@ const S = {
   passError: '',
   skew: 0,
   name: store.local(NAME_KEY),
+  position: store.local(POSITION_KEY),
   local: null as MediaStream | null,
   checking: false,
   micOn: true,
@@ -427,28 +432,51 @@ function checkPanel(n: string): HTMLElement {
 function joinPanel(n: string, f: ReturnType<typeof facts>, canJoin: boolean, why: string | null): HTMLElement {
   const input = h('input', { id: 'join-name', class: 'input', maxlength: '60', autocomplete: 'name', placeholder: 'For example, Dana Wright', value: S.name, 'aria-describedby': 'name-help', required: true });
   input.addEventListener('input', () => { S.name = input.value; });
+  // optional, beside the name: shown with it in the meeting and its minutes ("Dana Wright (Piping Lead, guest)")
+  const position = h('input', { id: 'join-position', class: 'input', maxlength: String(GUEST_POSITION_MAX), autocomplete: 'organization-title', placeholder: 'For example, Piping Lead', value: S.position, 'aria-describedby': 'position-help' });
+  position.addEventListener('input', () => { S.position = position.value; position.removeAttribute('aria-invalid'); });
   const label = SPEAKER ? 'Go on stage' : f.state === 'live' ? 'Join the meeting' : 'Ask to join';
   const go = h('button', { class: 'btn primary lg join', type: 'submit', disabled: !canJoin }, icon('door', 18), label);
   const form = h('form', { class: 'panel join', 'aria-labelledby': 'join-h', onsubmit: (e: Event) => {
     e.preventDefault();
     const v = input.value.trim();
     if (!v) { input.setAttribute('aria-invalid', 'true'); input.focus(); return; }
+    const pos = SPEAKER ? '' : cleanPosition(position.value);
+    const bad = positionProblem(pos);
+    if (bad) { S.problem = bad; position.setAttribute('aria-invalid', 'true'); render(); document.getElementById('join-position')?.focus(); return; }
     S.name = v.slice(0, 60);
+    S.position = pos;
     store.local(NAME_KEY, S.name);
+    store.local(POSITION_KEY, S.position);
     void join();
   } },
   h('div', { class: 'panel-head' }, h('span', { class: 'label', id: 'join-h' }, `${n} · Your name, then join`)),
-  h('label', { class: 'field-label', for: 'join-name' }, 'Your name'),
-  h('div', { class: 'join-row' }, input, go),
+  h('div', { class: 'join-row who-row' },
+    h('div', { class: 'who-field' }, h('label', { class: 'field-label', for: 'join-name' }, 'Your name'), input),
+    SPEAKER ? null : h('div', { class: 'who-field' }, h('label', { class: 'field-label', for: 'join-position' }, 'Position ', h('span', { class: 'faint' }, '(optional)')), position),
+    go),
   h('p', { id: 'name-help', class: 'faint small' }, why ?? (SPEAKER ? 'Everyone watching sees and hears you until the organiser brings you back to the audience.' : 'Everyone in the meeting sees this name. You wait in the lobby until the host lets you in.')),
+  SPEAKER ? null : h('p', { id: 'position-help', class: 'faint small' }, 'Your position, if you like (for example Piping Lead): it is shown beside your name and in the meeting\'s minutes.'),
   S.problem ? h('p', { class: 'problem', role: 'alert' }, S.problem) : null,
   );
   return form;
 }
 
-function staffLink(id: string): HTMLElement {
-  return h('p', { class: 'staff' }, icon('app', 16),
-    h('span', {}, 'At Dexterity? ', h('a', { href: `dexconnect://meet/${refSegment(id)}` }, 'Open in Dexterity Connect'), ' to join from the app.'));
+/**
+ * The two ways into a meeting, on every meeting's page: the app (for someone at Dexterity who has
+ * it), or this browser (a named guest through the lobby: a colleague with no app installed, or
+ * someone from outside). `field` is what "Join in this browser" leads to: the name, or the passcode.
+ */
+function waysIn(id: string, field: 'join-name' | 'pass'): HTMLElement {
+  const here = () => { const el = document.getElementById(field); el?.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); el?.focus({ preventScroll: true }); };
+  return h('section', { class: 'panel ways', 'aria-labelledby': 'ways-h' },
+    h('div', { class: 'panel-head' }, h('span', { class: 'label', id: 'ways-h' }, 'Two ways in')),
+    h('div', { class: 'actions' },
+      h('a', { class: 'btn lg', id: 'open-app', href: `dexconnect://meet/${refSegment(id)}` }, icon('app', 18), 'Open in the app'),
+      h('button', { type: 'button', class: 'btn primary lg', id: 'join-here', onclick: here }, icon('door', 18), 'Join in this browser')),
+    h('p', { class: 'faint small' }, field === 'pass'
+      ? 'At Dexterity with Dexterity Connect on this computer? Open the meeting in the app. No app here: join in this browser as a guest, with the passcode from the host (the meeting\'s browser link carries it).'
+      : 'At Dexterity with Dexterity Connect on this computer? Open the meeting in the app. No app here: join in this browser as a guest. Type your name below and the host lets you in from the lobby.'));
 }
 
 function passForm(): HTMLElement {
@@ -507,10 +535,10 @@ function renderReady(): void {
     body: [
       w ? h('p', { class: 'when' }, icon('clock', 16), h('span', {}, h('b', {}, `${w.day}, ${w.time}`), ' your time', w.office ? h('span', { class: 'faint' }, ` · ${w.office}`) : null)) : null,
       lead,
+      waysIn(f.id, 'join-name'),
       calendarRow(f, null),
       checkPanel('01'),
       joinPanel('02', f, canJoin, why),
-      staffLink(f.id),
     ],
     plan: f.state === 'live' ? 'live' : waiting ? 'waiting' : 'open',
     block: blockFor(f, statusWord(f.state)),
@@ -535,9 +563,9 @@ function renderLocked(): void {
     body: [
       w ? h('p', { class: 'when' }, icon('clock', 16), h('span', {}, h('b', {}, `${w.day}, ${w.time}`), ' your time', w.office ? h('span', { class: 'faint' }, ` · ${w.office}`) : null)) : null,
       h('p', { class: 'lead' }, f.title ? 'Enter the passcode from your invitation to see the details and join.' : 'The host keeps the details of this meeting for the people invited. Enter the passcode from your invitation to see them and join.'),
+      waysIn(f.id, 'pass'),
       passForm(),
       calendarRow(f, null),
-      staffLink(f.id),
     ],
     plan: f.state === 'live' ? 'live' : f.state === 'upcoming' ? 'waiting' : 'open',
     block: blockFor(f, statusWord(f.state)),
@@ -551,9 +579,11 @@ function renderNone(): void {
     kicker: parsed?.kind === 'id' ? `Meeting · ${refSegment(parsed.id)}` : `Address · /${REF}`,
     title: 'No meeting to show here yet',
     body: [
-      h('p', { class: 'lead' }, 'The address may be mistyped, the meeting may be over, or its host keeps it to invited people. If your invitation has a passcode, enter it.'),
+      h('p', { class: 'lead' }, parsed?.kind === 'id'
+        ? 'If you work at Dexterity, open this meeting in the app. To join in this browser you need its passcode: ask the host for the meeting\'s browser link. Otherwise the address may be mistyped, or the meeting may be over.'
+        : 'The address may be mistyped, the meeting may be over, or its host keeps it to invited people. If your invitation has a passcode, enter it.'),
+      parsed?.kind === 'id' ? waysIn(parsed.id, 'pass') : null,
       passForm(),
-      parsed?.kind === 'id' ? staffLink(parsed.id) : null,
       findForm(),
     ],
     plan: 'none',
@@ -701,7 +731,7 @@ async function join(): Promise<void> {
     ended: (e) => { REV.awaiting = false; if (e.joinedAt) REV.issued = { at: e.at, spentMs: e.at - e.joinedAt }; S.end = e; S.view = 'end'; room = null; document.getElementById('reconnect')?.remove(); document.body.classList.remove('in-room'); for (const t of S.local?.getTracks() ?? []) t.stop(); S.local = null; S.checking = false; void afterMeeting(); },
     demoted: (to) => { store.del(`dex.webinar.speak.${meetingId}`); store.del(passKey(REF)); location.replace(to); },
   };
-  room = api.start({ mount: root, meetingId, passcode: pass, name: S.name, local: S.local, micOn: S.micOn, camOn: S.camOn, speaker: S.devices.out, on: events });
+  room = api.start({ mount: root, meetingId, passcode: pass, name: S.name, position: SPEAKER ? '' : S.position, local: S.local, micOn: S.micOn, camOn: S.camOn, speaker: S.devices.out, on: events });
 }
 
 function renderConnecting(again: boolean): void {
@@ -829,6 +859,8 @@ async function refresh(): Promise<void> {
     // keep what the guest typed (their name, a passcode, an ID), and where they were, across the redraw
     const typed = (document.getElementById('join-name') as HTMLInputElement | null)?.value;
     if (typed !== undefined) S.name = typed;
+    const typedPosition = (document.getElementById('join-position') as HTMLInputElement | null)?.value;
+    if (typedPosition !== undefined) S.position = typedPosition;
     const kept = [...document.querySelectorAll<HTMLInputElement>('input[id]')].map((i) => [i.id, i.value] as const);
     const focus = document.activeElement?.id;
     render();

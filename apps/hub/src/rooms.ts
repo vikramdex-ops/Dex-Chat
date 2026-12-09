@@ -360,7 +360,7 @@ export class Rooms {
       } catch (err) { this.host.audit?.(null, 'meeting.threadError', meeting?.id ?? null, { error: (err as Error).message }); }
     }
     this.host.track?.opened(room);
-    this.host.track?.joined(room.id, me.id, deviceId, me.displayName);
+    this.host.track?.joined(room.id, me.id, deviceId, me.displayName, isWebGuest(me.id) ? me.title : null);
     if (meeting) this.host.audit?.(me.id, 'meeting.started', meeting.id, { roomId: room.id, title: meeting.title, mode: room.mode });
     if (room.ringing.length) {
       room.ringTimer = setTimeout(() => {
@@ -510,7 +510,7 @@ export class Rooms {
     r.ringing = r.ringing.filter((u) => u !== me.id);
     r.everJoined.add(me.id);
     r.lobbyList = r.lobbyList.filter((l) => l.deviceId !== deviceId);
-    this.host.track?.joined(this.breakouts.main(r).id, me.id, deviceId, me.displayName);
+    this.host.track?.joined(this.breakouts.main(r).id, me.id, deviceId, me.displayName, isWebGuest(me.id) ? me.title : null);
     const hostCame = this.isHost(r, me.id);
     this.publish(r);
     this.setBusy(me.id);
