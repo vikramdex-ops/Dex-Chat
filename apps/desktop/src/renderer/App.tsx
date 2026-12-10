@@ -998,11 +998,14 @@ export function PopoutApp({ convId }: { convId: string }) {
 
 /** A conversation's header menu opens its Automations (in the main window and in pop-outs). */
 function AutomationsHost({ session }: { session: Session }) {
-  const [convId, setConvId] = useState<string | null>(null);
+  const [at, setAt] = useState<{ convId: string; flowId?: string } | null>(null);
+  const convId = at?.convId ?? null;
+  const setConvId = (_: null) => setAt(null);
   useEffect(() => {
-    const on = (e: Event) => setConvId(String((e as CustomEvent).detail));
+    // a conversation's menu sends its id; a message's "Automation ran" mark also says which rule
+    const on = (e: Event) => { const d = (e as CustomEvent).detail as string | { convId: string; flowId?: string }; setAt(typeof d === 'string' ? { convId: d } : d); };
     window.addEventListener('dex-automations', on);
     return () => window.removeEventListener('dex-automations', on);
   }, []);
-  return convId ? <Suspense fallback={null}><AutomationsSheet convId={convId} session={session} onClose={() => setConvId(null)} /></Suspense> : null;
+  return convId ? <Suspense fallback={null}><AutomationsSheet key={at?.flowId ?? convId} convId={convId} flowId={at?.flowId} session={session} onClose={() => setConvId(null)} /></Suspense> : null;
 }

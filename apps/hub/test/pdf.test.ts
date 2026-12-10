@@ -48,24 +48,26 @@ test('a revision schedule gives the latest revision; notes that mention revision
   assert.equal(r.revision, 'B');
 });
 
-test('UTF-16 metadata and junk titles: tool names and file names are not titles', () => {
-  const utf = readPdf(buildPdf({ pages: [{ content: at(50, 500, 'Hello') }], info: { Title: 'Site report — März' }, utf16Info: true }));
-  assert.equal(utf.title, 'Site report — März');
-  for (const junk of ['GA-101.dwg', 'Microsoft Word - Document1', 'Layout1', 'Untitled']) {
-    const r = readPdf(buildPdf({ pages: [{ content: at(50, 500, 'Hello') }], info: { Title: junk } }));
-    assert.equal(r.title, null, junk);
-  }
+test('the metadata and the file name are never the title, revision or number', () => {
+  const utf = readPdf(buildPdf({ pages: [{ content: at(50, 500, 'Hello') }], info: { Title: 'Site report — März', Revision: 'D' }, utf16Info: true }), 'GA-101_RevD.pdf');
+  assert.equal(utf.infoTitle, 'Site report — März');
+  assert.deepEqual([utf.title, utf.revision, utf.number], [null, null, null]);
+  // a CAD export names the file it was plotted from: MM5162-868-PA.sha is not a drawing title
+  const sha = readPdf(buildPdf({ pages: [{ content: sheet }], info: { Title: 'MM5162-868-PA.sha' } }));
+  assert.equal(sha.title, 'GENERAL ARRANGEMENT PUMP HOUSE P-12');
+  const bare = readPdf(buildPdf({ pages: [{ content: at(50, 500, 'LINE ID   SHEET   REV') + ' ' + at(50, 480, 'O 6) NOTES RUN ON') }], info: { Title: 'MM5162-868-PA.sha' } }));
+  assert.deepEqual([bare.title, bare.revision, bare.number, bare.textLayer], [null, null, null, true]);
 });
 
-test('the revision falls back to the file name', () => {
-  const r = readPdf(buildPdf({ pages: [{ content: at(50, 500, 'Hello') }] }), 'GA-101_RevD.pdf');
-  assert.equal(r.revision, 'D');
-  assert.equal(readPdf(buildPdf({ pages: [{ content: at(50, 500, 'Hello') }] }), 'GA-101 Rev 3.pdf').revision, '3');
-  assert.equal(readPdf(buildPdf({ pages: [{ content: at(50, 500, 'Hello') }] }), 'Review notes.pdf').revision, null);
+test('a scanned PDF has no text layer; labels drawn twice read once', () => {
+  const scan = readPdf(buildPdf({ pages: [{ content: 'q 500 0 0 700 0 0 cm /Im0 Do Q' }], info: { Title: 'scan0001' } }));
+  assert.deepEqual([scan.textLayer, scan.title, scan.revision, scan.number, scan.pages], [false, null, null, null, 1]);
+  const twice = readPdf(buildPdf({ pages: [{ content: at(50, 500, 'DRAWING TITLE:DRAWING TITLE: PIPE RACK') }] }));
+  assert.equal(twice.title, 'PIPE RACK');
 });
 
 test('words that only look like labels do not count', () => {
-  const t = titleBlock(['Reviewed by: Priya', 'REVISION HISTORY', 'Project title: Jamnagar', 'Revisions are listed below'], null, {});
+  const t = titleBlock(['Reviewed by: Priya', 'REVISION HISTORY', 'Project title: Jamnagar', 'Revisions are listed below']);
   assert.deepEqual(t, { title: null, revision: null, number: null });
 });
 

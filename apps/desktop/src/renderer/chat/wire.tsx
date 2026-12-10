@@ -29,6 +29,23 @@ export function pinEnd(until: number): string {
 }
 
 /** The small mono flags under a message: a pin that ends, and what it is kept as on your Desk. */
+/** What Automations did to a message: the tags a rule added, and each rule that ran on it (opens its run log). */
+export function AutoMarks({ m }: { m: Message }) {
+  const a = m.auto;
+  if (!a || (!a.tags.length && !a.runs.length)) return null;
+  return (
+    <div className="msg-flags auto-marks">
+      {a.tags.map((t) => <span key={t} className="flag auto-tag" translate="no" title={`Tagged by an automation. Search #${t} to find every message with this tag.`}>#{t}</span>)}
+      {a.runs.map((r) => (
+        <button key={r.flowId} type="button" className={`flag auto-run ${r.outcome}`} title={`Automation “${r.name}”${r.sheet ? ` (${r.sheet})` : ''}: ${r.note}\nOpen its run log`}
+          onClick={() => window.dispatchEvent(new CustomEvent('dex-automations', { detail: { convId: m.convId, flowId: r.flowId } }))}>
+          <Icon name="repeat" size={10} />{r.did}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function MsgFlags({ m }: { m: Message }) {
   const kind = useDesk((s) => s.saved.get(m.id)?.kind);
   const ends = m.pinned && m.pinnedUntil ? m.pinnedUntil : null;

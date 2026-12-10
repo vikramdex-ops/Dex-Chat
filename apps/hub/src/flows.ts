@@ -7,8 +7,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { ACTION_VARIABLES, FLOW_LIMITS, FlowError, cleanTag, fileTypeOf, inTimeWindow, matchText, messageLink, nameMatches, renderTemplate, ulid, validateGraph } from '@dex/core';
-import type { ActionNode, ConditionNode, FileInfo, Flow, FlowDryRun, FlowEvent, FlowGraph, FlowRun, FlowSample, FlowStep, Message, Ops, PersonRef, PublicUser, TriggerNode } from '@dex/core';
+import { ACTION_VARIABLES, FLOW_LIMITS, FlowError, cleanTag, fileTypeOf, inTimeWindow, lintGraph, matchText, messageLink, nameMatches, renderTemplate, ulid, validateGraph } from '@dex/core';
+import type { ActionNode, ConditionNode, FileInfo, Flow, FlowDryRun, MessageAuto, FlowEvent, FlowGraph, FlowRun, FlowSample, FlowStep, Message, Ops, PersonRef, PublicUser, TriggerNode } from '@dex/core';
 import { isSealed } from '@dex/core/e2e';
 import type { Desk } from './desk.ts';
 import type { FileStore } from './files.ts';
@@ -50,6 +50,7 @@ CREATE TABLE IF NOT EXISTS flow_runs (
   steps TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_flow_runs ON flow_runs(flow_id, at);
+CREATE INDEX IF NOT EXISTS idx_flow_runs_msg ON flow_runs(message_id);
 CREATE TABLE IF NOT EXISTS flow_tags (
   message_id TEXT NOT NULL,
   tag TEXT NOT NULL,
@@ -94,10 +95,26 @@ export interface FlowsDeps {
 }
 
 const MINUTE = 60_000;
+/** What a step says it did; empty when it ran but found nothing for the steps after it. */
+type Acted = string | { note: string; empty: true };
+const STEP_NAME: Record<ActionNode['kind'], string> = { extract: 'Read the PDF title block', notify: 'Notify people', post: 'Post a message', task: 'Reminder or To do', tag: 'Tag the message', webhook: 'Call a webhook' };
 const isAdminRole = (r: PublicUser['role']) => r === 'owner' || r === 'admin';
 const plainEmoji = (e: string) => e.replace(/️/g, '').trim();
 const human = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
 const pad = (n: number) => String(n).padStart(2, '0');
+
+/** A step's result in a few words, for the mark on the message. */
+function shortStep(s: FlowStep): string {
+  if (s.status === 'failed') return `${STEP_NAME[s.kind]} failed: ${s.note}`;
+  switch (s.kind) {
+    case 'extract': return s.status === 'empty' ? (s.note.includes('no text layer') ? 'No text layer, title block not read' : 'No title block found') : 'Title block read';
+    case 'tag': return s.note.replace(/\.$/, '');
+    case 'notify': return s.note.replace(/^Told /, 'Notified ').replace(/\.$/, '');
+    case 'post': return s.note.replace(/\.$/, '');
+    case 'task': return s.note.startsWith('Kept') ? 'Kept as a To do' : s.note.replace(/ \(.*$/, '').replace(/\.$/, '');
+    case 'webhook': return 'Webhook sent';
+  }
+}
 
 export class Flows {
   private readonly db: DatabaseSync;
@@ -113,6 +130,8 @@ export class Flows {
   private waiters: Array<() => void> = [];
   /** Messages the actions posted: never a trigger, whoever the author. */
   private readonly ownMessages = new Set<string>();
+  /** The last thing each rule's owner was told went wrong, so the same trouble is not repeated every minute. */
+  private readonly told = new Map<string, { why: string; at: number }>();
 
   constructor(deps: FlowsDeps) {
     this.d = deps;
@@ -122,6 +141,27 @@ export class Flows {
     const bot = existing ?? deps.store.createUser(AUTOMATIONS_ACCOUNT, 'Automations', 'bot');
     this.botId = bot.id;
     if (!existing) deps.userAdded?.(bot);
+    // every message carries what Automations did to it: the tags added and the rules that ran
+    deps.messaging.viewExtras.push((r) => (r.deleted ? {} : { auto: this.autoOf(r.id) }));
+  }
+
+  /** The tags rules added to a message and the latest run of each rule on it (null when there is neither). */
+  autoOf(messageId: string): MessageAuto | null {
+    const tags = this.tagsOf(messageId);
+    const rows = this.db.prepare(`SELECT r.flow_id, r.outcome, r.error, r.at, r.steps, f.name, f.conv_id,
+        (SELECT COUNT(*) FROM flows o WHERE o.conv_id = f.conv_id AND (o.created_at < f.created_at OR (o.created_at = f.created_at AND o.id <= f.id))) AS n
+      FROM flow_runs r JOIN flows f ON f.id = r.flow_id WHERE r.message_id = ? AND r.outcome IN ('ok', 'partial', 'failed') ORDER BY r.at, r.id`)
+      .all(messageId) as Array<{ flow_id: string; outcome: 'ok' | 'partial' | 'failed'; error: string | null; at: number; steps: string; name: string; conv_id: string | null; n: number }>;
+    if (!tags.length && !rows.length) return null;
+    const latest = new Map<string, MessageAuto['runs'][number]>();
+    for (const r of rows) {
+      let steps: FlowStep[] = [];
+      try { steps = JSON.parse(r.steps) as FlowStep[]; } catch { /* corrupt row */ }
+      const note = steps.length ? steps.filter((s) => s.status !== 'skipped').map((s) => s.note).join(' ') : r.error ?? '';
+      const did = steps.length ? steps.filter((s) => s.status !== 'skipped').map(shortStep).join(' · ') : `Did not run: ${r.error ?? ''}`;
+      latest.set(r.flow_id, { did: did.slice(0, 160), flowId: r.flow_id, sheet: r.conv_id ? `A-${String(r.n).padStart(2, '0')}` : null, name: r.name, outcome: r.outcome, note: note.slice(0, 400), at: r.at });
+    }
+    return { tags, runs: [...latest.values()] };
   }
 
   private now(): number { return this.d.now?.() ?? Date.now(); }
@@ -374,11 +414,11 @@ export class Flows {
     }
   }
 
-  /** Is the event's text, file or person what the rule is waiting for? */
-  private match(graph: FlowGraph, ctx: Ctx, ownerId: string): string | null {
+  /** Is the event's text, file or person what the rule is waiting for? Says why not, and whether it was the trigger or a condition. */
+  private match(graph: FlowGraph, ctx: Ctx, ownerId: string): { reason: string; at: 'trigger' | 'condition' } | null {
     const t = this.triggerMiss(graph.trigger, ctx, ownerId);
-    if (t) return t;
-    for (const c of graph.conditions) { const why = this.conditionMiss(c, ctx, ownerId); if (why) return why; }
+    if (t) return { reason: t, at: 'trigger' };
+    for (const c of graph.conditions) { const why = this.conditionMiss(c, ctx, ownerId); if (why) return { reason: why, at: 'condition' }; }
     // a rule about files with no file trigger still knows the first attached file
     if (!ctx.file && ctx.message?.files.length) this.setFile(ctx, ctx.message.files[0]);
     return null;
@@ -399,7 +439,10 @@ export class Flows {
     const ctx = this.context(e, conv, false);
     if (!ctx) return;
     ctx.vars['rule.name'] = r.name;
-    if (this.match(graph, ctx, r.owner_id)) return;
+    const miss = this.match(graph, ctx, r.owner_id);
+    // the trigger fits but a condition does not: the log says the rule saw it and why it stood back
+    if (miss?.at === 'condition') this.record(r, ctx, 'skipped', miss.reason, []);
+    if (miss) return;
     // at most 30 runs a minute per rule; one log line says when it was held back
     const now = this.now();
     const times = (this.recent.get(r.id) ?? []).filter((t) => t > now - MINUTE);
@@ -421,7 +464,27 @@ export class Flows {
     if (lost) { this.record(r, ctx, 'failed', lost, []); return; }
     const steps = await this.runActions(r, graph, ctx);
     const failed = steps.find((s) => s.status === 'failed');
-    this.record(r, ctx, failed ? 'failed' : 'ok', failed?.note ?? null, steps);
+    const empty = steps.find((s) => s.status === 'empty');
+    this.record(r, ctx, failed ? 'failed' : empty ? 'partial' : 'ok', (failed ?? empty)?.note ?? null, steps);
+  }
+
+  /** The owner hears when their rule fails or finds nothing (the same trouble at most once in ten minutes). */
+  private tellOwner(r: FlowRow, ctx: Ctx, outcome: 'failed' | 'partial', why: string, steps: FlowStep[]): void {
+    const now = this.now();
+    const last = this.told.get(r.id);
+    if (last && last.why === why && now - last.at < 10 * MINUTE) return;
+    this.told.set(r.id, { why, at: now });
+    const at = steps.findIndex((s) => s.status === (outcome === 'failed' ? 'failed' : 'empty'));
+    const step = at >= 0 ? `Step ${at + 1} (${STEP_NAME[steps[at].kind]}): ` : '';
+    const rest = outcome === 'partial' ? steps.slice(at + 1).filter((s) => s.status === 'done').map((s) => s.note).join(' ') : '';
+    const link = ctx.vars['message.link'];
+    this.d.system.tell(r.owner_id, [
+      `**Automation “${r.name}” ${outcome === 'failed' ? 'failed' : 'ran, but found nothing to read'}** in ${this.convName(ctx.conv)}.`,
+      `${this.summary(ctx)}.`,
+      `${step}${why}`,
+      ...(rest ? [`The other steps still ran: ${rest}`] : []),
+      ...(link ? ['', link] : []),
+    ].join('\n').slice(0, 8000), `flow-run-${ulid()}`);
   }
 
   private record(r: FlowRow, ctx: Ctx, outcome: FlowRun['outcome'], error: string | null, steps: FlowStep[]): void {
@@ -433,7 +496,10 @@ export class Flows {
     this.db.prepare(`DELETE FROM flow_runs WHERE flow_id = ? AND id NOT IN (SELECT id FROM flow_runs WHERE flow_id = ? ORDER BY at DESC, id DESC LIMIT ${FLOW_LIMITS.runsKept})`).run(r.id, r.id);
     const view = this.runView(run);
     this.d.deliver(this.audience(r.conv_id), 'flow.ran', () => ({ flowId: r.id, run: view }));
-    if (outcome !== 'ok') this.d.log('warn', 'automation did not finish', { flow: r.id, outcome, error });
+    // the message shows what was done to it: its tags and the rule that ran
+    if (ctx.message && !ctx.synthetic && (outcome === 'ok' || outcome === 'partial' || outcome === 'failed')) this.d.messaging.pushUpdate(ctx.message.id);
+    if (outcome === 'failed' || outcome === 'partial') this.tellOwner(r, ctx, outcome, error ?? '', steps);
+    if (outcome === 'failed' || outcome === 'limited') this.d.log('warn', 'automation did not finish', { flow: r.id, outcome, error });
   }
 
   /** Run (or, in a test run, describe) the actions in order. A failed step stops the ones after it. */
@@ -443,8 +509,8 @@ export class Flows {
     for (const a of graph.actions) {
       if (stopped) { steps.push({ nodeId: a.id, kind: a.kind, status: 'skipped', note: 'Not run: an earlier step failed.' }); continue; }
       try {
-        const note = await this.act(a, r, ctx);
-        steps.push({ nodeId: a.id, kind: a.kind, status: ctx.dry ? 'would' : 'done', note });
+        const did = await this.act(a, r, ctx);
+        steps.push(typeof did === 'string' ? { nodeId: a.id, kind: a.kind, status: ctx.dry ? 'would' : 'done', note: did } : { nodeId: a.id, kind: a.kind, status: 'empty', note: did.note });
       } catch (err) {
         const note = err instanceof FlowError || err instanceof MsgError || err instanceof PdfError || err instanceof FetchBlocked ? err.message : 'Something went wrong on the hub.';
         if (!(err instanceof FlowError || err instanceof MsgError || err instanceof PdfError || err instanceof FetchBlocked)) this.d.log('error', 'automation step failed', { flow: r.id, step: a.id, error: (err as Error).message });
@@ -460,7 +526,7 @@ export class Flows {
     return n.length <= 3 ? n.join(', ') : `${n.slice(0, 3).join(', ')} and ${n.length - 3} more`;
   }
 
-  private async act(a: ActionNode, r: Pick<FlowRow, 'id' | 'owner_id' | 'conv_id' | 'name'>, ctx: Ctx): Promise<string> {
+  private async act(a: ActionNode, r: Pick<FlowRow, 'id' | 'owner_id' | 'conv_id' | 'name'>, ctx: Ctx): Promise<Acted> {
     const text = (t: string) => renderTemplate(t, ctx.vars).trim();
     const owner = this.user(r.owner_id);
     if (!owner) throw new FlowError('The person who owns this rule no longer has an account here.');
@@ -580,8 +646,12 @@ export class Flows {
         ctx.vars['file.revision'] = info.revision ?? '';
         ctx.vars['file.number'] = info.number ?? '';
         ctx.vars['file.pages'] = String(info.pages);
-        const found = [info.title ? `title “${info.title}”` : 'no title', info.revision ? `revision ${info.revision}` : 'no revision', ...(info.number ? [`number ${info.number}`] : [])];
-        return `Read ${pdf.name}: ${found.join(', ')}.`;
+        // nothing is guessed: what the title block's own text does not say is reported as not read
+        if (!info.textLayer) return { empty: true, note: `Could not read ${pdf.name}: it has no text layer (a scan or an image), so its title block cannot be read.` };
+        const got = [info.title ? `title “${info.title}”` : '', info.revision ? `revision ${info.revision}` : '', info.number ? `number ${info.number}` : ''].filter(Boolean);
+        const not = [info.title ? '' : 'title', info.revision ? '' : 'revision', info.number ? '' : 'number'].filter(Boolean);
+        if (!got.length) return { empty: true, note: `Read ${pdf.name}, but found no labelled title, revision or drawing number in its text (it looks for “Drawing title”, “Rev”, “Dwg No.” and the like).` };
+        return `Read ${pdf.name}: ${got.join(', ')}${not.length ? `; no ${not.join(' or ')} found` : ''}.`;
       }
     }
   }
@@ -625,6 +695,14 @@ export class Flows {
     if (me.role === 'guest') throw new FlowError('Guests cannot create automations.');
   }
 
+  /** A rule that could never work is not saved or turned on: the first thing wrong is said, with its step. */
+  private checkWorks(graph: FlowGraph): void {
+    const bad = lintGraph(graph).find((i) => i.level === 'error');
+    if (!bad) return;
+    const at = graph.actions.findIndex((a) => a.id === bad.nodeId);
+    throw new FlowError(`${at >= 0 ? `Step ${at + 1} (${STEP_NAME[graph.actions[at].kind]})` : 'The rule'}: ${bad.message}`);
+  }
+
   // ------------------------------------------------------------ operations
   async handle(op: string, me: PublicUser, d: Record<string, unknown>): Promise<unknown> {
     try {
@@ -659,6 +737,9 @@ export class Flows {
         const existing = d.id !== undefined ? this.row(d.id) : null;
         if (d.id !== undefined && !existing) throw new FlowError('That rule no longer exists.');
         const convId = existing ? existing.conv_id : typeof d.convId === 'string' ? d.convId : null;
+        // two rules in one place never share a name: the name is how people tell them apart
+        const twin = this.db.prepare(`SELECT 1 FROM flows WHERE ${convId ? 'conv_id = ?' : 'conv_id IS NULL'} AND lower(name) = lower(?) AND id <> ?`).get(...(convId ? [convId] : []), name, existing?.id ?? '');
+        if (twin) throw new FlowError(`Another rule here is already called “${name}”. Give this one a name that says what it does.`);
         if (convId) {
           const c = this.conv(convId);
           if (!c || !this.isMember(c.id, me.id)) throw new FlowError('Conversation not found.');
@@ -666,6 +747,7 @@ export class Flows {
         } else if (!isAdminRole(me.role)) throw new FlowError('Only administrators can make office-wide automations.');
         if (existing && !this.canManage(existing, me)) throw new FlowError('You cannot change this rule.');
         this.checkReferences(graph, convId, me);
+        this.checkWorks(graph);
         const now = this.now();
         if (existing) {
           if (typeof d.version === 'number' && d.version !== existing.version) throw new FlowError('Someone changed this rule since you opened it. Open it again to see their changes.');
@@ -697,6 +779,8 @@ export class Flows {
         if (!r || !this.canView(r, me)) throw new FlowError('That rule no longer exists.');
         if (!this.canManage(r, me)) throw new FlowError('You cannot change this rule.');
         const enabled = d.enabled === true;
+        // a rule saved before these checks existed cannot be turned on while it could not work
+        if (enabled) { const g = this.parseGraph(r.graph); if (!g) throw new FlowError('This rule is incomplete. Open it, fix what is marked, and save it.'); this.checkWorks(g); }
         this.db.prepare('UPDATE flows SET enabled = ?, updated_at = ?, updated_by = ? WHERE id = ?').run(enabled ? 1 : 0, this.now(), me.id, r.id);
         this.d.store.audit(me.id, enabled ? 'flow.enabled' : 'flow.disabled', r.id, { name: r.name, convId: r.conv_id });
         const row = this.row(r.id)!;
@@ -779,7 +863,7 @@ export class Flows {
       ctx = this.makeContext(e, conv, message, author, e.kind === 'message.new' ? author : me, true, true);
     }
     ctx.vars['rule.name'] = typeof d.name === 'string' ? d.name.slice(0, FLOW_LIMITS.name) : '';
-    const reason = this.match(graph, ctx, me.id);
+    const reason = this.match(graph, ctx, me.id)?.reason ?? null;
     if (reason) return { matched: false, reason, event: this.summary(ctx), steps: [], variables: ctx.vars };
     const steps = await this.runActions({ id: 'test', owner_id: me.id, conv_id: convId, name: ctx.vars['rule.name'] }, graph, ctx);
     return { matched: true, reason: null, event: this.summary(ctx), steps, variables: ctx.vars };

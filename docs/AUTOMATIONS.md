@@ -101,7 +101,7 @@ step can use.
 
 The hub reads PDFs itself (no outside service). It looks at the text drawn on the first 12 pages,
 including title blocks drawn as forms (Form XObjects), compressed pages and fonts with Unicode
-maps, and at the document’s information and XMP metadata. It recognises:
+maps. It recognises:
 
 - titles after **Title**, **Drawing title**, **Dwg title**, **Sheet title**, **Document title**
   (on the same line, in the next cell, or on up to three lines below);
@@ -109,10 +109,47 @@ maps, and at the document’s information and XMP metadata. It recognises:
   `P2`, `C01`), or the latest row of a revision schedule;
 - numbers after **Drawing No.**, **Dwg No.**, **Document No.**, **Doc No.**
 
-The title block wins over the metadata; tool names and file names in the metadata (`Layout1`,
-`GA-101.dwg`, `Microsoft Word - …`) are not taken as titles. When nothing else gives a revision,
-the file name can (`GA-101_RevD.pdf`, `GA-101 Rev 3.pdf`). Encrypted PDFs, scans without a text
-layer and text drawn as lines (some CAD fonts) have no text to read; files over 64 MB are not read.
+Only the title block’s own text counts. The file’s metadata and its name are never used: a CAD
+export’s metadata title is the name of the file it was plotted from (`MM5162-868-PA.sha`), not the
+drawing’s title. What is not written under one of the labels above is reported as not found, not
+guessed: a value under a label is taken only when the columns line up. A scan (or text drawn as
+lines, as some CAD fonts are) has no text layer: the step says “no text layer, could not read”, the
+run is logged as **Ran, nothing found**, and the steps after it still run. There is no OCR on the
+hub. Encrypted PDFs and files over 64 MB fail the step.
+
+## What a run leaves behind
+
+Every run shows on the message it was about, to everyone in the conversation:
+
+- a tag a rule added is a chip under the message (`#review`), and `#review` search finds it;
+- a mark says what the rule did in a few words (**Title block read · Tagged #review**, **No text
+  layer, title block not read · Tagged #review**, **… failed: …**), amber when something was not
+  found and red when a step failed; hover for the rule’s name and the detail, click to open that
+  rule’s run log.
+
+Two rules in one conversation (or two office-wide rules) cannot have the same name: the name is how
+people tell them apart, so name a rule by what it does.
+
+| Outcome in the run log | Means |
+| --- | --- |
+| Ran | Every step did its work |
+| Ran, nothing found | It ran, but a step found nothing (a scanned PDF, a title block with no labels it knows); the reason is given |
+| Skipped | The trigger matched and a condition did not hold; the log says which. Nothing was done |
+| Failed | A step failed; the reason is given and the steps after it did not run |
+| Held back | Over 30 runs in a minute |
+
+When a run fails or finds nothing, the rule’s owner gets a Direct message from the system bot with
+the step, the reason and a link to the message (the same trouble at most once in ten minutes).
+
+## What cannot be saved
+
+A rule is refused, in the panel and on the hub, while a part is incomplete (no tag, nobody to
+notify, an empty message, no words, no address) or the rule could not work: a step uses a
+`{{value}}` that no earlier step gives (`{{file.title}}` with no **Read the PDF title block**
+before it, or one that comes later), or **Read the PDF title block** in a rule that only sees
+`.dwg` files. The panel lists what to fix, part by part, and Save says why it is off. Warnings do
+not stop a save: a rule for every file type, a title block nobody uses, the same tag twice. A rule
+saved before these checks keeps running as it was, but cannot be turned on again until fixed.
 
 ## Webhooks
 

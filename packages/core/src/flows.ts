@@ -80,7 +80,8 @@ export interface Flow {
 export interface FlowStep {
   nodeId: string;
   kind: ActionKind;
-  status: 'done' | 'failed' | 'skipped' | 'would';
+  /** empty: the step ran but found nothing to give the steps after it (a scanned PDF has no text to read). */
+  status: 'done' | 'empty' | 'failed' | 'skipped' | 'would';
   note: string;
 }
 
@@ -89,7 +90,11 @@ export interface FlowRun {
   flowId: string;
   at: number;
   /** limited: more than the rule may run in a minute; the event was let go. */
-  outcome: 'ok' | 'failed' | 'limited';
+  /**
+   * ok: every step did its work. partial: it ran, but a step found nothing. skipped: the trigger
+   * matched and a condition did not hold (error says which). failed: a step failed (error says why).
+   */
+  outcome: 'ok' | 'partial' | 'skipped' | 'failed' | 'limited';
   error: string | null;
   /** What happened, in a few words ("Priya shared GA-101.pdf in Design"). */
   event: string;
@@ -122,6 +127,23 @@ export type FlowEvent =
   | { kind: 'message.new'; messageId: string; convId: string; authorId: string }
   | { kind: 'reaction.added'; messageId: string; convId: string; userId: string; emoji: string }
   | { kind: 'response.confirmed'; messageId: string; convId: string; userId: string; source: 'poll' | 'form' | 'decision'; choice: string; answers?: Record<string, string | string[]> };
+
+/** What Automations did to a message, shown on it to everyone in the conversation. */
+export interface MessageAuto {
+  /** #tags rules added (the text's own #tags are in the text). */
+  tags: string[];
+  /** The latest run of each rule on this message, oldest rule first. */
+  runs: Array<{ flowId: string; /** Its sheet number in the conversation's Automations ("A-01"); null for an office-wide rule. */ sheet: string | null; name: string; outcome: 'ok' | 'partial' | 'failed'; /** What it did, in a few words: "Title block read · Tagged #review". */ did: string; note: string; at: number }>;
+}
+
+/** Something that stops a rule being saved (error) or is worth a look (warning), and where. */
+export interface FlowIssue {
+  nodeId: string;
+  /** The field of the part it is about: 'tag', 'to', 'text', 'url', 'body', 'types', 'pattern', … */
+  field: string;
+  level: 'error' | 'warning';
+  message: string;
+}
 
 export interface FlowOps {
   /** Rules for one conversation (members), the office-wide rules, or every rule (administrators). */
@@ -280,6 +302,50 @@ export const ACTION_VARIABLES: Partial<Record<ActionKind, string[]>> = {
   extract: ['file.title', 'file.revision', 'file.number', 'file.pages'],
   webhook: ['webhook.status', 'webhook.reply'],
 };
+
+const TEMPLATE_FIELDS = (a: FlowAction): Array<[string, string]> =>
+  a.kind === 'notify' || a.kind === 'post' || a.kind === 'task' ? [['text', a.text ?? '']] : a.kind === 'webhook' ? [['body', a.body ?? '']] : [];
+
+/**
+ * Would this rule work? Checks a rule beyond the shape of its fields: a step that uses a
+ * {{variable}} nothing before it gives, a step that can never have what it needs, and steps whose
+ * result nobody uses. Errors stop a save; warnings are shown. Never throws, whatever it is given.
+ */
+export function lintGraph(graph: FlowGraph): FlowIssue[] {
+  const out: FlowIssue[] = [];
+  const t = graph?.trigger;
+  const actions = Array.isArray(graph?.actions) ? graph.actions : [];
+  const conditions = Array.isArray(graph?.conditions) ? graph.conditions : [];
+  if (!t || !actions.length) return out;
+  const add = (nodeId: string, field: string, level: FlowIssue['level'], message: string) => out.push({ nodeId, field, level, message });
+  if (t.kind === 'file.added' && !t.types?.length && !t.namePattern) add(t.id, 'types', 'warning', 'No file type or name is chosen, so the rule runs for every file anyone attaches.');
+  // the file types the rule can ever see (the trigger's, narrowed by a file condition)
+  const fileCond = conditions.find((c) => c.kind === 'file');
+  const seen = [t.kind === 'file.added' ? t.types : undefined, fileCond?.kind === 'file' ? fileCond.types : undefined].filter((x): x is string[] => !!x?.length);
+  actions.forEach((a, i) => {
+    const known = new Set(variablesAt(graph, i));
+    for (const [field, value] of TEMPLATE_FIELDS(a)) {
+      for (const name of templateNames(String(value))) {
+        if (known.has(name) || (t.kind === 'message.matched' && t.mode === 'regex' && /^match\.[1-9]$/.test(name))) continue;
+        const later = actions.findIndex((x, j) => j > i && (ACTION_VARIABLES[x.kind] ?? []).includes(name));
+        add(a.id, field, 'error', later >= 0
+          ? `{{${name}}} comes from step ${later + 1}, which runs after this one. Move that step before this one.`
+          : (ACTION_VARIABLES.extract ?? []).includes(name) ? `{{${name}}} is empty unless a “Read the PDF title block” step comes before this one. Add that step, or take {{${name}}} out.`
+            : `Nothing gives {{${name}}} in this rule. Take it out, or pick one of the values listed under the box.`);
+      }
+    }
+    if (a.kind === 'extract') {
+      if (seen.length && seen.some((types) => !types.includes('pdf'))) add(a.id, 'kind', 'error', `This step reads PDFs, but the rule only runs for ${seen.find((types) => !types.includes('pdf'))!.map((x) => `.${x}`).join(', ')} files. Add .pdf to the file types, or remove this step.`);
+      else if (!seen.length) add(a.id, 'kind', 'warning', t.kind === 'file.added' ? 'The rule runs for every file type: this step fails when the file is not a PDF. Choose .pdf under “A file is attached”.' : 'This step needs a PDF on the message and fails without one. Add an “Only these files” condition for .pdf.');
+      const gives = ACTION_VARIABLES.extract ?? [];
+      const used = actions.slice(i + 1).some((x) => x.kind === 'webhook' && !String(x.body ?? '').trim() || TEMPLATE_FIELDS(x).some(([, v]) => templateNames(String(v)).some((n) => gives.includes(n))));
+      if (!used) add(a.id, 'kind', 'warning', 'No later step uses what this reads ({{file.title}}, {{file.revision}}, {{file.number}}): it shows only in the run log.');
+      if (actions.slice(0, i).some((x) => x.kind === 'extract')) add(a.id, 'kind', 'warning', 'The title block is already read by an earlier step.');
+    }
+    if (a.kind === 'tag' && actions.slice(0, i).some((x) => x.kind === 'tag' && cleanTag(String(x.tag ?? '')) === cleanTag(String(a.tag ?? '')) && cleanTag(String(a.tag ?? '')))) add(a.id, 'tag', 'warning', 'An earlier step already adds this tag.');
+  });
+  return out;
+}
 
 /** The variables an action can use: the event's, and those of the actions before it. */
 export function variablesAt(graph: FlowGraph, actionIndex: number): string[] {

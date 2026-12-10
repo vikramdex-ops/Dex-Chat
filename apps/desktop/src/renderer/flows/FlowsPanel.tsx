@@ -4,8 +4,8 @@
 // words by a small model on this PC; a draft runs only after someone approves it.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import type { ActionKind, ConditionKind, Conversation, Department, Flow, FlowDryRun, FlowGraph, FlowRun, FlowSample, Message, Session } from '@dex/core';
-import { FlowError, freshNodeId, validateGraph } from '@dex/core';
+import type { ActionKind, ConditionKind, Conversation, Department, Flow, FlowDryRun, FlowGraph, FlowIssue, FlowRun, FlowSample, Message, Session } from '@dex/core';
+import { FlowError, freshNodeId, lintGraph, validateGraph } from '@dex/core';
 import { draftFlow } from '@dex/core/flow-describe';
 import type { DraftFlow } from '@dex/core/flow-describe';
 import { Icon, Popover, relativeTime, useToast } from '../ui.tsx';
@@ -14,7 +14,7 @@ import { chatState, useChat } from '../chat/store.ts';
 import { FlowGraphView } from './FlowGraph.tsx';
 import { NodeEditor } from './NodeEditor.tsx';
 import type { PickLists } from './NodeEditor.tsx';
-import { ACTION_LABEL, CONDITION_LABEL, blankAction, blankCondition } from './labels.ts';
+import { ACTION_LABEL, CONDITION_LABEL, TRIGGER_LABEL, blankAction, blankCondition, ruleSentence } from './labels.ts';
 import type { Names } from './labels.ts';
 import { loadModel, modelRanker, modelState, onModelState } from './model.ts';
 import type { ModelState } from './model.ts';
@@ -39,7 +39,23 @@ const STARTER: FlowGraph = {
 };
 const snapshot = (e: Editing | null) => (e ? JSON.stringify([e.name, e.convId, e.graph]) : '');
 const sheetNo = (i: number) => `A-${String(i + 1).padStart(2, '0')}`;
-const OUTCOME: Record<FlowRun['outcome'], { cls: string; label: string }> = { ok: { cls: 'ok', label: 'Ran' }, failed: { cls: 'bad', label: 'Failed' }, limited: { cls: 'warn', label: 'Held back' } };
+const OUTCOME: Record<FlowRun['outcome'], { cls: string; label: string }> = { ok: { cls: 'ok', label: 'Ran' }, failed: { cls: 'bad', label: 'Failed' }, limited: { cls: 'warn', label: 'Held back' }, partial: { cls: 'warn', label: 'Ran, nothing found' }, skipped: { cls: '', label: 'Skipped' } };
+
+/** Everything wrong with the rule as it stands: fields not filled in (errors), and what could not work or is worth a look. */
+function issuesOf(g: FlowGraph): FlowIssue[] {
+  const shape: FlowIssue[] = Object.entries(nodeErrors(g)).map(([nodeId, message]) => ({ nodeId, field: '', level: 'error', message }));
+  let lint: FlowIssue[] = [];
+  try { lint = lintGraph(g).filter((i) => !shape.some((s) => s.nodeId === i.nodeId)); } catch { /* a half-made rule: the shape errors say what is missing */ }
+  return [...shape, ...lint];
+}
+/** "T1 · A file is attached", "A2 · Tag the message". */
+function partName(g: FlowGraph, id: string): string {
+  if (g.trigger.id === id) return `T1 · ${TRIGGER_LABEL[g.trigger.kind]}`;
+  const c = g.conditions.findIndex((x) => x.id === id);
+  if (c >= 0) return `C${c + 1} · ${CONDITION_LABEL[g.conditions[c].kind]}`;
+  const a = g.actions.findIndex((x) => x.id === id);
+  return a >= 0 ? `A${a + 1} · ${ACTION_LABEL[g.actions[a].kind]}` : 'Rule';
+}
 
 /** Which part of the rule each check failed on. */
 function nodeErrors(g: FlowGraph): Record<string, string> {
@@ -52,7 +68,7 @@ function nodeErrors(g: FlowGraph): Record<string, string> {
   return out;
 }
 
-export function AutomationsSheet({ convId, session, onClose }: { convId: string; session: Session; onClose: () => void }) {
+export function AutomationsSheet({ convId, flowId, session, onClose }: { convId: string; flowId?: string; session: Session; onClose: () => void }) {
   useEffect(() => {
     const k = (e: KeyboardEvent) => { if (e.key === 'Escape' && !document.querySelector('.popover')) onClose(); };
     window.addEventListener('keydown', k);
@@ -62,7 +78,7 @@ export function AutomationsSheet({ convId, session, onClose }: { convId: string;
     <div className="sheet-scrim" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <aside className="sheet wide fl-sheet-wrap" role="dialog" aria-modal="true" aria-label="Automations">
         <button className="sheet-close" onClick={onClose} aria-label="Close" title="Close (Esc)"><Icon name="x" size={18} /></button>
-        <div className="sheet-body"><div className="view"><Workbench convId={convId} session={session} /></div></div>
+        <div className="sheet-body"><div className="view"><Workbench convId={convId} session={session} focus={flowId} /></div></div>
       </aside>
     </div>,
     document.body,
@@ -91,7 +107,7 @@ export function AutomationsAdmin({ session }: { session: Session }) {
   );
 }
 
-function Workbench({ convId, session }: { convId: string | null; session: Session }) {
+function Workbench({ convId, session, focus }: { convId: string | null; session: Session; focus?: string }) {
   const toast = useToast();
   const office = convId === null;
   const me = session.me;
@@ -152,7 +168,7 @@ function Workbench({ convId, session }: { convId: string | null; session: Sessio
   }, []);
 
   // pick the first rule once they are loaded
-  useEffect(() => { if (flows && current === null && flows.length) open(flows[0]); }, [flows, current, open]);
+  useEffect(() => { if (flows && current === null && flows.length) open(flows.find((f) => f.id === focus) ?? flows[0]); }, [flows, current, open]);
   // someone else saved the rule being edited
   useEffect(() => {
     if (!editing?.id || !flows) return;
@@ -179,9 +195,12 @@ function Workbench({ convId, session }: { convId: string | null; session: Sessio
   }), [session.users, groups, spaces]);
 
   const startNew = (draft?: DraftFlow) => {
+    // a new rule never starts with a name another rule here already has
+    const free = (name: string, where: string | null) => { const taken = new Set((flows ?? []).filter((f) => f.convId === where).map((f) => f.name.trim().toLowerCase())); let n = name; for (let i = 2; taken.has(n.toLowerCase()); i++) n = `${name.slice(0, 76)} ${i}`; return n; };
+    if (draft) draft = { ...draft, name: free(draft.name, draft.convId) };
     const e: Editing = draft
       ? { name: draft.name, convId: draft.convId, graph: draft.graph, enabled: true, canManage: true, draft }
-      : { name: 'New rule', convId, graph: STARTER, enabled: true, canManage: true };
+      : { name: free('New rule', convId), convId, graph: STARTER, enabled: true, canManage: true };
     setCurrent('new');
     setEditing(e);
     setSaved('');
@@ -194,7 +213,12 @@ function Workbench({ convId, session }: { convId: string | null; session: Sessio
 
   const dirty = !!editing && snapshot(editing) !== saved;
   const readOnly = !editing?.canManage;
-  const errors = editing ? nodeErrors(editing.graph) : {};
+  const issues = useMemo(() => (editing ? issuesOf(editing.graph) : []), [editing?.graph]); // eslint-disable-line react-hooks/exhaustive-deps
+  const blocking = issues.filter((i) => i.level === 'error');
+  const errors: Record<string, string> = {};
+  for (const i of blocking) errors[i.nodeId] ??= i.message;
+  const twin = !!editing && !!flows?.some((f) => f.id !== editing.id && f.convId === editing.convId && f.name.trim().toLowerCase() === editing.name.trim().toLowerCase());
+  const why = !editing ? '' : !editing.name.trim() ? 'Give the rule a name.' : twin ? `Another rule here is already called “${editing.name.trim()}”. Give this one a name that says what it does.` : blocking.length ? `${blocking.length === 1 ? '1 thing' : `${blocking.length} things`} to fix before this rule can be saved: ${partName(editing.graph, blocking[0].nodeId)}: ${blocking[0].message}` : '';
 
   const save = async (enabled: boolean) => {
     if (!editing) return;
@@ -330,6 +354,8 @@ function Workbench({ convId, session }: { convId: string | null; session: Sessio
           <FlowGraphView graph={editing.graph} names={names} selected={node} onSelect={(id) => { setNode(id); setVisited((v) => new Set(v).add(id)); }} errors={errors}
             marks={editing.draft ? Object.fromEntries(Object.entries(editing.draft.nodes).map(([k, v]) => [k, { confidence: v.confidence, missing: errors[k] ? v.missing : [], checked: visited.has(k) && !errors[k] }])) : undefined} />
 
+          <p className="fl-says" aria-label="What this rule does">{ruleSentence(editing.graph, names, editing.convId ? 'here' : 'in any Space')}</p>
+
           {!readOnly && (
             <div className="fl-add">
               <AddMenu label="Add a condition" disabled={editing.graph.conditions.length >= 6} hint="A rule can have up to six conditions" items={(Object.keys(CONDITION_LABEL) as ConditionKind[]).map((k) => ({ key: k, label: CONDITION_LABEL[k] }))} onPick={(k) => addCondition(k as ConditionKind)} />
@@ -338,6 +364,12 @@ function Workbench({ convId, session }: { convId: string | null; session: Sessio
           )}
 
           {node && <NodeEditor graph={editing.graph} nodeId={node} onChange={setGraph} lists={lists} readOnly={readOnly} onRemove={removeNode} onMove={moveNode} allowLan={allowLan} />}
+
+          {node && issues.some((i) => i.nodeId === node) && (
+            <ul className="fl-issues" aria-label="Problems with this part">
+              {issues.filter((i) => i.nodeId === node).map((i, k) => <li key={k} className={i.level}><button type="button" disabled><span className="mono">{i.level === 'error' ? 'FIX' : 'CHECK'}{i.field && i.field !== 'kind' ? ` · ${i.field.toUpperCase()}` : ''}</span><span>{i.message}</span></button></li>)}
+            </ul>
+          )}
 
           <dl className="title-block fl-titleblock">
             <div>
@@ -360,13 +392,23 @@ function Workbench({ convId, session }: { convId: string | null; session: Sessio
             <div><dt>Last run</dt><dd>{(() => { const f = flows?.find((x) => x.id === editing.id); return f?.lastRun ? `${relativeTime(f.lastRun.at)} · ${OUTCOME[f.lastRun.outcome].label}` : 'Never'; })()}</dd></div>
           </dl>
 
+          {!readOnly && issues.length > 0 && (
+            <section aria-label="What is missing">
+              <div className="fl-section-head"><span className="fl-k">{blocking.length ? 'Fix before saving' : 'Worth a look'}</span><span className="faint">{blocking.length ? 'The rule cannot be saved or turned on until these are fixed.' : 'The rule can be saved; these are only warnings.'}</span></div>
+              <ul className="fl-issues">
+                {issues.map((i, k) => <li key={k} className={i.level}><button type="button" onClick={() => setNode(i.nodeId)}><span className="mono" translate="no">{partName(editing.graph, i.nodeId)}</span><span>{i.message}</span></button></li>)}
+              </ul>
+            </section>
+          )}
+
           <div className="fl-actions">
-            {!readOnly && !editing.id && <button className="btn primary" disabled={busy} onClick={() => void save(true)}><Icon name="check" size={15} />{editing.draft ? 'Approve and turn on' : 'Save and turn on'}</button>}
-            {!readOnly && !editing.id && <button className="btn" disabled={busy} onClick={() => void save(false)}>Save, turned off</button>}
+            {!readOnly && !editing.id && <button className="btn primary" title={why || undefined} disabled={busy || !!why} onClick={() => void save(true)}><Icon name="check" size={15} />{editing.draft ? 'Approve and turn on' : 'Save and turn on'}</button>}
+            {!readOnly && !editing.id && <button className="btn" title={why || undefined} disabled={busy || !!why} onClick={() => void save(false)}>Save, turned off</button>}
             {!readOnly && !editing.id && <button className="btn ghost" onClick={() => { setCurrent(null); setEditing(null); if (flows?.length) open(flows[0]); }}>Discard</button>}
-            {!readOnly && editing.id && <button className="btn primary" disabled={busy || !dirty} onClick={() => void save(editing.enabled)}>Save changes</button>}
+            {!readOnly && editing.id && <button className="btn primary" title={why || undefined} disabled={busy || !dirty || !!why} onClick={() => void save(editing.enabled)}>Save changes</button>}
             {!readOnly && editing.id && dirty && <button className="btn ghost" onClick={() => { const f = flows?.find((x) => x.id === editing.id); if (f) open(f); }}>Undo changes</button>}
-            {!readOnly && editing.id && !dirty && <button className="btn" onClick={() => void toggle()}>{editing.enabled ? 'Turn off' : 'Turn on'}</button>}
+            {!readOnly && editing.id && !dirty && <button className="btn" title={!editing.enabled && why ? why : undefined} disabled={!editing.enabled && !!why} onClick={() => void toggle()}>{editing.enabled ? 'Turn off' : 'Turn on'}</button>}
+            {!readOnly && why && <span className="fl-why" role="status">{why}</span>}
             <span className="fl-spacer" />
             {!readOnly && editing.id && <button className="btn ghost danger" onClick={() => void remove()}><Icon name="trash" size={14} />Remove</button>}
           </div>
@@ -490,7 +532,8 @@ function TestRun({ editing, convId, users }: { editing: Editing; convId: string 
               {result.steps.map((s) => (
                 <li key={s.nodeId}>
                   <span className="mono fl-step-id">{s.nodeId.toUpperCase()}</span>
-                  <span className={`chip ${s.status === 'failed' ? 'bad' : s.status === 'skipped' ? '' : 'accent'}`}>{s.status === 'would' ? ACTION_LABEL[s.kind] : s.status === 'failed' ? 'Would fail' : 'Skipped'}</span>
+                  <span className="fl-step-kind">{ACTION_LABEL[s.kind]}</span>
+                  <span className={`chip ${s.status === 'failed' ? 'bad' : s.status === 'empty' ? 'warn' : s.status === 'skipped' ? '' : 'accent'}`}>{s.status === 'would' ? 'Would do' : s.status === 'empty' ? 'Would find nothing' : s.status === 'failed' ? 'Would fail' : 'Would be skipped'}</span>
                   <span className="fl-step-note" translate="no">{s.note}</span>
                 </li>
               ))}
@@ -523,8 +566,8 @@ function RunLog({ runs }: { runs: FlowRun[] }) {
                 <td><span className={`chip ${OUTCOME[r.outcome].cls}`}>{OUTCOME[r.outcome].label}</span></td>
                 <td>
                   <div translate="no">{r.event}</div>
-                  {r.error && <div className="fl-log-err" translate="no">{r.error}</div>}
-                  {r.steps.length > 0 && <div className="fl-log-steps faint" translate="no">{r.steps.map((s) => `${s.nodeId.toUpperCase()} ${s.status === 'done' ? '✓' : s.status === 'failed' ? '✗' : '–'} ${s.note}`).join(' · ')}</div>}
+                  {r.error && <div className={r.outcome === 'failed' ? 'fl-log-err' : 'fl-log-why faint'} translate="no">{r.outcome === 'skipped' ? `A condition did not hold: ${r.error}` : r.error}</div>}
+                  {r.steps.length > 0 && <div className="fl-log-steps faint" translate="no">{r.steps.map((s) => `${s.nodeId.toUpperCase()} ${s.status === 'done' ? '✓' : s.status === 'failed' ? '✗' : s.status === 'empty' ? '○ nothing found:' : '–'} ${s.note}`).join(' · ')}</div>}
                 </td>
               </tr>
             ))}

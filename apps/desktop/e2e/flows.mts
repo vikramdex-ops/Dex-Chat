@@ -138,7 +138,7 @@ try {
   await shot(page, 'flows-09-unresolved-dark');
   await theme('light');
   // approving is refused until the missing parts are filled
-  await page.getByRole('button', { name: 'Approve and turn on' }).click();
-  await page.locator('.toast.bad').waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Approve and turn on' }).isDisabled(), true);
+  assert.match(await page.locator('.fl-admin .fl-why').innerText(), /to fix before this rule can be saved/);
   console.log('FLOWS E2E PASSED');
 } catch (e) { await shot(page, 'flows-FAIL'); throw e; } finally { await app.close(); ravi.disconnect(); owner.disconnect(); await hub.stop(); }

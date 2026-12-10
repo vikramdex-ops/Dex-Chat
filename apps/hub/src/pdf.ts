@@ -17,6 +17,8 @@ export interface PdfTitleBlock {
   infoTitle: string | null;
   /** The text found, line by line, top of each page first. */
   lines: string[];
+  /** False when the pages hold no readable text (a scan, or text drawn as outlines): nothing could be read. */
+  textLayer: boolean;
 }
 
 const MAX_BYTES = 64 * 1024 * 1024;
@@ -569,8 +571,12 @@ const kindOf = (label: string): Kind => {
 
 interface Found { value: string; score: number }
 
-/** Read the title, revision and number from the text lines (and fall back to the metadata and the file name). */
-export function titleBlock(lines: string[], infoTitle: string | null, info: Record<string, string>, fileName = ''): { title: string | null; revision: string | null; number: string | null } {
+/**
+ * Read the title, revision and number from the title block's own text, and from nowhere else: the
+ * file's metadata and its name are not the drawing (a CAD export's /Title is the name of the file
+ * it was plotted from). What the text does not say under a label stays null.
+ */
+export function titleBlock(lines: string[]): { title: string | null; revision: string | null; number: string | null } {
   const best: Record<Kind, Found | null> = { title: null, rev: null, num: null };
   const offer = (k: Kind, value: string, score: number) => {
     const v = value.replace(/\s{2,}/g, ' ').replace(/^[\s:.\-–]+|[\s:;,]+$/g, '').trim();
@@ -581,7 +587,8 @@ export function titleBlock(lines: string[], infoTitle: string | null, info: Reco
     if (!best[k] || best[k]!.score < score) best[k] = { value: k === 'rev' ? v.toUpperCase() : v, score };
   };
   const labelAt = (line: string) => { LABELS.lastIndex = 0; return LABELS.exec(line); };
-  const capped = lines.slice(0, MAX_LINES);
+  // CAD plots often draw each label twice (a bold effect): "PROJECT TITLE:PROJECT TITLE:" is one label
+  const capped = lines.slice(0, MAX_LINES).map((l) => l.replace(/([A-Za-z][A-Za-z .'#/]{2,40}:)\s?\1/g, '$1'));
   for (let i = 0; i < capped.length; i++) {
     const line = capped[i];
     // cells on a line are separated by wide gaps: "DRAWING TITLE: GA PLAN   REV: B"
@@ -620,30 +627,23 @@ export function titleBlock(lines: string[], infoTitle: string | null, info: Reco
           }
           if (parts.length) offer('title', parts.join(' '), 2);
         } else {
-          const below = capped[i + 1]?.split(/\s{3,}/)[Math.min(c, (capped[i + 1]?.split(/\s{3,}/).length ?? 1) - 1)]?.trim();
+          // the value under the label: only when the line below has the same cells, so the columns line up
+          const under = capped[i + 1]?.split(/\s{3,}/) ?? [];
+          const below = under.length === cells.length ? under[c]?.trim() : '';
           if (below && !labelAt(below)) offer(kind, kind === 'rev' ? below.split(/\s+/)[0] : below, 2);
         }
       }
     }
   }
-  // the document information: /Title, and custom keys some CAD tools write
-  if (infoTitle) offer('title', infoTitle, 1);
-  for (const [k, v] of Object.entries(info)) {
-    if (/^rev(ision)?$/i.test(k)) offer('rev', v, 1);
-    if (/^(drawing|dwg|document|doc)[\s_-]*(no|number)$/i.test(k)) offer('num', v, 1);
-  }
-  // "GA-101_RevB.pdf", "GA-101 Rev 3.pdf"
-  const base = fileName.replace(/\.[a-z0-9]{1,10}$/i, '');
-  const fr = /(?:^|[_\-\s.])rev(?:ision)?[_\-\s.]?([A-Z]{1,2}\d{0,2}|\d{1,3})(?=$|[_\-\s.])/i.exec(base);
-  if (fr) offer('rev', fr[1], 0.5);
   return { title: best.title?.value ?? null, revision: best.rev?.value ?? null, number: best.num?.value ?? null };
 }
 
 /** Rows of a revision table under (or above) its header: the latest is the last row below, or the top row above. */
 function revisionTable(lines: string[], header: number, offer: (k: Kind, v: string, s: number) => void): void {
   const row = (l: string | undefined) => {
-    const first = l?.trim().split(/\s+/)[0] ?? '';
-    return REV_CODE.test(first) && (l ?? '').trim().length > first.length ? first : null;
+    // the row's first cell is the revision alone ("B   ISSUED FOR CONSTRUCTION   2024-03-02"), not a note that starts with a letter
+    const cells = l?.trim().split(/\s{3,}/) ?? [];
+    return cells.length > 1 && REV_CODE.test(cells[0]) ? cells[0] : null;
   };
   let latest: string | null = null;
   for (let k = header + 1; k < lines.length && k <= header + 20; k++) { const r = row(lines[k]); if (!r) break; latest = r; }
@@ -653,7 +653,7 @@ function revisionTable(lines: string[], header: number, offer: (k: Kind, v: stri
 
 // ------------------------------------------------------------------ entry point
 /** Read a PDF's title block. Throws PdfError when the file is not a PDF or cannot be read. */
-export function readPdf(buf: Buffer, fileName = ''): PdfTitleBlock {
+export function readPdf(buf: Buffer, _fileName = ''): PdfTitleBlock {
   if (buf.length > MAX_BYTES) throw new PdfError('The PDF is too large to read (over 64 MB).');
   if (!buf.subarray(0, 1024).toString('latin1').includes('%PDF-')) throw new PdfError('That file is not a PDF.');
   const doc = new PdfDoc(buf);
@@ -715,6 +715,5 @@ export function readPdf(buf: Buffer, fileName = ''): PdfTitleBlock {
     lines.push(...pt.lines());
     if (lines.length > MAX_LINES) break;
   }
-  const tb = titleBlock(lines, infoTitle, info, fileName);
-  return { ...tb, pages: total, infoTitle, lines: lines.slice(0, MAX_LINES) };
+  return { ...titleBlock(lines), pages: total, infoTitle, lines: lines.slice(0, MAX_LINES), textLayer: lines.length > 0 };
 }

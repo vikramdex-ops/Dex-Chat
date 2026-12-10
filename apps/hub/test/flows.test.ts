@@ -230,22 +230,25 @@ test('conditions: who did it, office hours and the file name', async () => {
   await sendFile(hub, priya, sp.id, 'PID-300.pdf', pdfFile(['X'], 'A', 'PID-300')); // wrong name
   await sendFile(hub, priya, sp.id, 'GA-301.pdf', pdfFile(['X'], 'A', 'GA-301'));
   await hub.flows.idle();
-  assert.equal((await runsOf(owner, flow.id)).length, 1);
+  const seen = await runsOf(owner, flow.id);
+  assert.equal(seen.filter((r) => r.outcome === 'ok').length, 1);
+  // a condition that did not hold is logged as skipped, with the reason; nothing was done
+  assert.ok(seen.some((r) => r.outcome === 'skipped' && r.steps.length === 0 && /Ravi is not one of the people/.test(r.error ?? '')));
   // leaving people out, and hours that are not now
   const later = { ...inHour, from: hh(new Date(now.getTime() + 2 * 3600_000)), to: hh(new Date(now.getTime() + 3 * 3600_000)) };
   await owner.request('flow.save', { id: flow.id, convId: sp.id, name: flow.name, version: flow.version, graph: { ...flow.graph, conditions: [{ id: 'c1', kind: 'author', people: [{ kind: 'user', id: me(priya) }], exclude: true }] } });
   await sendFile(hub, ravi, sp.id, 'GA-302.pdf', pdfFile(['X'], 'A', 'GA-302'));
   await hub.flows.idle();
-  assert.equal((await runsOf(owner, flow.id)).length, 2);
+  assert.equal((await runsOf(owner, flow.id)).filter((r) => r.outcome === 'ok').length, 2);
   await owner.request('flow.save', { id: flow.id, convId: sp.id, name: flow.name, graph: { ...flow.graph, conditions: [later] } });
   await sendFile(hub, ravi, sp.id, 'GA-303.pdf', pdfFile(['X'], 'A', 'GA-303'));
   await hub.flows.idle();
-  assert.equal((await runsOf(owner, flow.id)).length, 2);
+  assert.equal((await runsOf(owner, flow.id)).filter((r) => r.outcome === 'ok').length, 2);
   // the same window marked "outside" runs now
   await owner.request('flow.save', { id: flow.id, convId: sp.id, name: flow.name, graph: { ...flow.graph, conditions: [{ ...later, outside: true }] } });
   await sendFile(hub, ravi, sp.id, 'GA-304.pdf', pdfFile(['X'], 'A', 'GA-304'));
   await hub.flows.idle();
-  assert.equal((await runsOf(owner, flow.id)).length, 3);
+  assert.equal((await runsOf(owner, flow.id)).filter((r) => r.outcome === 'ok').length, 3);
   // office-wide rules watch every Space, with a conversation condition
   const other = await owner.request('conv.create', { kind: 'space', name: 'Structural', members: [me(priya)] });
   const officeRule = await owner.request('flow.save', { convId: null, name: 'Structural PDFs', graph: {
@@ -255,7 +258,7 @@ test('conditions: who did it, office hours and the file name', async () => {
   await sendFile(hub, priya, other.id, 'B.pdf', pdfFile(['X'], 'A', 'B-1'));
   await hub.flows.idle();
   const runs = await runsOf(owner, officeRule.id);
-  assert.deepEqual(runs.map((r) => r.event), ['Priya shared B.pdf in Structural']);
+  assert.deepEqual(runs.filter((r) => r.outcome === 'ok').map((r) => r.event), ['Priya shared B.pdf in Structural']);
 });
 
 test('webhooks: office-network addresses are refused until an administrator allows them; replies feed later steps', async () => {
@@ -444,4 +447,113 @@ test('Direct conversations: their own rules can be made by whoever started them,
   await sendFile(hub, priya, dm.id, 'second.pdf', pdfFile(['X'], 'A', 'X-2'));
   await hub.flows.idle();
   assert.equal((await runsOf(owner, officeRule.id)).length, 0);
+});
+
+// ------------------------------------------------------------------ every run leaves something to see
+const reviewRule: FlowGraph = { trigger: { id: 't1', kind: 'file.added', types: ['pdf'] }, conditions: [], actions: [{ id: 'a1', kind: 'extract' }, { id: 'a2', kind: 'tag', tag: 'review' }] };
+const ranOn = (c: HubClient, name: string) => nextEvent<Message>(c, 'msg.updated', (m) => m.files[0]?.name === name && !!m.auto?.runs.length);
+
+test('PDF → read title block → tag: the message shows the tag and the rule that ran, to everyone', async () => {
+  const { hub, owner, priya, ravi } = await office();
+  const sp = await priya.request('conv.create', { kind: 'space', name: 'Iso extraction', members: [me(ravi), me(owner)] });
+  await priya.request('flow.save', { convId: sp.id, name: 'Older rule', enabled: false, graph: { ...reviewRule, actions: [{ id: 'a1', kind: 'tag', tag: 'old' }] } });
+  const flow = await priya.request('flow.save', { convId: sp.id, name: 'Review PDFs', graph: reviewRule });
+  const shown = ranOn(ravi, 'GA-101.pdf');
+  const msg = await sendFile(hub, priya, sp.id, 'GA-101.pdf', pdfFile(['GENERAL ARRANGEMENT'], 'C', 'DDS-GA-101'));
+  const seen = await shown;
+  assert.equal(seen.id, msg.id);
+  assert.deepEqual(seen.auto?.tags, ['review']);
+  assert.deepEqual(seen.auto?.runs.map((r) => [r.flowId, r.sheet, r.name, r.outcome]), [[flow.id, 'A-02', 'Review PDFs', 'ok']]);
+  assert.match(seen.auto!.runs[0].note, /title “GENERAL ARRANGEMENT”, revision C, number DDS-GA-101\. Tagged #review\./);
+  assert.equal(seen.auto!.runs[0].did, 'Title block read · Tagged #review');
+  // two rules in one conversation never share a name
+  await assert.rejects(priya.request('flow.save', { convId: sp.id, name: 'review pdfs', graph: reviewRule }), /Another rule here is already called “review pdfs”/);
+  await hub.flows.idle();
+  assert.equal((await runsOf(priya, flow.id))[0].outcome, 'ok');
+  // anyone who opens the conversation later sees it too, and a plain success tells the owner nothing
+  const list = await ravi.request('msg.list', { convId: sp.id }) as { messages: Message[] } | Message[];
+  assert.deepEqual((Array.isArray(list) ? list : list.messages).find((m) => m.id === msg.id)?.auto?.tags, ['review']);
+  assert.equal((await dmText(priya, systemId(hub))).filter((b) => b.includes('Review PDFs')).length, 0);
+});
+
+test('a scanned PDF, and a PDF with no labelled title block, run as "nothing found": never a plain success, never a file name as the title', async () => {
+  const { hub, owner, priya, ravi } = await office();
+  const sp = await priya.request('conv.create', { kind: 'space', name: 'Iso extraction', members: [me(ravi), me(owner)] });
+  const flow = await priya.request('flow.save', { convId: sp.id, name: 'Review PDFs', graph: reviewRule });
+  const scan = buildPdf({ pages: [{ content: 'q 500 0 0 700 0 0 cm /Im0 Do Q' }], info: { Title: 'scan0001' } });
+  const shown = ranOn(ravi, 'P12513-scan.pdf');
+  await sendFile(hub, priya, sp.id, 'P12513-scan.pdf', scan);
+  const seen = await shown;
+  assert.deepEqual(seen.auto?.tags, ['review'], 'the tag step still ran');
+  assert.equal(seen.auto?.runs[0].outcome, 'partial');
+  assert.match(seen.auto!.runs[0].note, /Could not read P12513-scan\.pdf: it has no text layer/);
+  assert.equal(seen.auto!.runs[0].did, 'No text layer, title block not read · Tagged #review');
+  // text, but nothing under a title-block label: the plotted file's name in the metadata is not a title
+  const bare = buildPdf({ pages: [{ content: 'BT /F1 9 Tf 1 0 0 1 50 500 Tm (HAIL AND GHASHA DEVELOPMENT PROJECT) Tj ET' }], info: { Title: 'MM5162-868-PA.sha' } });
+  await sendFile(hub, priya, sp.id, 'MM5162-868-PA.pdf', bare);
+  await hub.flows.idle();
+  const runs = await runsOf(priya, flow.id);
+  assert.deepEqual(runs.map((r) => r.outcome), ['partial', 'partial']);
+  assert.deepEqual(runs[0].steps.map((s) => [s.kind, s.status]), [['extract', 'empty'], ['tag', 'done']]);
+  assert.match(runs[0].steps[0].note, /found no labelled title, revision or drawing number/);
+  assert.ok(!JSON.stringify(runs).includes('.sha'), 'the embedded file name is never reported');
+  // the rule's owner is told, with the reason and a link to the message; nobody else is
+  const told = (await dmText(priya, systemId(hub))).filter((b) => b.includes('Automation “Review PDFs” ran, but found nothing to read'));
+  assert.equal(told.length, 2);
+  assert.ok(told.some((b) => /Step 1 \(Read the PDF title block\): Could not read P12513-scan\.pdf/.test(b) && b.includes('The other steps still ran: Tagged #review.') && b.includes('dexconnect://message/')));
+  assert.equal((await dmText(ravi, systemId(hub))).length, 0);
+});
+
+test('a failed run shows on the message and tells the owner why; a held condition is logged as skipped', async () => {
+  const { hub, owner, priya, ravi } = await office();
+  const sp = await priya.request('conv.create', { kind: 'space', name: 'Iso extraction', members: [me(ravi), me(owner)] });
+  const flow = await priya.request('flow.save', { convId: sp.id, name: 'Any file', graph: { ...reviewRule, trigger: { id: 't1', kind: 'file.added' } } });
+  const shown = ranOn(ravi, 'MTO.xlsx');
+  await sendFile(hub, priya, sp.id, 'MTO.xlsx', Buffer.from('a sheet'));
+  const seen = await shown;
+  assert.deepEqual(seen.auto?.tags, [], 'the step after the failure did not run');
+  assert.deepEqual(seen.auto?.runs.map((r) => [r.outcome, r.note]), [['failed', 'That file is not a PDF.']]);
+  assert.equal(seen.auto!.runs[0].did, 'Read the PDF title block failed: That file is not a PDF.');
+  await hub.flows.idle();
+  const run = (await runsOf(priya, flow.id))[0];
+  assert.deepEqual([run.outcome, run.error, run.steps.map((s) => s.status).join()], ['failed', 'That file is not a PDF.', 'failed,skipped']);
+  assert.ok((await dmText(priya, systemId(hub))).some((b) => b.includes('Automation “Any file” failed') && b.includes('Step 1 (Read the PDF title block): That file is not a PDF.')));
+  // an office-wide rule held to one Space: elsewhere it is skipped, and the message carries no mark
+  const other = await owner.request('conv.create', { kind: 'space', name: 'Site', members: [me(priya)] });
+  const wide = await owner.request('flow.save', { convId: null, name: 'Urgent', graph: { trigger: { id: 't1', kind: 'message.matched', mode: 'keywords', pattern: 'urgent' }, conditions: [{ id: 'c1', kind: 'conversation', convIds: [sp.id] }], actions: [{ id: 'a1', kind: 'tag', tag: 'urgent' }] } });
+  const away = await send(priya, other.id, 'urgent: crane booking');
+  const here = await send(priya, sp.id, 'urgent: weld map');
+  await hub.flows.idle();
+  const runs = await runsOf(owner, wide.id);
+  assert.deepEqual(runs.map((r) => [r.outcome, r.messageId]).sort(), [['ok', here.id], ['skipped', away.id]].sort());
+  assert.match(runs.find((r) => r.outcome === 'skipped')!.error!, /It happened in Site, which the rule does not watch/);
+  const msgs = async (convId: string) => { const l = await priya.request('msg.list', { convId }) as { messages: Message[] } | Message[]; return Array.isArray(l) ? l : l.messages; };
+  assert.equal((await msgs(other.id)).find((m) => m.id === away.id)?.auto ?? null, null);
+  assert.deepEqual((await msgs(sp.id)).find((m) => m.id === here.id)?.auto?.runs.map((r) => [r.sheet, r.outcome]), [[null, 'ok']]);
+});
+
+test('a rule that could not work is not saved or turned on', async () => {
+  const { hub, priya, ravi } = await office();
+  const sp = await priya.request('conv.create', { kind: 'space', name: 'Design', members: [me(ravi)] });
+  const pdf = { id: 't1', kind: 'file.added', types: ['pdf'] } as const;
+  const note = (text: string) => ({ id: 'n1', kind: 'notify', to: [{ kind: 'role', id: 'owner' }], text } as const);
+  const save = (graph: unknown, extra: Record<string, unknown> = {}) => priya.request('flow.save', { convId: sp.id, name: 'Rule', graph: graph as FlowGraph, ...extra });
+  await assert.rejects(save({ trigger: pdf, conditions: [], actions: [note('See {{file.titel}}')] }), /Step 1 \(Notify people\): Nothing gives \{\{file\.titel\}\} in this rule/);
+  await assert.rejects(save({ trigger: pdf, conditions: [], actions: [note('Title {{file.title}}')] }), /\{\{file\.title\}\} is empty unless a “Read the PDF title block” step comes before this one/);
+  await assert.rejects(save({ trigger: pdf, conditions: [], actions: [note('Title {{file.title}}'), { id: 'a2', kind: 'extract' }] }), /\{\{file\.title\}\} comes from step 2, which runs after this one/);
+  await assert.rejects(save({ trigger: { id: 't1', kind: 'file.added', types: ['dwg'] }, conditions: [], actions: [{ id: 'a1', kind: 'extract' }, note('{{file.title}}')] }), /Step 1 \(Read the PDF title block\): This step reads PDFs, but the rule only runs for \.dwg files/);
+  // the fields each part needs
+  for (const [actions, why] of [
+    [[{ id: 'a1', kind: 'tag', tag: '' }], /Tag: a tag starts with a letter/], [[{ id: 'a1', kind: 'notify', to: [], text: 'x' }], /Notify: choose at least one person or group/],
+    [[{ id: 'a1', kind: 'notify', to: [{ kind: 'role', id: 'owner' }], text: ' ' }], /Notify: write the message/], [[{ id: 'a1', kind: 'post', convId: null, text: '' }], /Post: write the message/],
+    [[{ id: 'a1', kind: 'task', mode: 'reminder', to: [], text: 'x', dueInMinutes: 5 }], /Task: choose at least one person or group/], [[{ id: 'a1', kind: 'webhook', url: '', body: '' }], /Webhook: enter the full address/], [[], /Add at least one step/],
+  ] as Array<[unknown[], RegExp]>) await assert.rejects(save({ trigger: pdf, conditions: [], actions }), why);
+  await assert.rejects(save({ trigger: { id: 't1', kind: 'message.matched', mode: 'keywords', pattern: '' }, conditions: [], actions: [{ id: 'a1', kind: 'tag', tag: 'ok' }] }), /write the words to look for/);
+  await assert.rejects(save({ trigger: { id: 't1', kind: 'message.mentioned', targets: [] }, conditions: [], actions: [{ id: 'a1', kind: 'tag', tag: 'ok' }] }), /Mention: choose at least one person or group/);
+  await assert.rejects(save({ trigger: pdf, conditions: [{ id: 'c1', kind: 'file' }], actions: [{ id: 'a1', kind: 'tag', tag: 'ok' }] }), /File: choose file types or a name pattern/);
+  // a rule stored before these checks cannot be turned on until it is fixed
+  const off = await save({ trigger: pdf, conditions: [], actions: [note('{{file.name}}')] }, { enabled: false });
+  hub.store.db.prepare('UPDATE flows SET graph = ? WHERE id = ?').run(JSON.stringify({ trigger: pdf, conditions: [], actions: [note('{{file.title}}')] }), off.id);
+  await assert.rejects(priya.request('flow.enable', { id: off.id, enabled: true }), /is empty unless a “Read the PDF title block” step/);
+  assert.equal((await priya.request('flow.list', { convId: sp.id }))[0].enabled, false);
 });
