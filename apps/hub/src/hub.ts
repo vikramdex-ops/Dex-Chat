@@ -32,7 +32,7 @@ import { Pairing, lanAddresses } from './pairing.ts';
 import { SystemBot } from './systembot.ts';
 import { Relay, RelayError } from './relay.ts';
 import { ipAllowed } from '@dex/core/dlp';
-import { pairCode, pairLink } from '@dex/core/remote';
+import { pairCode, pairLink, setupCode } from '@dex/core/remote';
 import { Emoji, EmojiError } from './emoji.ts';
 import { RemoteGateway } from './remote.ts';
 import { Ice } from './ice.ts';
@@ -312,6 +312,7 @@ export class Hub {
       log: (level, msg, extra) => this.log(level, msg, extra),
     });
     this.messaging = new Messaging(this.store.db, (userIds, name, data) => this.deliver(userIds, name, data), () => this.store.activeUsers(), this.files);
+    this.messaging.audit = (actor, action, target, detail) => this.store.audit(actor, action, target, detail);
     this.work = new Work(this.store.db, () => this.store.activeUsers(), (uid) => {
       // a connected device counts as seen now
       if ([...this.conns].some((c) => c.ready && c.userId === uid)) return Date.now();
@@ -319,13 +320,17 @@ export class Hub {
       return r.t;
     }, (state) => this.emit('work.updated', state));
     this.calendar = new Calendar(this.store.db, this.messaging, () => this.store.activeUsers(), (userIds, name, data) => this.deliver(userIds, name, data), (name, data) => this.emit(name, data));
-    this.guests = new Guests(this.store, this.messaging, (uid) => {
-      for (const c of this.conns) {
+    this.guests = new Guests(this.store, this.messaging, (uid, deviceIds) => {
+      // no more notifications to the phone or browser of a guest whose access is over
+      for (const id of deviceIds) { this.missed.revoke(id); this.webPush.unsubscribe(id); }
+      for (const c of [...this.conns]) {
         if (c.userId !== uid) continue;
         this.send(c, { t: 'rejected', reason: 'Your guest access has ended.' });
         c.ws.close();
       }
     });
+    this.guests.invitesAllowed = () => this.policies.get().spaceGuestInvites === true;
+    this.guests.problem = (what, err) => this.log('error', what, { error: err.message });
     this.compliance = new Compliance(this.store, this.messaging, this.files);
     this.policies = new Policies(this.store, this.files, (p) => {
       this.emit('policy.updated', p);
@@ -1106,6 +1111,15 @@ export class Hub {
     try { servers = JSON.parse(m('ice_servers') || '[]'); } catch { /* none */ }
     return { mode: mode === 'cloudflare' || mode === 'custom' ? mode : 'auto', keyId: m('ice_key') || null, token: m('ice_token') || undefined, servers };
   }
+  /** A guest invite that also carries the way in from outside, when there is one new devices may use. */
+  private guestOutside(r: Ops['admin.guests.invite']['res']): Ops['admin.guests.invite']['res'] {
+    const rc = this.remoteConfig();
+    if (!rc.enabled || !rc.url || !rc.allowJoin) return { ...r, outside: null };
+    const code = setupCode({ url: rc.url, hubId: this.info.id, fp: this.fingerprint, name: this.info.name, invite: r.code });
+    // the web app is served by the office's meeting site (the gateway sends /app/ there): no site, no browser link
+    return { ...r, outside: { code, link: rc.siteUrl ? `${rc.url.replace(/\/+$/, '')}/app/#${code}` : null } };
+  }
+
   remoteConfig(): RemoteConfig {
     const m = (k: string, d: string) => this.store.meta(k, () => d);
     const url = m('remote_url', '');
@@ -1512,6 +1526,8 @@ export class Hub {
     }
     conn.deviceId = device.id;
     conn.userId = device.userId;
+    // a guest whose access ended may hold a new invite: ask the app to register again, which carries it
+    if (device.status === 'revoked' && this.guests.mayReturn(device.id)) { this.send(conn, { t: 'unknown' }); return; }
     this.continueAs(conn, device);
   }
 
@@ -1549,6 +1565,19 @@ export class Hub {
     if (existingDevice) {
       conn.deviceId = existingDevice.id;
       conn.userId = existingDevice.userId;
+      // the device of a guest whose access ended, back with a new invite: it gets what that invite names, nothing from before
+      if (existingDevice.status === 'revoked' && typeof frame.invite === 'string' && frame.invite.trim() && this.guests.mayReturn(existingDevice.id) && !this.offboarding.hasLeft(existingDevice.userId)) {
+        const again = this.guests.check(frame.invite.slice(0, 40), conn.ip, existingDevice.userId);
+        if ('error' in again) { this.send(conn, { t: 'rejected', reason: again.error }); conn.ws.close(); return; }
+        const back = this.store.setDeviceStatus(existingDevice.id, 'approved', null);
+        this.guests.cameBack(existingDevice.id);
+        this.guests.admit(existingDevice.userId, again.invite);
+        const who = this.store.userById(existingDevice.userId);
+        if (who) this.emit('user.added', who);
+        this.store.audit(null, 'device.registered', back.id, { account: who?.account, hostname: back.hostname, ip: conn.ip, autoApproved: false, guestReturned: true });
+        this.continueAs(conn, back);
+        return;
+      }
       this.continueAs(conn, existingDevice);
       return;
     }
@@ -1561,6 +1590,8 @@ export class Hub {
     const key = accountKey(account);
     const first = this.store.userCount() === 0;
     let user = this.store.userByAccount(key);
+    let userKey = key;
+    let namesake: string | null = null;
     // a guest invite approves a new person straight away, as a guest
     let invite: ReturnType<Guests['check']> | null = null;
     if (!first && typeof frame.invite === 'string' && frame.invite.trim() && (!user || user.role === 'guest')) {
@@ -1569,17 +1600,29 @@ export class Hub {
         conn.ws.close();
         return;
       }
-      invite = this.guests.check(frame.invite.slice(0, 40));
+      // a device an administrator took off a guest who still has access is not replaced by a code that is still open
+      if (user && this.guests.adminRemoved(user.id)) {
+        this.send(conn, { t: 'rejected', reason: 'An administrator removed a device of this account. Ask an administrator to let you back in.' });
+        conn.ws.close();
+        return;
+      }
+      invite = this.guests.check(frame.invite.slice(0, 40), conn.ip, user?.id);
       if ('error' in invite) {
         this.send(conn, { t: 'rejected', reason: invite.error });
         conn.ws.close();
         return;
       }
+      // The account name is only what this computer says it is. A device the hub has never seen proves nothing
+      // about being the guest who already has that name, so it never joins their account: it is a guest of its
+      // own, with what this invite names and nothing of theirs. (Their own device comes back above, by its key.)
+      // No invite is an exception: an email typed on an invite is not checked by anyone, so it proves nothing either.
+      if (user) { namesake = user.id; user = null; userKey = `${key}#${frame.deviceId.slice(0, 12)}`; }
     }
-    if (!user) user = this.store.createUser(key, account.displayName, first ? 'owner' : invite ? 'guest' : 'member');
+    if (!user) user = this.store.createUser(userKey, account.displayName, first ? 'owner' : invite ? 'guest' : 'member');
     const device = this.store.createDevice(frame.deviceId, user.id, frame.publicKey, account.hostname, first || invite ? 'approved' : 'pending');
     if (invite && 'invite' in invite) {
-      this.guests.admit(user.id, invite.invite);
+      this.guests.admit(user.id, invite.invite, namesake);
+      user = this.store.userById(user.id) ?? user; // with the badge and company the invite gave them
       this.emit('user.added', user);
     }
     if (first) {
@@ -1859,6 +1902,7 @@ export class Hub {
         if (!device) throw new OpError('Device not found.');
         if (device.id === conn.deviceId) throw new OpError('You cannot remove the device you are using.');
         const updated = this.store.setDeviceStatus(device.id, 'revoked', me.id);
+        this.guests.deviceRemoved(device.id); // removed for good: no invite brings this device back
         this.missed.revoke(device.id);
         this.webPush.unsubscribe(device.id);
         this.store.audit(me.id, 'device.revoked', device.id, { account: device.account });
@@ -1893,6 +1937,8 @@ export class Hub {
         if (role === target.role) return target;
         const user = this.store.updateUser(target.id, { role });
         this.store.audit(me.id, 'user.role', target.id, { from: target.role, to: role });
+        // a guest owns and runs no Space: theirs pass on, and they stop being an admin of any
+        if (role === 'guest') this.messaging.demotedToGuest(target.id, me.id);
         const told = role === 'owner' ? 'You are now an **owner**: you can configure everything in the Control room and choose the administrators and the other owners.'
           : role === 'admin' ? (target.role === 'owner' ? 'You are now an **administrator** instead of an owner: you can still configure the office in the Control room.' : 'You are now an **administrator**: the Control room is in your tile menu.')
           : role === 'member' ? (target.role === 'guest' ? 'You are now a **member** of the office: you can see open Spaces and the whole Directory.' : target.role === 'owner' ? 'You are no longer an owner.' : 'You are no longer an administrator.')
@@ -1902,6 +1948,17 @@ export class Hub {
         // a guest made a member can now hold the seat the drawing names them on
         if (target.role === 'guest') this.claimSeats();
         return user;
+      }
+
+      case 'admin.setGuestInviter': {
+        const me = this.requireAdmin(conn);
+        const target = typeof d.userId === 'string' ? this.store.userById(d.userId) : null;
+        if (!target || target.role === 'guest' || target.role === 'bot') throw new OpError('Choose someone from the office.');
+        this.store.setGuestInviter(target.id, d.on === true);
+        this.store.audit(me.id, d.on === true ? 'user.guestInviterOn' : 'user.guestInviterOff', target.id, null);
+        const user = this.store.userById(target.id)!;
+        this.emit('user.updated', user);
+        return user satisfies Ops['admin.setGuestInviter']['res'];
       }
 
       case 'admin.audit': {
@@ -2334,10 +2391,13 @@ export class Hub {
             throw err;
           }
         }
-        if (op === 'guests.inviteToSpace') {
+        if (typeof op === 'string' && op.startsWith('guests.')) {
           const me = this.store.userById(conn.userId!)!;
           try {
-            return this.guests.inviteToSpace(me, d, this.policies.get().spaceGuestInvites === true);
+            const result = this.guests.staffOp(op, me, d);
+            // an invite also carries the way in from outside the office, when there is one
+            if ((op === 'guests.inviteToSpace' || op === 'guests.inviteDirect') && result) return this.guestOutside(result as Ops['admin.guests.invite']['res']);
+            if (result !== undefined) return result;
           } catch (err) {
             if (err instanceof GuestError || err instanceof MsgError) throw new OpError(err.message);
             throw err;
@@ -2347,6 +2407,7 @@ export class Hub {
           const me = this.store.userById(conn.userId!)!;
           try {
             const result = this.guests.handle(op, me, d);
+            if (op === 'admin.guests.invite' && result) return this.guestOutside(result as Ops['admin.guests.invite']['res']);
             if (result !== undefined) return result;
           } catch (err) {
             if (err instanceof GuestError || err instanceof MsgError) throw new OpError(err.message);
@@ -2374,7 +2435,7 @@ export class Hub {
               const id = (result as { id: string }).id;
               try {
                 const had = (result as { convId: string | null }).convId;
-                this.meetThreads.eventSaved(id, before);
+                this.meetThreads.eventSaved(id, before, me);
                 if (!had) { this.calendar.pushEvent(id); return this.calendar.handle('cal.get', me, { eventId: id }); }
               } catch (err) { this.log('warn', 'meeting thread not made', { error: (err as Error).message }); }
             }

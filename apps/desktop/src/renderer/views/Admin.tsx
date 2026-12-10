@@ -55,6 +55,13 @@ const AUDIT_TEXT: Record<string, string> = {
   'guest.ended': "ended a guest's access",
   'guest.expired': 'guest access expired',
   'compliance.policy': 'changed message retention',
+  'conv.delete': 'deleted a group (hidden, nothing erased)',
+  'user.guestInviterOn': 'let someone invite guests',
+  'user.guestInviterOff': 'stopped someone inviting guests',
+  'guest.added': 'brought a guest into a conversation',
+  'guest.accessEnded': 'ended a guest’s access to a conversation',
+  'guest.accessExpired': 'a guest’s access to a conversation ran out',
+  'conv.restore': 'restored a deleted group',
   'compliance.hold': 'placed a legal hold',
   'compliance.release': 'released a legal hold',
   'compliance.export': 'exported messages',
@@ -284,7 +291,8 @@ export function Admin({ state, session }: { state: AppState; session: Session })
       {tab === 'roles' && <ItDeskAdmin session={session} live={live} />}
       {tab === 'roles' && (
         <div className="list">
-          <div className="list-row roles list-head"><span /><span>Person</span><span>Windows account</span><span>Role</span></div>
+          <p className="faint" style={{ margin: '0 0 8px' }}>Guests are invited by administrators, by the owner and admins of a group, by the heads of departments and teams in the Directory, and by anyone ticked “May invite guests” here: tick management, area and team leads and project engineers. Nobody else is offered Invite a guest.</p>
+          <div className="list-row roles list-head"><span /><span>Person</span><span>Windows account</span><span>Role</span><span>Guests</span></div>
           {(() => {
             const people = session.users.filter((u) => u.role !== 'bot');
             const owners = people.filter((u) => u.role === 'owner').length;
@@ -312,6 +320,13 @@ export function Admin({ state, session }: { state: AppState; session: Session })
                       {!self && <option value="member">Member</option>}
                       {!self && <option value="guest">Guest</option>}
                     </select>
+                  )}
+                  {u.role === 'guest' ? <span /> : u.role === 'owner' || u.role === 'admin' ? <span className="faint" title="Administrators always may">May invite</span> : (
+                    <label className="check" title="May invite guests: to groups they are in, and to a one-to-one">
+                      <input type="checkbox" checked={u.guestInviter === true} disabled={!live || busy === u.id} aria-label={`${u.displayName} may invite guests`}
+                        onChange={(e) => { const on = e.target.checked; void act(u.id, () => window.dex.request('admin.setGuestInviter', { userId: u.id, on }), on ? `${u.displayName} may invite guests` : `${u.displayName} no longer invites guests`); }} />
+                      <span>May invite</span>
+                    </label>
                   )}
                 </div>
               );

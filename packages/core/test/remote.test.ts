@@ -81,6 +81,11 @@ test('setup codes round-trip and reject anything malformed', () => {
   assert.match(code, /^DXC1-[A-Za-z0-9_-]+$/);
   assert.deepEqual(parseSetupCode(`Here is the code: ${code} thanks`), { url: 'https://dex-gateway.example.workers.dev', hubId: 'HUB123', fp: hub.fp, name: 'Dexterity Office' });
   assert.equal(parseSetupCode('DXC1-nope'), null);
+  // a guest invite rides along; anything else in its place spoils the code
+  const g = setupCode({ url: 'https://dex-gateway.example.workers.dev', hubId: 'HUB123', fp: hub.fp, name: 'Dexterity Office', invite: 'DEX-ABCDE-FGH23' });
+  assert.equal(parseSetupCode(g)?.invite, 'DEX-ABCDE-FGH23');
+  assert.equal(parseSetupCode(code)?.invite, undefined);
+  assert.equal(parseSetupCode(setupCode({ url: 'https://x.example', hubId: 'HUB123', fp: hub.fp, invite: 'not-a-code' })), null);
   assert.equal(parseSetupCode(setupCode({ url: 'http://insecure.example', hubId: 'HUB123', fp: hub.fp })), null, 'gateway must be https');
   assert.equal(parseSetupCode(setupCode({ url: 'https://x.example', hubId: 'HUB123', fp: 'AB:CD' })), null);
 });

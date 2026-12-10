@@ -893,3 +893,24 @@ test('one of two rules that share a name cannot be turned on until one is rename
   await owner.request('flow.save', { id: '01OLDTWIN00000000000000000', convId: sp.id, name: 'Welds at night', version: 1, graph: flow.graph });
   assert.equal((await owner.request('flow.enable', { id: '01OLDTWIN00000000000000000', enabled: true })).enabled, true);
 });
+
+test('a guest in the conversation sees the mark on the message, never the rule, its run log or a run as it happens', async () => {
+  const { hub, owner, priya, ravi } = await office();
+  const sp = await priya.request('conv.create', { kind: 'space', name: 'Client reviews', members: [me(ravi), me(owner)] });
+  await owner.request('admin.setRole', { userId: me(ravi), role: 'guest' });
+  assert.ok((await ravi.request('conv.list')).some((c: Conversation) => c.id === sp.id), 'the guest is still in the Space');
+  const flow = await priya.request('flow.save', { convId: sp.id, name: 'Review PDFs', graph: reviewRule });
+  let ranToGuest = 0;
+  ravi.on('event', (n: string) => { if (n === 'flow.ran' || n === 'flow.updated') ranToGuest++; });
+  const [shown, ranToMember] = [ranOn(ravi, 'GA-102.pdf'), nextEvent(priya, 'flow.ran')];
+  await sendFile(hub, priya, sp.id, 'GA-102.pdf', pdfFile(['GENERAL ARRANGEMENT'], 'A', 'DDS-GA-102'));
+  assert.equal((await shown).auto!.runs[0].did, 'Title block read · Tagged #review');
+  await ranToMember;
+  await hub.flows.idle();
+  await priya.request('flow.enable', { id: flow.id, enabled: false });
+  assert.equal((await runsOf(priya, flow.id)).length, 1);
+  assert.deepEqual(await ravi.request('flow.list', { convId: sp.id }), []);
+  await assert.rejects(ravi.request('flow.runs', { id: flow.id }), /no longer exists/);
+  await assert.rejects(ravi.request('flow.test', { convId: sp.id, graph: reviewRule, sample: {} }), /Guests cannot test automations/);
+  assert.equal(ranToGuest, 0, 'no run and no rule is pushed to a guest');
+});

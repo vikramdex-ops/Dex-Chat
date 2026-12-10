@@ -562,7 +562,8 @@ select.input { padding-right: 6px; }
 .list-row { display: grid; align-items: center; gap: 14px; padding: 12px 16px; background: var(--card); animation: enter var(--med) var(--ease); }
 .list-row.approvals { grid-template-columns: auto 1fr auto auto; }
 .list-row.devices { grid-template-columns: auto 1.2fr 1fr 110px 140px 90px; }
-.list-row.roles { grid-template-columns: auto 1.2fr 1fr 160px; }
+.list-row.roles { grid-template-columns: auto 1.2fr 1fr 160px 120px; }
+.list-row.roles .check { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; }
 .list-row.audit { grid-template-columns: 150px 1fr; }
 .list-head { background: var(--layer-2); padding: 9px 16px; font-size: 12px; color: var(--text-3); font-weight: 600; }
 
@@ -1648,6 +1649,55 @@ kbd { display: inline-grid; place-items: center; min-width: 24px; height: 22px; 
 @keyframes dictate-band { to { background-position: -300% 0; } }
 @keyframes dictate-pulse { 50% { opacity: .55; } }
 @media (prefers-reduced-motion: reduce) { .icon-btn.dictate.hearing, .dictate-pill, .icon-btn.dictate.hearing .dictate-pill span:last-child { animation: none; } .icon-btn.dictate.hearing .dictate-pill span:last-child { color: inherit; background: none; } .dictate-meter i { transition: none; } }
+
+/* Group details, roles, and the badge of anyone from outside the office (chat/GroupDetails.tsx, SpaceGuests.tsx) */
+.guest-badge, .role-chip { display: inline-flex; align-items: center; height: 17px; padding: 0 5px; border-radius: 3px; font: 600 11px/1 var(--font-mono); letter-spacing: .08em; text-transform: uppercase; vertical-align: 1px; white-space: nowrap; flex: none; }
+.guest-badge { background: var(--amber-soft); color: var(--amber-ink); }
+.guest-badge.client { background: var(--accent-soft); color: var(--accent-ink); }
+.guest-badge.pending { background: var(--subtle-2); color: var(--text-2); }
+.role-chip { background: var(--subtle-2); color: var(--text-2); }
+.role-chip.owner { background: var(--ok-soft); color: var(--ok); }
+.pane-title h2 .guest-badge { margin-left: 8px; }
+/* two columns, as the app's other long forms (.dialog-cols): details, settings and the end on one side, people and guests on the other */
+.group-details > div { gap: 14px; }
+.group-details section, .group-delete > section, .dg-reader > section { display: grid; gap: 8px; align-content: start; padding: 14px 16px; border: 1px solid var(--stroke); border-radius: var(--radius-m); min-width: 0; }
+.dialog-cols > .group-facts, .dialog-cols > .dg-note { grid-column: 1 / -1; }
+.dialog-cols > .group-facts { display: flex; }
+.group-delete ul { margin: 0; padding-left: 18px; display: grid; gap: 6px; font-size: 13px; }
+.guest-form > div, .guest-made > div { gap: 8px; }
+.guest-made .guest-invitation { max-height: 340px; }
+.group-facts { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0; font-size: 12.5px; }
+.group-form { display: grid; gap: 6px; }
+.group-form .seg { justify-self: start; }
+.group-form textarea.input { resize: vertical; min-height: 52px; padding-top: 8px; padding-bottom: 8px; }
+.group-read { display: grid; gap: 4px; }
+.group-people { display: grid; max-height: 320px; overflow: auto; }
+.group-people .member-row { border-bottom: 1px solid var(--stroke); }
+.group-people .member-row:last-child { border-bottom: 0; }
+.member-acts { display: inline-flex; align-items: center; gap: 2px; flex: none; margin-left: auto; }
+.group-details section.group-end { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.guest-roster { display: grid; gap: 2px; }
+.guest-roster .label { margin-bottom: 4px; }
+.guest-roster .member-row .btn { margin-left: auto; flex: none; }
+.avatar.invite-tile { display: inline-grid; place-items: center; background: var(--subtle-2); color: var(--text-2); }
+.guest-with { display: grid; gap: 4px; max-height: 150px; overflow: auto; padding: 8px 10px; border: 1px solid var(--stroke); border-radius: var(--radius-m); }
+.guest-link { font-size: 12px; word-break: break-all; }
+.invite-outside { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--stroke-strong); font-size: 12.5px; }
+
+/* Deleted groups: the list, and a deleted group read-only (chat/DeletedGroups.tsx) */
+.group-end-note { flex-basis: 100%; font-size: 12px; }
+.dg { display: grid; gap: 12px; }
+.dg-reader .dg-files { max-height: 52vh; overflow: auto; }
+.dg-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.dg-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--stroke); }
+.dg-row:last-child { border-bottom: 0; }
+.dg-what { min-width: 0; display: grid; gap: 2px; font-size: 13px; }
+.dg-reader .dg-list { max-height: 52vh; overflow: auto; gap: 10px; }
+.dg-msg { display: grid; gap: 3px; font-size: 13.5px; }
+.dg-by { font-size: 12.5px; }
+.dg-body { white-space: pre-wrap; overflow-wrap: anywhere; }
+.dg-notice { font-size: 12px; }
+.dg-replies { margin: 4px 0 0 14px; padding-left: 12px; border-left: 2px solid var(--stroke); max-height: none; }
 
 /* While you were away (attention.tsx): a ruled card under the title bar on the right; amber marks what was for you */
 .away-list { position: fixed; z-index: 40; top: calc(var(--titlebar) + 8px); right: 16px; width: min(400px, calc(100vw - 32px)); padding: 8px 6px 6px; border: 1px solid var(--stroke-strong); border-radius: var(--radius-l); background: var(--layer-solid); box-shadow: var(--shadow-2); animation: away-in var(--med) var(--ease); }

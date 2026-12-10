@@ -1,16 +1,15 @@
 // The three kinds of Space, told apart in one place: a group (people working together), a project
-// group (a job number in its name or topic) and a meeting's chat (a private Space the hub makes for a
+// group (one with a project number) and a meeting's chat (a private Space the hub makes for a
 // call, a Calendar meeting's thread or a webinar's backstage). The hub writes no kind on a Space, so
 // meeting chats are known by the name and topic it gives them (apps/hub/src/meetings.ts, meet-threads.ts).
+import { JOB_RE as JOB } from '@dex/core';
 import type { Conversation } from '@dex/core';
 
 export type SpaceKind = 'group' | 'project' | 'meeting';
 export type MeetingSort = 'thread' | 'call' | 'backstage';
 
-type Conv = Pick<Conversation, 'kind' | 'name' | 'topic' | 'private' | 'everyone'>;
+type Conv = Pick<Conversation, 'kind' | 'name' | 'topic' | 'private' | 'everyone'> & Pick<Partial<Conversation>, 'project'>;
 
-/** A job number such as P-12, P-12513 or J4410 (the Projects lens has always used this). */
-const JOB = /\b[A-Z]{1,3}-?\d{2,6}\b/;
 const ID = String.raw`\d{3}-\d{3}-\d{3}`;
 
 // the topics the hub writes
@@ -42,14 +41,18 @@ function meeting(c: Conv): MeetingSort | null {
   return null;
 }
 
-/** The job number a Space carries (a meeting chat: in its name only, as its topic is the hub's). */
+/**
+ * A Space's project number: the field the hub keeps for it. A hub from before the field sends none, and
+ * the number is read from the Space's text as it always was (a meeting chat: its name only, as its topic is the hub's).
+ */
 export function jobCode(c: Conv): string | null {
   if (c.kind !== 'space' || c.everyone) return null;
+  if (c.project !== undefined) return c.project;
   const text = meeting(c) ? c.name ?? '' : `${c.name ?? ''} ${c.topic ?? ''}`;
   return text.match(JOB)?.[0] ?? null;
 }
 
-/** The job number in what someone is typing for a new Space (its name and topic). */
+/** The job number in what someone is typing as a new Space's name (what the project number field offers). */
 export function jobCodeIn(name: string, topic = ''): string | null {
   return `${name} ${topic}`.match(JOB)?.[0] ?? null;
 }

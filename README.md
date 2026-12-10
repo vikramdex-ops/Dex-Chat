@@ -18,6 +18,7 @@ internet unplugged, and uses its own design language ("Drafting Table", see
 - **Zoho Calendar sync (setup, how it works, what is verified):** [`docs/ZOHO-CALENDAR.md`](docs/ZOHO-CALENDAR.md)
 - **Office holidays (read from management's holiday circular by Nib):** [`docs/HOLIDAYS.md`](docs/HOLIDAYS.md)
 - **Invite a guest from a Space:** [`docs/SPACE-GUESTS.md`](docs/SPACE-GUESTS.md)
+- **Group details: roles, admin settings, guests and clients:** [`docs/GROUPS.md`](docs/GROUPS.md)
 - **Send to Dexterity Connect from Explorer:** [`docs/SEND-TO.md`](docs/SEND-TO.md)
 - **Waiting on (questions tracked until answered):** [`docs/WAITING.md`](docs/WAITING.md)
 - **Plan, decisions, ratings:** [`docs/BLUEPRINT.md`](docs/BLUEPRINT.md) · Cliq research: [`docs/CLIQ-FEATURE-INVENTORY.md`](docs/CLIQ-FEATURE-INVENTORY.md)

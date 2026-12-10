@@ -52,6 +52,17 @@ test('a meeting chat with a job number stays a meeting chat, and carries the job
   assert.equal(jobCode(space('Model review · meeting', 'Meeting thread: Model review')), null);
 });
 
+test('the project number is the hub’s field when it sends one; the text is read only for a hub from before the field', () => {
+  const named = { ...space('P12513 Piping', undefined, false), project: null };
+  assert.equal(jobCode(named), null, 'the number was cleared: the name does not bring it back');
+  assert.equal(spaceKind(named), 'group');
+  const set = { ...space('Stress team', 'Weekly', false), project: 'P-12513' };
+  assert.equal(jobCode(set), 'P-12513');
+  assert.equal(spaceKind(set), 'project');
+  assert.deepEqual(kindTag(set), { text: 'P-12513', code: true });
+  assert.equal(jobCode({ ...space('Office', undefined, false, true), project: 'P-1' as string | null }), null);
+});
+
 test('project groups', () => {
   const c = space('P12513 Piping', undefined, false);
   assert.equal(spaceKind(c), 'project');

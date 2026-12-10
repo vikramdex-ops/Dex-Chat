@@ -16,7 +16,9 @@ import { LoungeSection } from '../lounges/Lounges.tsx';
 import { RefDropRow } from './refs.tsx';
 import { useProgressive } from '../progressive.ts';
 import { jobCode, kindLabel, kindTag, meetingSort, spaceKind } from './spaceKind.ts';
+import { DeletedGroupsDialog, useDeletedCount } from './DeletedGroups.tsx';
 import type { SpaceKind } from './spaceKind.ts';
+import { GuestBadge } from './SpaceGuests.tsx';
 
 export type Chip = 'all' | 'people' | 'spaces' | 'projects';
 export const CHIPS: Array<{ id: Chip; label: string; icon: IconName }> = [
@@ -158,6 +160,9 @@ export function Switchboard({ chip, setChip, users, meId, folded, setFolded, onN
   const query = useDeferredValue(filter);
   const clock = useTimeFormat();
   const [showArchived, setShowArchived] = useState(false);
+  // groups that were deleted and that I may still open to read (the ones I was in; all of them for an administrator)
+  const [showDeleted, setShowDeleted] = useState(false);
+  const deletedCount = useDeletedCount(`${conversations.size}|${showDeleted}`);
   // how the list is ordered and narrowed (kept per device)
   const [sort, setSort] = useState<Sort>(() => { try { return (localStorage.getItem('dex-sb-sort') as Sort | null) ?? 'recent'; } catch { return 'recent'; } });
   const [only, setOnly] = useState<'all' | 'unread'>('all');
@@ -321,6 +326,12 @@ export function Switchboard({ chip, setChip, users, meId, folded, setFolded, onN
             {showArchived && archived.map(row)}
           </div>
         )}
+        {deletedCount > 0 && !folded && (
+          <div className="sb-group">
+            <button className="sb-group-title label link" onClick={() => setShowDeleted(true)}>Deleted groups · {deletedCount}</button>
+          </div>
+        )}
+        {showDeleted && <DeletedGroupsDialog users={users} isAdmin={['owner', 'admin'].includes(users.get(meId)?.role ?? '')} onClose={() => setShowDeleted(false)} />}
       </div>
       {menu && conversations.get(menu.id) && <ConvMenu c={conversations.get(menu.id)!} anchor={menu.anchor} drawers={myDrawers} onClose={() => setMenu(null)} />}
     </aside>
@@ -388,6 +399,7 @@ const SbRow = memo(function SbRow({ c, users, meId, state, folded, onMenu, menuO
           <span className="sb-main">
             <span className="sb-title">
               <span className="sb-name" translate="no">{title}</span>
+              {c.kind === 'direct' && c.members.length === 2 && <GuestBadge user={users.get(c.members.find((m) => m !== meId) ?? '')} />}
               {tag && <span className={`tag kind-tag mono${tag.code ? ' code' : ''}`} translate={tag.code ? 'no' : undefined}>{tag.text}</span>}
               {kind && <span className="visually-hidden">{', '}{kind}</span>}
               {bot &&<span className="tag bot-tag" title="A bot, not a person: its answers are automatic">BOT</span>}

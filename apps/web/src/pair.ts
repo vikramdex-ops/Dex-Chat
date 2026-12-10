@@ -30,14 +30,14 @@ export function openFromHash(hash: string): string | null {
  * What to connect to for a pairing ("DXP1-") or setup ("DXC1-") code: always the gateway, never
  * the office addresses in it. Throws a message for the person when the code cannot be used here.
  */
-export function webTarget(code: string): { target: HubTarget; pairToken: string | null; kind: 'pair' | 'setup' } {
+export function webTarget(code: string): { target: HubTarget; pairToken: string | null; kind: 'pair' | 'setup'; invite: string | null } {
   const p = parsePairCode(code);
   if (p) {
     if (!p.url) throw new Error(NO_GATEWAY);
-    return { target: { host: '', port: 0, hubId: p.hubId, name: p.name, fp: p.fp, remote: { url: p.url, hubId: p.hubId } }, pairToken: p.token, kind: 'pair' };
+    return { target: { host: '', port: 0, hubId: p.hubId, name: p.name, fp: p.fp, remote: { url: p.url, hubId: p.hubId } }, pairToken: p.token, kind: 'pair', invite: null };
   }
   const s = parseSetupCode(code);
-  if (s) return { target: { host: '', port: 0, hubId: s.hubId, name: s.name, fp: s.fp, remote: { url: s.url, hubId: s.hubId } }, pairToken: null, kind: 'setup' };
+  if (s) return { target: { host: '', port: 0, hubId: s.hubId, name: s.name, fp: s.fp, remote: { url: s.url, hubId: s.hubId } }, pairToken: null, kind: 'setup', invite: s.invite ?? null };
   if (/DXP1-/.test(code)) throw new Error('That pairing code is not complete. Copy all of it, starting with DXP1-.');
   throw new Error('That setup code is not complete. Copy all of it, starting with DXC1-.');
 }

@@ -432,9 +432,11 @@ class WebApp {
         this.config.displayName = name || null;
         this.account = { ...this.account, displayName: name || this.account.username };
         const code = req.pairCode ?? req.setupCode;
-        if (!code) throw new Error('An iPhone joins with a code from your PC: Preferences → Your devices → Add my phone.');
-        const { target, pairToken } = webTarget(code);
+        if (!code) throw new Error('Join with a code: from your PC (Preferences → Your devices → Add my phone), or, for a guest, the code from your invite.');
+        const { target, pairToken, invite } = webTarget(code);
         this.session.setPair(pairToken ?? '');
+        // a guest invite, typed or carried in the setup code, approves this browser at once as a guest
+        this.session.setInvite(req.invite?.trim().toUpperCase() || invite || '');
         this.config.hub = target;
         this.pending = null;
         await this.save();
@@ -558,7 +560,8 @@ class WebApp {
       if (this.pending && !this.config.hub) this.deliverLink(`dexconnect://pair?code=${encodeURIComponent(this.pending)}`);
       this.push();
     },
-    continued: () => { if (!this.continued) { try { this.continued = sessionStorage.getItem('dex-continue') === '1'; } catch { /* private mode */ } } return this.continued; },
+    // a computer's browser has no Home Screen to add the app to: it goes straight on
+    continued: () => { if (this.device === 'other') return true; if (!this.continued) { try { this.continued = sessionStorage.getItem('dex-continue') === '1'; } catch { /* private mode */ } } return this.continued; },
     pushState: () => this.pushState(),
     enablePush: () => this.enablePush(),
     disablePush: () => this.disablePush(),

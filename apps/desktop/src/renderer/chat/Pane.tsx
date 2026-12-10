@@ -45,7 +45,8 @@ import { Dialog } from '../ui.tsx';
 import { formatTime, timeOpts, useTimeFormat } from '../time.ts';
 import { AutoMarks, KeepMenu, MsgFlags, PIN_FOR, StartSpaceDialog, StickerSheet, namedPeople, openWithQuote, pinEnd, runAction, useActions } from './wire.tsx';
 import { useMsgLayout } from './prefs.ts';
-import { InviteGuestDialog, canInviteGuest } from './SpaceGuests.tsx';
+import { GuestBadge, offersGuestInvite, useInviteRights } from './SpaceGuests.tsx';
+import { GroupDetailsDialog, RoleChip } from './GroupDetails.tsx';
 import { LinkCards } from './linkcards.tsx';
 import { DecisionBuilder, DecisionCard } from './decisions.tsx';
 import { ActionDialog, ActionPreview, ApStrip, actionWords, logAction, ownerPool, ownerText, useActionDraft } from '../meet/actions.tsx';
@@ -177,6 +178,7 @@ export function Pane({ convId, users, meId, isAdmin, online, live, onBack, sessi
   /** "Sheet 2 of 3" when Panes lie side by side. */
   sheetNo?: { n: number; of: number };
 }) {
+  useInviteRights();
   const conv = useChat((s) => s.conversations.get(convId));
   const [side, setSide] = useState<Side>(null);
   const [viewer, setViewer] = useState<{ file: FileInfo; all: FileInfo[] } | null>(null);
@@ -198,6 +200,13 @@ export function Pane({ convId, users, meId, isAdmin, online, live, onBack, sessi
   const [dragging, setDragging] = useState(false);
   const [planning, setPlanning] = useState(false);
   const [headMenu, setHeadMenu] = useState(false);
+  // Group details (the "..." menu, the People sheet): open, or open straight on Invite a guest
+  const [details, setDetails] = useState<null | 'details' | 'invite'>(null);
+  useEffect(() => {
+    const on = (e: Event) => { const d = (e as CustomEvent).detail as { convId: string; invite?: boolean }; if (d.convId === convId) setDetails(d.invite ? 'invite' : 'details'); };
+    window.addEventListener('dex-group-details', on);
+    return () => window.removeEventListener('dex-group-details', on);
+  }, [convId]);
   const moreBtn = useRef<HTMLButtonElement>(null);
   const [board, setBoard] = useState<Board | null>(null);
   const [e2e, setE2e] = useState<{ encrypted: boolean; code: string | null; missing: string[]; required?: boolean } | null>(null);
@@ -340,7 +349,7 @@ export function Pane({ convId, users, meId, isAdmin, online, live, onBack, sessi
           {onBack && <button className="icon-btn only-narrow" onClick={onBack} aria-label="Back to the Switchboard"><Icon name="back" size={18} /></button>}
           <ConvTile c={conv} users={users} meId={meId} />
           <div className="pane-title">
-            <h2 translate="no" title={title}><span className="pane-name">{title}</span>{conv.private && conv.kind === 'space' && <Icon name="lock" size={14} />}</h2>
+            <h2 translate="no" title={title}><span className="pane-name">{title}</span>{conv.private && conv.kind === 'space' && <Icon name="lock" size={14} />}{one && <GuestBadge user={one} />}</h2>
             <p className="faint">
               {botHead?.subtitle}
               {!botHead && e2e && conv.kind === 'direct' && (
@@ -368,9 +377,11 @@ export function Pane({ convId, users, meId, isAdmin, online, live, onBack, sessi
             <Popover anchor={moreBtn.current} onClose={() => setHeadMenu(false)} className="menu head-menu">
               {canPlan && <button role="menuitem" onClick={() => { setHeadMenu(false); setPlanning(true); }}><Icon name="calendar" size={16} />Plan a meeting</button>}
               {live && session?.me.role !== 'guest' && <button role="menuitem" onClick={() => { setHeadMenu(false); window.dispatchEvent(new CustomEvent('dex-add-tool', { detail: conv.id })); }}><Icon name="grid" size={16} />Add a tool…</button>}
+              {conv.kind === 'space' && <button role="menuitem" onClick={() => { setHeadMenu(false); setDetails('details'); }}><Icon name="people" size={16} />{spaceKind(conv) === 'meeting' ? 'Chat details…' : 'Group details…'}</button>}
+              {offersGuestInvite(conv, session?.me ?? users.get(meId)) && <button role="menuitem" onClick={() => { setHeadMenu(false); setDetails('invite'); }}><Icon name="globe" size={16} />Invite a guest…</button>}
               <button role="menuitem" onClick={() => { setHeadMenu(false); window.dispatchEvent(new CustomEvent('dex-search', { detail: conv.id })); }}><Icon name="search" size={16} />Search this conversation</button>
               <button role="menuitem" onClick={() => { setHeadMenu(false); setDatePick(true); }}><Icon name="history" size={16} />Jump to a date…</button>
-              <button role="menuitem" onClick={() => { setHeadMenu(false); window.dispatchEvent(new CustomEvent('dex-automations', { detail: conv.id })); }}><Icon name="repeat" size={16} />Automations…</button>
+              {session?.me.role !== 'guest' && <button role="menuitem" onClick={() => { setHeadMenu(false); window.dispatchEvent(new CustomEvent('dex-automations', { detail: conv.id })); }}><Icon name="repeat" size={16} />Automations…</button>}
               {window.dex.popOut && !location.hash.startsWith('#popout=') && <button role="menuitem" className="wide-only" onClick={() => { setHeadMenu(false); firstWeekDid('popout'); void window.dex.popOut!(conv.id, title); }}><Icon name="open" size={16} />Open in a new window</button>}
               {narrow && <>
                 <div className="menu-label label">Sheets</div>
@@ -407,7 +418,7 @@ export function Pane({ convId, users, meId, isAdmin, online, live, onBack, sessi
         {conv.archived && (
           <div className="direct-banner archived-banner" role="status">
             <Icon name="archive" size={15} /><span>This Space is archived: you can read it, but not post.</span>
-            {(isAdmin || conv.createdBy === meId || conv.moderators.includes(meId)) && <button className="btn sm" onClick={() => void window.dex.request('conv.archive', { convId, archived: false }).then(() => toast('Space restored')).catch((e: Error) => toast(e.message, true))}>Restore</button>}
+            {(isAdmin || conv.createdBy === meId) && <button className="btn sm" onClick={() => void window.dex.request('conv.archive', { convId, archived: false }).then(() => toast('Space restored')).catch((e: Error) => toast(e.message, true))}>Restore</button>}
           </div>
         )}
         {conv.kind === 'direct' && others.map((id) => users.get(id)).filter((u) => u?.ooo).map((u) => (
@@ -444,7 +455,7 @@ export function Pane({ convId, users, meId, isAdmin, online, live, onBack, sessi
             ? `Your office requires Direct messages to be end-to-end encrypted. You can write here once ${missingNames(e2e.missing)} updates Dexterity Connect.`
             : `Your office requires Direct messages to be end-to-end encrypted. You can write here once ${missingNames(e2e.missing)} update Dexterity Connect.`}</div>
         ) : conv.postPolicy === 'moderators' && !(isAdmin || conv.createdBy === meId || conv.moderators.includes(meId)) ? (
-          <div className="dock-locked faint"><Icon name="lock" size={14} />Only moderators post here. You can answer a message in its side-track.</div>
+          <div className="dock-locked faint"><Icon name="lock" size={14} />Only the owner and admins post here. You can answer a message in its side-track.</div>
         ) : <Dock convId={convId} parentId={null} ctx={ctx} live={live} direct={direct} placeholder={placeholder} />}
       </section>
       {side?.kind === 'track' && <SideTrack ctx={ctx} parentId={side.parentId} live={live} onClose={() => setSide(null)} />}
@@ -503,6 +514,7 @@ export function Pane({ convId, users, meId, isAdmin, online, live, onBack, sessi
         </Dialog>
       )}
       {planning && session && <EventDialog session={session} conv={conv} onClose={() => setPlanning(false)} />}
+      {details && conv.kind === 'space' && <GroupDetailsDialog c={conv} users={users} meId={meId} isAdmin={isAdmin} online={online} invite={details === 'invite'} onClose={() => setDetails(null)} />}
     </div>
   );
 }
@@ -995,6 +1007,7 @@ const Run = memo(function Run({ ctx, author, mine, msgs, onTrack, activeTrack, s
         <div className="run-head">
           <span className="run-name" style={mine ? undefined : { color: colorFor(author) }} translate={mine || !u ? undefined : 'no'} title={mine ? undefined : u?.displayName}>{mine ? 'You' : u?.displayName ?? guestName ?? 'Former member'}</span>
           {guestName && <span className="tag mono guest-tag">GUEST</span>}
+          {!mine && <GuestBadge user={u} />}
           {u?.role === 'bot' && <><span className="tag bot-tag" title="A bot, not a person: what it says is automatic"><Icon name="bot" size={11} />BOT</span><span className="bot-kind">{author === nibBotId() ? 'Office companion' : isMadeBot(author) ? 'Made by a colleague' : 'Office service'}</span></>}
           <span className="run-time">{clock(msgs[0].createdAt)}</span>
         </div>
@@ -1998,16 +2011,17 @@ function PinsPanel({ ctx, onClose, onJump }: { ctx: Ctx; onClose: () => void; on
 
 function MembersPanel({ ctx, onClose }: { ctx: Ctx; onClose: () => void }) {
   const toast = useToast();
+  useInviteRights();
   const [adding, setAdding] = useState(false);
   const c = ctx.conv;
   const members = c.members.map((id) => ctx.users.get(id)).filter(Boolean) as PublicUser[];
   const candidates = [...ctx.users.values()].filter((u) => !c.members.includes(u.id) && u.role !== 'bot');
   const canModerate = ctx.isAdmin || c.createdBy === ctx.meId || c.moderators.includes(ctx.meId);
   const [spaceName, setSpaceName] = useState<string | null>(null);
-  const policy = usePolicy();
   const meUser = ctx.users.get(ctx.meId);
-  const [inviting, setInviting] = useState(false);
-  const canInvite = canInviteGuest(c, meUser, policy.spaceGuestInvites === true);
+  const canInvite = offersGuestInvite(c, meUser);
+  const mayAdd = meUser?.role !== 'guest' && !c.archived && (canModerate || (c.addPolicy ?? 'everyone') === 'everyone');
+  const openDetails = (invite = false) => window.dispatchEvent(new CustomEvent('dex-group-details', { detail: { convId: c.id, invite } }));
   return (
     <aside className="side-panel" aria-label="People">
       <header className="side-head"><span className="label">People · {members.length}</span><button className="icon-btn" onClick={onClose} aria-label="Close"><Icon name="x" size={16} /></button></header>
@@ -2019,23 +2033,24 @@ function MembersPanel({ ctx, onClose }: { ctx: Ctx; onClose: () => void }) {
               if (ids.length) void window.dex.request('conv.addMembers', { convId: c.id, userIds: ids }).then(() => toast('Added')).catch((e: Error) => toast(e.message, true));
             }} />
           ) : (
-            <div className="row-actions" style={{ marginBottom: 12, justifyContent: 'flex-start' }}>
-              <button className="btn" onClick={() => setAdding(true)}><Icon name="plus" size={15} />Add people</button>
-              {canInvite && <button className="btn ghost" title="A client or consultant, to this Space only" onClick={() => setInviting(true)}><Icon name="globe" size={15} />Invite a guest</button>}
+            <div className="row-actions" style={{ marginBottom: 12, justifyContent: 'flex-start', flexWrap: 'wrap' }}>
+              {mayAdd && <button className="btn" onClick={() => setAdding(true)}><Icon name="plus" size={15} />Add people</button>}
+              {canInvite && <button className="btn" title="A client or consultant from outside the office, to this group only" onClick={() => openDetails(true)}><Icon name="globe" size={15} />Invite a guest</button>}
             </div>
           )
         )}
-        {inviting && meUser && <InviteGuestDialog c={c} me={meUser} onClose={() => setInviting(false)} />}
+        {c.kind === 'space' && (
+          <button className="btn ghost" style={{ marginBottom: 12 }} title="Name, description, roles, guests and admin settings" onClick={() => openDetails()}><Icon name="settings" size={15} />{canModerate ? 'Group details and roles' : 'Group details'}</button>
+        )}
         {members.sort((a, b) => Number(ctx.online.has(b.id)) - Number(ctx.online.has(a.id))).map((u) => (
           <div key={u.id} className="member-row">
             <Avatar user={u} presence={presenceFor(u.id)} size="sm" />
-            <span className="sb-main"><span className="sb-name" translate="no">{u.id === ctx.meId ? `${u.displayName} (you)` : u.displayName}</span><span className="sb-preview">{u.statusText ? `${u.statusEmoji ? `${u.statusEmoji} ` : ''}${u.statusText}` : ctx.online.has(u.id) ? u.title ?? u.account : u.lastSeen ? `Last on ${relativeTime(u.lastSeen)}` : u.title ?? u.account}</span></span>
-            {canModerate && c.kind === 'space' && !c.everyone && u.id !== ctx.meId && (
+            <span className="sb-main"><span className="sb-name"><span translate="no">{u.id === ctx.meId ? `${u.displayName} (you)` : u.displayName}</span> <RoleChip c={c} u={u} /></span><span className="sb-preview">{u.statusText ? `${u.statusEmoji ? `${u.statusEmoji} ` : ''}${u.statusText}` : ctx.online.has(u.id) ? u.title ?? u.account : u.lastSeen ? `Last on ${relativeTime(u.lastSeen)}` : u.title ?? u.account}</span></span>
+            {canModerate && c.kind === 'space' && !c.everyone && u.id !== ctx.meId && (u.id !== c.createdBy || ctx.isAdmin) && (
               <button className="icon-btn" title={`Remove ${u.displayName} from this Space`} onClick={() => void confirmAction({ title: `Remove ${u.displayName} from ${c.name}?`, confirm: 'Remove', danger: true }).then((ok) => { if (ok) void window.dex.request('conv.removeMember', { convId: c.id, userId: u.id }).then(() => toast('Removed')).catch((e: Error) => toast(e.message, true)); })}><Icon name="x" size={14} /></button>
             )}
           </div>
         ))}
-        {c.kind === 'space' && (ctx.isAdmin || c.createdBy === ctx.meId || c.moderators.includes(ctx.meId)) && <SpaceSettings c={c} users={members} />}
         {c.kind === 'direct' && c.members.length > 2 && ctx.users.get(ctx.meId)?.role !== 'guest' && (
           spaceName === null
             ? <button className="btn" style={{ marginTop: 16 }} onClick={() => setSpaceName('')}><Icon name="grid" size={15} />Make it a Space</button>
@@ -2060,28 +2075,6 @@ function MembersPanel({ ctx, onClose }: { ctx: Ctx; onClose: () => void }) {
   );
 }
 
-function SpaceSettings({ c, users }: { c: Conversation; users: PublicUser[] }) {
-  const toast = useToast();
-  const act = (p: Promise<unknown>, ok: string) => void p.then(() => toast(ok)).catch((e: Error) => toast(e.message, true));
-  return (
-    <div className="space-settings">
-      <div className="label">Space settings</div>
-      <label className="check-line"><input type="checkbox" checked={c.postPolicy === 'moderators'} onChange={(e) => act(window.dex.request('conv.settings', { convId: c.id, postPolicy: e.target.checked ? 'moderators' : 'everyone' }), e.target.checked ? 'Only moderators post now' : 'Everyone can post')} />Announcements: only moderators start messages</label>
-      <div className="faint" style={{ fontSize: 12 }}>Moderators can post when announcements are on, pin and remove messages, and change the Space.</div>
-      <div className="mod-list">
-        {users.filter((u) => u.role !== 'bot').map((u) => (
-          <label key={u.id} className="check-line">
-            <input type="checkbox" checked={c.moderators.includes(u.id) || u.id === c.createdBy} disabled={u.id === c.createdBy}
-              onChange={(e) => act(window.dex.request('conv.settings', { convId: c.id, moderators: e.target.checked ? [...c.moderators, u.id] : c.moderators.filter((x) => x !== u.id) }), 'Moderators updated')} />
-            {u.displayName}{u.id === c.createdBy ? ' (created it)' : ''}
-          </label>
-        ))}
-      </div>
-      {!c.everyone && <button className="btn" onClick={() => void confirmAction({ title: `Archive ${c.name}? It becomes read-only for everyone until it is restored.`, confirm: 'Archive this Space' }).then((ok) => { if (ok) void act(window.dex.request('conv.archive', { convId: c.id, archived: true }), 'Space archived'); })}><Icon name="archive" size={15} />Archive this Space</button>}
-    </div>
-  );
-}
-
 export function PeoplePicker({ users, online, onDone, initial = [], cta = 'Add' }: { users: PublicUser[]; online: Set<string>; onDone: (ids: string[]) => void; initial?: string[]; cta?: string }) {
   const [q, setQ] = useState('');
   const [picked, setPicked] = useState<string[]>(initial);
@@ -2096,7 +2089,7 @@ export function PeoplePicker({ users, online, onDone, initial = [], cta = 'Add' 
           <label key={u.id} className={`picker-row${picked.includes(u.id) ? ' on' : ''}`}>
             <input type="checkbox" checked={picked.includes(u.id)} onChange={() => setPicked(picked.includes(u.id) ? picked.filter((x) => x !== u.id) : [...picked, u.id])} />
             <Avatar user={u} presence={presenceFor(u.id)} size="sm" />
-            <span className="sb-main"><span className="sb-name">{u.displayName}</span><span className="sb-preview">{u.title ?? u.account}</span></span>
+            <span className="sb-main"><span className="sb-name">{u.displayName} <GuestBadge user={u} /></span><span className="sb-preview">{u.role === 'guest' ? u.company ?? u.title ?? u.account : u.title ?? u.account}</span></span>
           </label>
         ))}
       </div>
@@ -2125,9 +2118,25 @@ function Notice({ m, users, meId }: { m: Message; users: Map<string, PublicUser>
       </div>
     );
   }
+  const one = s.users.length === 1;
+  const itIsMe = one && s.users[0] === meId;
+  const outside = s.users.length > 0 && s.users.every((id) => users.get(id)?.role === 'guest');
   const text = s.kind === 'joined' ? `${actor} joined` : s.kind === 'left' ? `${actor} left`
-    : s.kind === 'added' ? `${actor} added ${list(s.users)}` : s.kind === 'removed' ? `${actor} removed ${list(s.users)}`
-      : `${actor} renamed the Space to “${s.name ?? ''}”`;
+    : s.kind === 'added' ? (outside ? `${actor} invited ${list(s.users)} as a guest from outside the office` : `${actor} added ${list(s.users)}`)
+      : s.kind === 'removed' ? (s.why === 'guestExpired' ? `${s.name ?? list(s.users)}’s guest access to this conversation ended: its time was up`
+        : s.why === 'guestEnded' ? (s.users[0] === m.authorId ? `${s.name ?? list(s.users)}’s guest access to this conversation ended` : `${actor} ended ${s.name ?? list(s.users)}’s guest access to this conversation`)
+          : `${actor} removed ${list(s.users)}`)
+        : s.kind === 'promoted' ? `${actor} made ${list(s.users)} ${one ? 'an admin' : 'admins'}`
+          : s.kind === 'demoted' ? (itIsMe ? `${actor} made you a member again: you are no longer an admin` : `${actor} made ${list(s.users)} ${one ? 'a member' : 'members'} again: no longer ${one ? 'an admin' : 'admins'}`)
+            : s.kind === 'owner' ? `${list(s.users)} ${itIsMe ? 'are' : 'is'} now the owner of this group`
+              : s.kind === 'deleted' ? `${actor} deleted this group: it was hidden for everyone, and nothing was erased`
+              : s.kind === 'undeleted' ? `${actor} restored this group after it was deleted`
+              : s.kind === 'archived' ? `${actor} archived this group: it is read-only`
+                : s.kind === 'restored' ? `${actor} restored this group`
+                  : s.kind === 'opened' ? `${actor} opened this group: anyone in the office can join`
+                    : s.kind === 'closed' ? `${actor} closed this group: people are added to it`
+                      : s.kind === 'described' ? (s.name ? `${actor} changed the description to “${s.name}”` : `${actor} removed the description`)
+                        : `${actor} renamed the Space to “${s.name ?? ''}”`;
   return <div className="notice-line" data-mid={m.id}><span>{text}</span><span className="mono faint">{clock(m.createdAt)}</span></div>;
 }
 

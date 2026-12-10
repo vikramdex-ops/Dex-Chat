@@ -669,7 +669,7 @@ export class Links {
 
   private convCard(url: string, me: PublicUser, convId: string, names: Map<string, string>): LinkCard {
     if (!ID.test(convId)) return restricted(url);
-    const c = this.db.prepare('SELECT id, kind, name, topic, private, everyone, archived, post_policy FROM conversations WHERE id = ?').get(convId) as { id: string; kind: string; name: string | null; topic: string | null; private: number; everyone: number; archived: number; post_policy: string | null } | undefined;
+    const c = this.db.prepare('SELECT id, kind, name, topic, private, everyone, archived, post_policy FROM conversations WHERE id = ? AND deleted_at IS NULL').get(convId) as { id: string; kind: string; name: string | null; topic: string | null; private: number; everyone: number; archived: number; post_policy: string | null } | undefined;
     if (!c) return restricted(url);
     const member = this.deps.messaging.isMember(c.id, me.id);
     // open Spaces can be seen (and joined) by members of the office; nothing else by outsiders

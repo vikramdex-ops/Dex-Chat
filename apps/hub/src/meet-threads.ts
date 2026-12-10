@@ -199,12 +199,13 @@ export class MeetThreads {
    * A Calendar meeting was saved: its thread follows the invitations. New invitees join it; someone
    * taken off before attending any occurrence leaves it (after attending, they keep it).
    */
-  eventSaved(eventId: string, before: string[] = []): void {
+  eventSaved(eventId: string, before: string[] = [], by: PublicUser | null = null): void {
     const convId = this.ensureEventThread(eventId);
     const ev = this.event(eventId);
     if (!convId || !ev || !this.isOwn(convId)) return;
     const now = new Set([ev.organizer_id, ...this.attendees(ev.id)]);
-    for (const u of now) if (this.active(u) && !this.d.messaging.isMember(convId, u)) this.d.messaging.ensureMember(convId, u);
+    // a guest among the invitees joins the thread only when the person saving may bring a guest there (messaging.ensureMember)
+    for (const u of now) if (this.active(u) && !this.d.messaging.isMember(convId, u)) this.d.messaging.ensureMember(convId, u, by);
     const organiser = this.d.userById(ev.organizer_id);
     for (const u of before) {
       if (now.has(u) || !organiser || !this.d.messaging.isMember(convId, u) || this.attendedThread(convId, u)) continue;
@@ -629,8 +630,9 @@ export class MeetThreads {
       if (!u || u.role === 'bot') throw new ThreadError('That person was not found.');
       if (!this.d.messaging.isMember(convId, u.id)) {
         // the organiser of the meeting's own thread brings the owner in; elsewhere they must be added first
-        if (this.isOwn(convId) && this.organiserOf(convId, prev?.occ_id ?? this.currentOcc(convId)?.id ?? null) === me.id) this.d.messaging.ensureMember(convId, u.id);
-        else throw new ThreadError(`${u.displayName} is not in this conversation. Add them first, or ask the organiser.`);
+        if (this.isOwn(convId) && this.organiserOf(convId, prev?.occ_id ?? this.currentOcc(convId)?.id ?? null) === me.id) {
+          if (!this.d.messaging.ensureMember(convId, u.id, me)) throw new ThreadError(`${u.displayName} is a guest and is not in this conversation. Someone who may invite guests adds them first.`);
+        } else throw new ThreadError(`${u.displayName} is not in this conversation. Add them first, or ask the organiser.`);
       }
       return { ownerId: u.id, ownerName: null };
     }

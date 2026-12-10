@@ -15,29 +15,33 @@ const day = (t: number) => new Date(t).toLocaleDateString('en-GB', { day: 'numer
 
 /** The invitation a Space's maker sends a client: plain text, ready to paste into an email or a chat. */
 export function clientInvitation(o: {
-  guestName: string; inviter: string; office: string; space: string; code: string;
+  guestName: string; inviter: string; office: string; code: string;
+  /** The Space they are invited to; or, for a one-to-one invite, `people`: who they will talk to. */
+  space?: string | null; people?: string[];
   codeExpiresAt: number; days: number;
   /** When the hub also gives a way in from outside the office: a code that carries it, and a browser link. */
-  outside?: { code: string; link: string } | null;
+  outside?: { code: string; link: string | null } | null;
 }): string {
   const first = o.guestName.trim().split(/\s+/)[0] || 'there';
   const steps = o.outside
     ? [
-      `Open this link in a browser to join without installing anything: ${o.outside.link}`,
-      `Or install Dexterity Connect for Windows (${INSTALLER_URL}), choose "I'm a guest with an invite code" and paste this code: ${o.outside.code}`,
+      ...(o.outside.link ? [`Open this link in a browser to join without installing anything: ${o.outside.link}`] : []),
+      `${o.outside.link ? 'Or install' : 'Install'} Dexterity Connect for Windows (${INSTALLER_URL}), choose "Join as a guest or client" and paste this code: ${o.outside.code}`,
     ]
     : [
       `Install Dexterity Connect for Windows: ${INSTALLER_URL}`,
-      `Open it, choose "I'm a guest with an invite code" and paste this code: ${o.code}`,
+      `Open it, choose "Join as a guest or client" and paste this code: ${o.code}`,
     ];
   return [
     `Hello ${first},`,
     '',
-    `${o.inviter} has invited you to the "${o.space}" Space of ${o.office} on Dexterity Connect, where we share messages and meetings on the project.`,
+    o.space
+      ? `${o.inviter} has invited you to the "${o.space}" Space of ${o.office} on Dexterity Connect, where we share messages and meetings on the project.`
+      : `${o.inviter} has invited you to Dexterity Connect at ${o.office}, to exchange messages and meet with ${(o.people ?? []).join(', ') || o.inviter}.`,
     '',
     ...steps.map((s, i) => `${i + 1}. ${s}`),
     '',
     `The code can be used once, until ${day(o.codeExpiresAt)}. Your access then lasts ${o.days} days.`,
-    'You will see this Space and the people in it.',
+    o.space ? 'You will see this Space and the people in it.' : 'You will see only the people named above.',
   ].join('\n');
 }

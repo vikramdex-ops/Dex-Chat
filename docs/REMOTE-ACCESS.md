@@ -76,6 +76,26 @@ The one exception is a calendar feed someone chose to subscribe to through the g
 channel, so the gateway passes that feed on as it is, and it can read the meeting titles, times and
 meeting links in it. On the office network the same feed comes straight from the hub.
 
+## Guests with an invite, from anywhere
+
+When access from outside is on and **New devices may ask to join from outside** is on, a guest
+invite (**Control room → Guests**) comes with two more things to send besides the short
+`DEX-XXXXX-XXXXX` code:
+
+- **The browser link**, `<gateway>/app/#DXC1-…`. It opens the web app in any browser, on a phone
+  or a computer, with nothing to install. A computer's browser goes straight to the join screen
+  (there is no Home Screen to add the app to).
+- **The code for the app**, `DXC1-…`: a setup code that also carries the invite. It is pasted on
+  the app's welcome screen (Windows, macOS, Android), or into the guest invite box, which switches
+  to it.
+
+Either way the guest gives their name and is approved at once as a guest: only the Spaces the
+invite names, the same expiry, uses and audit entries as the short code. The setup code carries the
+gateway's address, the hub's ID and its certificate fingerprint, so the guest's device checks it
+is talking to this office's hub; everything stays end-to-end encrypted, as for staff outside the
+office. Without a way in from outside, the invite has only the short code, which works on the
+office network.
+
 ## Guests in meetings (browser, no install)
 
 A meeting's hosts can give people outside the office a **guest link**, for example

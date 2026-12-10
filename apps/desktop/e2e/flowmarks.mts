@@ -35,6 +35,11 @@ try {
   const logOf = async (file: string) => page.evaluate(async ({ id, file }) => { const w = (window as any).dex; const [f] = await w.request('flow.list', { convId: id }); return (await w.request('flow.runs', { id: f.id })).find((r: any) => r.event.includes(file)).steps.map((s: any) => s.note).join(' '); }, { id: conv.id, file });
   assert.match((await good.locator('.auto-run').getAttribute('title'))!, /^Automation “.+” \(A-01\)\nOpen its run log/);
   assert.match(await logOf('DDS-JR-GA-101.pdf'), /title “GENERAL ARRANGEMENT”, revision C, number DDS-JR-GA-101/);
+  // given a project number the Space is a project group: the marks stay, and the next run shows there too
+  await page.evaluate((id) => (window as any).dex.request('conv.update', { convId: id, project: 'P-12513' }), conv.id);
+  await sleep(800);
+  assert.equal((await page.evaluate(async (id) => (await (window as any).dex.request('conv.list')).find((c: any) => c.id === id)?.project, conv.id)), 'P-12513');
+  assert.equal((await good.locator('.auto-run').textContent())!.trim(), 'Title block read · Tagged #review');
   // a scan: tagged, and marked as having found nothing
   const scan = await post('P12513-scan.pdf', buildPdf({ pages: [{ content: 'q 500 0 0 700 0 0 cm /Im0 Do Q' }] }));
   assert.equal(await scan.locator('.auto-tag').innerText(), '#review');

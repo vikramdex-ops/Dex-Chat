@@ -14,6 +14,7 @@ interface UserRow {
   department_id?: string | null; manager_id?: string | null; phone?: string | null; extension?: string | null; location?: string | null; seat_id?: string | null;
   email?: string | null; employee_id?: string | null; joined_on?: string | null; birthday?: string | null; fields?: string | null;
   left_at?: number | null;
+  guest_kind?: string | null; guest_company?: string | null; guest_inviter?: number | null;
 }
 interface DeviceRow {
   id: string; user_id: string; public_key: string; hostname: string; status: DeviceStatus;
@@ -131,6 +132,8 @@ export const toPublicUser = (r: UserRow): PublicUser => ({
   lastSeen: r.availability === 'invisible' ? null : r.last_seen_at ?? null,
   statusEmoji: r.status_emoji ?? null,
   readReceipts: r.receipts !== 0,
+  ...(r.guest_inviter && r.role !== 'guest' && r.role !== 'bot' ? { guestInviter: true } : {}),
+  ...(r.role === 'guest' ? { guestKind: r.guest_kind === 'client' ? 'client' as const : 'guest' as const, company: r.guest_company ?? null } : {}),
   profile: {
     departmentId: r.department_id ?? null, managerId: r.manager_id ?? null, phone: r.phone ?? null, extension: r.extension ?? null,
     location: r.location ?? null, email: r.email ?? null, employeeId: r.employee_id ?? null, joinedOn: r.joined_on ?? null,
@@ -192,7 +195,7 @@ export class Store {
     try { this.db.exec(`ALTER TABLE users ADD COLUMN availability TEXT NOT NULL DEFAULT 'available'`); } catch { /* already there */ }
     try { this.db.exec('ALTER TABLE profiles ADD COLUMN seat_id TEXT'); } catch { /* already there */ }
     for (const col of ['enc_key TEXT', 'enc_sig TEXT']) { try { this.db.exec(`ALTER TABLE devices ADD COLUMN ${col}`); } catch { /* already there */ } }
-    for (const col of ['availability_until INTEGER', 'ooo TEXT', 'receipts INTEGER NOT NULL DEFAULT 1', 'status_emoji TEXT']) { try { this.db.exec(`ALTER TABLE users ADD COLUMN ${col}`); } catch { /* already there */ } }
+    for (const col of ['availability_until INTEGER', 'ooo TEXT', 'receipts INTEGER NOT NULL DEFAULT 1', 'status_emoji TEXT', 'guest_kind TEXT', 'guest_company TEXT', 'guest_inviter INTEGER']) { try { this.db.exec(`ALTER TABLE users ADD COLUMN ${col}`); } catch { /* already there */ } }
     // a count of changes to people, their profiles and devices (whatever part of the hub makes
     // them), so the people list is read again only after one (see activeUsers)
     this.db.exec('CREATE TEMP TABLE IF NOT EXISTS people_rev (n INTEGER NOT NULL); INSERT INTO people_rev (n) SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM people_rev);');
@@ -248,6 +251,16 @@ export class Store {
     this.db.prepare('INSERT INTO users (id, account, display_name, role, title, created_at) VALUES (?, ?, ?, ?, ?, ?)')
       .run(id, account, pre?.display_name || displayName, role, pre?.title ?? null, Date.now());
     return this.userById(id)!;
+  }
+
+  /** A guest's badge and company, from the invite they used. */
+  /** "May invite guests", ticked for a person by an administrator (Control room ▸ People & roles). */
+  setGuestInviter(id: string, on: boolean): void {
+    this.db.prepare('UPDATE users SET guest_inviter = ? WHERE id = ?').run(on ? 1 : null, id);
+  }
+
+  setGuestDetails(id: string, kind: 'guest' | 'client', company: string | null): void {
+    this.db.prepare('UPDATE users SET guest_kind = ?, guest_company = ? WHERE id = ?').run(kind, company, id);
   }
 
   /** Timed availability and out of office (kept apart from updateUser's simple fields). */

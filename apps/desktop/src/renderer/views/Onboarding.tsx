@@ -113,11 +113,13 @@ function Welcome({ state }: { state: AppState }) {
 
   if (mode === 'pair') {
     return (
-      <form className="stack-v" onSubmit={(e) => { e.preventDefault(); if (pair && !noWay) void join({ pairCode: code, displayName: '' }); else if (legacy && name.trim()) void join({ setupCode: code, displayName: name }); }}>
+      <form className="stack-v" onSubmit={(e) => { e.preventDefault(); if (pair && !noWay) void join({ pairCode: code, displayName: '' }); else if (legacy && name.trim()) void join({ setupCode: code, displayName: name, ...(legacy.invite ? { invite: legacy.invite } : {}) }); }}>
         <div>
           <img className="mark" src={logo} alt="" />
-          <h1>Pair this {deviceWord}</h1>
-          <p className="lede">Use Dexterity Connect here as yourself, at home or on mobile data. Your PC at the office makes the code: <b>Preferences → Your devices → Add my {deviceWord}</b>.</p>
+          <h1>{legacy?.invite ? 'Join as a guest' : `Pair this ${deviceWord}`}</h1>
+          <p className="lede">{legacy?.invite
+            ? <>Your invite brings you into the Spaces you were invited to, from any network. Enter your name as people there will see it.</>
+            : <>Use Dexterity Connect here as yourself, at home or on mobile data. Your PC at the office makes the code: <b>Preferences → Your devices → Add my {deviceWord}</b>. A guest from outside pastes the code from their invite.</>}</p>
         </div>
         {isWeb && <PasteCode onCode={(t) => { if (!take(t, 'paste')) setError('That is not a Dexterity Connect pairing code. Copy all of it, starting with DXP1-.'); }} />}
         {isPhone && (
@@ -133,6 +135,7 @@ function Welcome({ state }: { state: AppState }) {
           <span className="faint" style={{ fontSize: 12 }}>
             {noWay ? <span className="danger-text">Your office has not set up access from outside yet, and an iPhone can only join that way. Ask your administrator to turn it on (Control room ▸ Outside the office), then make a new code on your PC.</span>
               : pair ? <>{found === 'clipboard' ? 'Found on your clipboard. ' : ''}Adds this {deviceWord} to your account on <b>{pair.name ?? 'your office hub'}</b>. No approval needed.</>
+              : legacy?.invite ? <>A guest invite to <b>{legacy.name ?? 'the office'}</b>: you join straight away and see only the Spaces it is for.</>
               : legacy ? <>An older setup code: an administrator approves this {deviceWord} before it can be used.</>
               : code ? 'That is not a complete code. Copy all of it, starting with DXP1-.' : 'The code works once and lasts 24 hours.'}
           </span>
@@ -146,7 +149,7 @@ function Welcome({ state }: { state: AppState }) {
         {error && <div className="error-box">{error}</div>}
         <BackToOffices state={state} />
         <button className="btn primary lg" type="submit" disabled={busy || noWay || !(pair || (legacy && name.trim()))} title={busy || pair ? undefined : legacy ? 'Enter your name first' : 'Paste the whole code first'}>
-          {busy ? <span className="spinner" /> : null}{legacy ? 'Request access' : `Pair this ${deviceWord}`}
+          {busy ? <span className="spinner" /> : null}{legacy?.invite ? 'Join as a guest' : legacy ? 'Request access' : `Pair this ${deviceWord}`}
         </button>
         {!isPhone && <div className="faint" style={{ fontSize: 13 }}><button type="button" className="link" onClick={() => setScanning(true)}>Scan the QR code with this laptop's camera</button></div>}
         {isWeb ? (
@@ -241,12 +244,12 @@ function Welcome({ state }: { state: AppState }) {
       {guest ? (
         <div className="field">
           <label htmlFor="invite">Guest invite code</label>
-          <input id="invite" className="input mono" placeholder="DEX-XXXXX-XXXXX" value={invite} maxLength={20} autoCapitalize="characters" autoCorrect="off" onChange={(e) => setInvite(e.target.value.toUpperCase())} />
+          <input id="invite" className="input mono" placeholder="DEX-XXXXX-XXXXX" value={invite} autoCapitalize="characters" autoCorrect="off" onChange={(e) => { if (!take(e.target.value, 'paste')) setInvite(e.target.value.toUpperCase().slice(0, 20)); }} />
           <span className="faint" style={{ fontSize: 12 }}>From the Dexterity colleague who invited you. You will see only the Spaces it is for.</span>
         </div>
       ) : (
         <div className="faint" style={{ fontSize: 13 }}>
-          <button type="button" className="link" onClick={() => setGuest(true)}>I'm a guest with an invite code</button>
+          <button type="button" className="link" onClick={() => setGuest(true)}>Join as a guest or client, with an invite code</button>
           {' · '}
           <button type="button" className="link" onClick={() => { setMode('pair'); setError(null); }}>I have a pairing code</button>
         </div>
@@ -258,7 +261,7 @@ function Welcome({ state }: { state: AppState }) {
       <button className="btn primary lg" type="submit" disabled={!canOffice || (guest && !/^DEX-?[A-Z2-9]{5}-?[A-Z2-9]{5}$/.test(invite.trim()))}
         title={busy ? undefined : !name.trim() ? 'Enter your name first' : manual && !address.trim() ? 'Enter the hub address first' : !manual && !selected ? 'Choose the office hub first' : guest && !/^DEX-?[A-Z2-9]{5}-?[A-Z2-9]{5}$/.test(invite.trim()) ? 'Enter the whole invite code first' : undefined}>
         {busy ? <span className="spinner" /> : null}
-        {guest ? 'Join as a guest' : 'Request access'}
+        {guest ? 'Join as a guest or client' : 'Request access'}
       </button>
     </form>
   );

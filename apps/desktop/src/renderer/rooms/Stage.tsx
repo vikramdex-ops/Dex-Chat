@@ -88,13 +88,15 @@ function Reactions({ deviceId }: { deviceId: string }) {
 interface TileProps {
   deviceId: string; userId: string; name: string; me: boolean; muted: boolean; camera: boolean; zone: string;
   hand: number; spotlit: boolean; pinned: boolean; onMenu: MenuOpen | null; className?: string;
+  /** Someone from outside the office: the badge beside their name. */
+  outside?: 'guest' | 'client';
   /** This seat is on hold: kept, not connected. */
   held?: boolean;
   /** The background this person chose: drawn on the tile while their camera is off. */
   backdrop?: string;
 }
 
-const Tile = memo(function Tile({ deviceId, userId, name, me, muted, camera, zone, hand, spotlit, pinned, onMenu, className, held, backdrop }: TileProps) {
+const Tile = memo(function Tile({ deviceId, userId, name, me, muted, camera, zone, hand, spotlit, pinned, onMenu, className, held, backdrop, outside }: TileProps) {
   const stream = useCall((s) => (me ? s.local : s.peers.get(deviceId)?.streams[0] ?? null));
   // a camera turned on mid-call adds a track to the same stream: follow the track count too
   const tracks = useCall((s) => (me ? s.local : s.peers.get(deviceId)?.streams[0])?.getVideoTracks().length ?? 0);
@@ -112,7 +114,7 @@ const Tile = memo(function Tile({ deviceId, userId, name, me, muted, camera, zon
       <div className="room-face">
         {hasVideo ? <Video stream={stream!} muted mirror={me} /> : <Avatar user={{ id: userId, displayName: name }} size="lg" />}
       </div>
-      <span className="room-cap"><b>{zone}</b><span>{me ? 'YOU' : capName(name)}</span>{muted && <Icon name="mic-off" size={12} />}{held && <em className="room-hold-cell" aria-hidden="true">ON HOLD</em>}</span>
+      <span className="room-cap"><b>{zone}</b><span>{me ? 'YOU' : capName(name)}</span>{outside && <span className={`guest-badge${outside === 'client' ? ' client' : ''}`} title={outside === 'client' ? 'A client, from outside the office' : 'A guest, from outside the office'}>{outside === 'client' ? 'CLIENT' : 'GUEST'}</span>}{muted && <Icon name="mic-off" size={12} />}{held && <em className="room-hold-cell" aria-hidden="true">ON HOLD</em>}</span>
       {(hand > 0 || spotlit || pinned) && (
         <span className="room-tags">
           {hand > 0 && <span className="room-hand" title={hand === 1 ? 'Hand raised, first in line' : `Hand raised, number ${hand} in line`}><Glyph name="hand" size={13} />{hand}</span>}
@@ -331,6 +333,7 @@ function RoomSheet({ users: officeUsers, title, onOpenConversation, meDevice, me
   const background = useCall((s) => s.background);
   const tileFor = (s: Seat, className?: string) => (
     <Tile key={s.deviceId} deviceId={s.deviceId} userId={s.userId} name={nameOf(s.userId)} me={s.me} zone={zones.get(s.deviceId) ?? '··'}
+      outside={users.get(s.userId)?.role === 'guest' ? (users.get(s.userId)?.guestKind === 'client' ? 'client' : 'guest') : undefined}
       muted={s.me ? muted : !!s.p?.muted} camera={s.me ? camera : !!s.p?.camera} hand={handOrder.get(s.deviceId) ?? 0}
       spotlit={spotlight === s.deviceId} pinned={pinned === s.deviceId} onMenu={openMenu} className={className} held={!s.me && !!s.p?.held}
       backdrop={s.me ? backdropOf(background) : s.p?.backdrop} />

@@ -72,7 +72,7 @@ CREATE TABLE IF NOT EXISTS flow_tags (
 
 interface FlowRow { id: string; conv_id: string | null; owner_id: string; name: string; enabled: number; version: number; graph: string; created_at: number; updated_at: number; updated_by: string }
 interface RunRow { id: string; flow_id: string; at: number; outcome: FlowResult; error: string | null; event: string; message_id: string | null; conv_id: string | null; steps: string }
-interface ConvInfo { id: string; kind: 'space' | 'direct'; name: string | null; created_by: string; archived: number }
+interface ConvInfo { id: string; kind: 'space' | 'direct'; name: string | null; created_by: string; archived: number; deleted_at: number | null }
 
 /** Everything an event offers the rule: who, where, which message and files, and the variables so far. */
 interface Ctx {
@@ -232,7 +232,7 @@ export class Flows {
 
   // ------------------------------------------------------------ lookups
   private conv(id: string): ConvInfo | null {
-    return (this.db.prepare('SELECT id, kind, name, created_by, archived FROM conversations WHERE id = ?').get(id) as ConvInfo | undefined) ?? null;
+    return (this.db.prepare('SELECT id, kind, name, created_by, archived, deleted_at FROM conversations WHERE id = ?').get(id) as ConvInfo | undefined) ?? null;
   }
 
   private convName(c: ConvInfo): string { return c.kind === 'space' ? c.name ?? 'Space' : 'a Direct conversation'; }
@@ -287,13 +287,15 @@ export class Flows {
   }
 
   private canView(row: Pick<FlowRow, 'conv_id'>, me: PublicUser): boolean {
+    // a guest or a client sees the mark on a message, never the rule or its run log (who was told, other Spaces, a webhook's address)
+    if (me.role === 'guest') return false;
     if (row.conv_id === null) return isAdminRole(me.role);
     return this.isMember(row.conv_id, me.id) || isAdminRole(me.role);
   }
 
   /** Who hears about changes to a rule: the conversation's members, or administrators. */
   private audience(convId: string | null): string[] {
-    if (convId) return this.d.messaging.members(convId);
+    if (convId) { const guests = new Set(this.d.store.activeUsers().filter((u) => u.role === 'guest').map((u) => u.id)); return this.d.messaging.members(convId).filter((u) => !guests.has(u)); }
     return this.d.store.activeUsers().filter((u) => isAdminRole(u.role)).map((u) => u.id);
   }
 
@@ -336,7 +338,8 @@ export class Flows {
       const actorId = e.kind === 'message.new' ? e.authorId : e.userId;
       if (actorId === this.botId || actorId === this.d.system.id) return;
       const conv = this.conv(e.convId);
-      if (!conv) return;
+      // a deleted Space's rules stay as they are and do not run; restoring it brings them back, on or off as they were
+      if (!conv || conv.deleted_at) return;
       const kinds = e.kind === 'message.new' ? ['file.added', 'message.matched', 'message.mentioned'] : [e.kind];
       // office-wide rules watch Spaces only: Direct conversations are private
       const rows = this.db.prepare(`SELECT * FROM flows WHERE enabled = 1 AND (conv_id = ? ${conv.kind === 'space' ? 'OR conv_id IS NULL' : ''})`).all(conv.id) as unknown as FlowRow[];
@@ -639,6 +642,7 @@ export class Flows {
         const target = this.conv(a.convId ?? ctx.conv.id);
         if (!target) throw new FlowError('The conversation to post in no longer exists.');
         if (target.kind !== 'space') throw new FlowError('Automations post only in Spaces.');
+        if (target.deleted_at) throw new FlowError(`${target.name ?? 'That Space'} was deleted.`);
         if (target.archived) throw new FlowError(`${target.name ?? 'That Space'} is archived.`);
         if (!this.isMember(target.id, r.owner_id)) throw new FlowError(`The rule's owner is not in ${target.name ?? 'that Space'} any more.`);
         const body = text(a.text);
@@ -815,6 +819,7 @@ export class Flows {
         if (typeof d.convId === 'string') {
           const c = this.conv(d.convId);
           if (!c || (!this.isMember(c.id, me.id))) throw new FlowError('Conversation not found.');
+          if (me.role === 'guest') return [] satisfies Ops['flow.list']['res'];
           rows = this.db.prepare('SELECT * FROM flows WHERE conv_id = ? ORDER BY created_at').all(c.id) as unknown as FlowRow[];
         } else {
           if (!isAdminRole(me.role)) throw new FlowError('Only administrators can see office-wide automations.');
@@ -933,6 +938,7 @@ export class Flows {
     const graph = validateGraph(d.graph);
     const convId = typeof d.convId === 'string' ? d.convId : null;
     const sample = (d.sample && typeof d.sample === 'object' ? d.sample : {}) as FlowSample;
+    if (me.role === 'guest') throw new FlowError('Guests cannot test automations.');
     if (convId) {
       if (!this.conv(convId) || !this.isMember(convId, me.id)) throw new FlowError('Conversation not found.');
     } else if (!isAdminRole(me.role)) throw new FlowError('Only administrators can test office-wide automations.');
@@ -951,7 +957,7 @@ export class Flows {
       const actorId = e.kind === 'message.new' ? e.authorId : e.userId;
       ctx = this.makeContext(e, conv, m, this.user(m.authorId), this.user(actorId), true, false);
     } else {
-      const conv = convId ? this.conv(convId)! : { id: '', kind: 'space' as const, name: 'a Space', created_by: me.id, archived: 0 };
+      const conv = convId ? this.conv(convId)! : { id: '', kind: 'space' as const, name: 'a Space', created_by: me.id, archived: 0, deleted_at: null };
       const author = (typeof sample.authorId === 'string' ? this.user(sample.authorId) : null) ?? me;
       const name = typeof sample.fileName === 'string' ? sample.fileName.trim().slice(0, 180) : '';
       const now = this.now();
