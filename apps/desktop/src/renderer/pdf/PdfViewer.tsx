@@ -8,6 +8,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { CSSProperties, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon, Popover, useToast } from '../ui.tsx';
+import type { Raster } from './raster.ts';
 import { PdfEngine } from './engine.ts';
 import type { PageInfo } from './engine.ts';
 import { describeFailure, loadPdfjs, openPdf } from './pdfjs.ts';
@@ -138,18 +139,21 @@ export default function PdfViewer({ name, size, load, onDownload, onOpenExternal
     let alive = true;
     let eng: PdfEngine | null = null;
     let gaveUp = false;
+    let raster: Promise<Raster | null> = Promise.resolve(null);
     setStatus({ kind: 'loading' });
     (async () => {
       try {
         bytes.current ??= await load();
+        // PDFium's workers start on the file while PDF.js opens it
+        raster = import('./raster.ts').then((m) => m.Raster.open(bytes.current!)).catch(() => null);
         const lib = await loadPdfjs();
         const { doc } = await openPdf(bytes.current, (wrong) => new Promise<string | null>((resolve) => {
           if (!alive) { resolve(null); return; }
           answer.current = (pw) => { answer.current = null; if (pw === null) gaveUp = true; resolve(pw); };
           setStatus({ kind: 'password', wrong });
         }));
-        if (!alive) { void doc.loadingTask.destroy(); return; }
-        eng = new PdfEngine(lib, doc);
+        if (!alive) { void doc.loadingTask.destroy(); void raster.then((r) => r?.destroy()); return; }
+        eng = new PdfEngine(lib, doc, raster);
         if (first) eng.seedPreview(0, first.url);
         const page1 = await eng.loadInfo(0);
         if (!alive) { eng.destroy(); return; }
@@ -526,7 +530,7 @@ export default function PdfViewer({ name, size, load, onDownload, onOpenExternal
       </header>
 
       <div className="pdfv-body">
-        {ready && strip && <PageStrip engine={engine!} count={count} current={cur} rotation={rotation} hits={find.open ? hitCounts : undefined} onPick={(i) => { goTo(i); if (phoneWidth()) setStrip(false); }} />}
+        {ready && strip && <PageStrip engine={engine!} count={count} current={cur} rotation={rotation} hits={find.open ? hitCounts : undefined} hitPage={find.open && hit ? hit.page : -1} onPick={(i) => { goTo(i); if (phoneWidth()) setStrip(false); }} />}
         <div ref={stage} className="pdfv-stage" tabIndex={0} aria-label="Pages"
           onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={endDrag} onPointerCancel={endDrag}
           onDoubleClick={(e) => { if (tool === 'hand' && stage.current) { const r = stage.current.getBoundingClientRect(); zoomTo(zoom < 1.5 ? Math.max(2, zoom * 2) : zoom / 2, { vx: e.clientX - r.left, vy: e.clientY - r.top }); } }}>
@@ -546,8 +550,9 @@ export default function PdfViewer({ name, size, load, onDownload, onOpenExternal
             <input ref={findInput} className="input" aria-label="Find in this PDF" placeholder={count > 1 ? `Find in ${count} pages` : 'Find in this PDF'} value={find.q} maxLength={200} hidden={noText}
               onChange={(e) => setFind((f) => ({ ...f, q: e.target.value, active: -1 }))}
               onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); stepHit(e.shiftKey ? -1 : 1); } }} />
+            {!noText && find.q.trim() && !find.busy && find.hits.length > 0 && <span className="pdfv-count-word">Match</span>}
             {!noText && <span className={`pdfv-count mono${find.q.trim() && !find.busy && !find.hits.length ? ' none' : ''}`} aria-live="polite">{find.busy ?? (find.q.trim() ? (find.hits.length ? `${find.active + 1} of ${find.hits.length}${find.hits.length >= MAX_HITS ? '+' : ''}` : 'No matches') : textKind === 'checking' ? 'Reading the text…' : '')}</span>}
-            {!noText && hit && count > 1 && <span className="pdfv-count-page mono">page {hit.page + 1}</span>}
+            {!noText && hit && count > 1 && <span className="pdfv-count-page" title={`This match is on page ${hit.page + 1}`}>on page {hit.page + 1}</span>}
             <button className="icon-btn" aria-label="Previous match" title="Previous match (Shift+Enter)" disabled={!find.hits.length} onClick={() => stepHit(-1)}><Glyph name="up" size={15} /></button>
             <button className="icon-btn" aria-label="Next match" title="Next match (Enter)" disabled={!find.hits.length} onClick={() => stepHit(1)}><Glyph name="down" size={15} /></button>
             <button className="icon-btn" aria-label="Close find" onClick={() => setFind((f) => ({ ...f, open: false, hits: [], active: -1 }))}><Icon name="x" size={14} /></button>
@@ -618,7 +623,7 @@ function PageView({ i, box, engine, info, zoom, rotation, hits, first }: {
 }
 
 /** Thumbnails of every page; each is drawn when it scrolls into the strip. */
-function PageStrip({ engine, count, current, rotation, hits, onPick }: { engine: PdfEngine; count: number; current: number; rotation: number; hits?: Map<number, number>; onPick: (i: number) => void }) {
+function PageStrip({ engine, count, current, rotation, hits, hitPage, onPick }: { engine: PdfEngine; count: number; current: number; rotation: number; hits?: Map<number, number>; hitPage: number; onPick: (i: number) => void }) {
   const ref = useRef<HTMLElement>(null);
   useEffect(() => {
     const el = ref.current?.querySelector<HTMLElement>(`[data-thumb="${current}"]`);
@@ -626,12 +631,12 @@ function PageStrip({ engine, count, current, rotation, hits, onPick }: { engine:
   }, [current]);
   return (
     <nav ref={ref} className="pdfv-strip" aria-label="Pages">
-      {Array.from({ length: count }, (_, i) => <Thumb key={i} i={i} engine={engine} on={i === current} rotation={rotation} hits={hits?.get(i)} onPick={onPick} root={ref} />)}
+      {Array.from({ length: count }, (_, i) => <Thumb key={i} i={i} engine={engine} on={i === current} rotation={rotation} hits={hits?.get(i)} hitHere={i === hitPage} onPick={onPick} root={ref} />)}
     </nav>
   );
 }
 
-function Thumb({ i, engine, on, rotation, hits, onPick, root }: { i: number; engine: PdfEngine; on: boolean; rotation: number; hits?: number; onPick: (i: number) => void; root: React.RefObject<HTMLElement | null> }) {
+function Thumb({ i, engine, on, rotation, hits, hitHere, onPick, root }: { i: number; engine: PdfEngine; on: boolean; rotation: number; hits?: number; hitHere: boolean; onPick: (i: number) => void; root: React.RefObject<HTMLElement | null> }) {
   const ref = useRef<HTMLButtonElement>(null);
   const [src, setSrc] = useState<string | null>(null);
   const [seen, setSeen] = useState(false);
@@ -655,8 +660,12 @@ function Thumb({ i, engine, on, rotation, hits, onPick, root }: { i: number; eng
   const turned: CSSProperties = { ...previewBox(info ? info.size.w / info.size.h : 0.75, rotation), transformOrigin: '0 0' };
   return (
     <button ref={ref} className={`pdfv-thumb${on ? ' on' : ''}`} data-thumb={i} aria-current={on ? 'page' : undefined} aria-label={`Page ${i + 1}`} onClick={() => onPick(i)}>
-      <span className="pdfv-thumb-img" style={{ aspectRatio: `${s.w} / ${s.h}` }}>{src && <img src={src} alt="" draggable={false} style={turned} />}</span>
-      <span className="mono">{i + 1}{hits ? <span className="pdfv-thumb-hits" title={hits === 1 ? '1 match on this page' : `${hits} matches on this page`}>{hits}</span> : null}</span>
+      <span className={`pdfv-thumb-img${hits ? ' found' : ''}${hitHere ? ' here' : ''}`} style={{ aspectRatio: `${s.w} / ${s.h}` }}>
+        {src && <img src={src} alt="" draggable={false} style={turned} />}
+        {/* what the search found on this page: a marker-yellow tag across the picture, nothing like the page number under it */}
+        {hits ? <span className="pdfv-thumb-hits" title={hits === 1 ? '1 match on this page' : `${hits} matches on this page`}><Icon name="search" size={9} />{hits} found</span> : null}
+      </span>
+      <span className="mono">{i + 1}</span>
     </button>
   );
 }

@@ -10,6 +10,7 @@
 // put straight back.
 import type { PDFDocumentProxy, PDFPageProxy, RenderTask, TextLayer } from 'pdfjs-dist';
 import type { PdfLib } from './pdfjs.ts';
+import type { Raster, RasterJob, RasterTask } from './raster.ts';
 import { PIXEL_BUDGET, evict, evictLru, nextJob, planPage, previewBox, rotatedSize, tilesAt, tilesFor } from './tiles.ts';
 import type { Rect, Size } from './tiles.ts';
 import { pageText } from './textsearch.ts';
@@ -35,6 +36,13 @@ interface Job { key: string; page: number; prio: number; keep?: boolean; cancell
 interface Slot { layer: HTMLElement; text: HTMLElement; textLayer?: TextLayer; textGen: number; preview?: HTMLImageElement; previewRot?: number }
 
 const CONCURRENCY = 2;
+/** With PDFium every drawing the view needs is handed over at once: its pool keeps the order, and a page's tiles go as one region. */
+const RASTER_CONCURRENCY = 16;
+/** Tiles asked for together are drawn as one region up to this many pixels. */
+const TILE_REGION_MAX_PX = 24_000_000;
+type TileBatch = Array<{ what: RasterJob; resolve: (b: ImageBitmap) => void; reject: (e: Error) => void; cancelled: boolean; cancel?: () => void }>;
+/** A whole page no bigger than this (longer side, pixels) is drawn by PDFium at twice its size and scaled down. */
+const OVERSAMPLE_PX = 1050;
 /** A whole sheet that takes longer than this to draw (a scanned or very dense one) is not drawn before it is looked at. */
 const AHEAD_MAX_MS = 500;
 /** Small pictures of pages kept for one document (about 80 KB each as JPEG; freed when the viewer closes). */
@@ -76,7 +84,14 @@ export class PdfEngine {
   /** Called after something new is drawn (the viewer's status, and tests). */
   onDrawn: (() => void) | null = null;
 
-  constructor(lib: PdfLib, doc: PDFDocumentProxy) {
+  /** PDFium's workers, when the file opened in them: they draw; PDF.js reads the text, and draws when they cannot. */
+  private raster: Raster | null = null;
+  private rasterReady: Promise<Raster | null> | null = null;
+  private readonly tileBatches = new Map<string, TileBatch>();
+
+  constructor(lib: PdfLib, doc: PDFDocumentProxy, raster?: Promise<Raster | null>) {
+    void raster?.then((r) => { if (this.dead) r?.destroy(); else { this.raster = r; this.rasterReady = null; } });
+    this.rasterReady = raster ?? null;
     this.lib = lib;
     this.doc = doc;
     this.count = doc.numPages;
@@ -156,9 +171,9 @@ export class PdfEngine {
   /** The page's first picture, already drawn elsewhere (for the message's card): on screen before the file is even parsed. */
   seedPreview(i: number, url: string): void {
     const key = String(i);
-    if (this.thumbUrls.has(key)) return;
-    this.lent.add(key);
+    if (this.kept(key)) return;
     this.storePreview(key, url);
+    this.lent.add(key);
   }
 
   /** Put the page's small picture under whatever is drawn, turned the reader's way, so the sheet is never blank. */
@@ -185,7 +200,7 @@ export class PdfEngine {
   /** Keep a small picture of a page from a canvas that has just been drawn (no second drawing of the page), the page's own way up. */
   private keepPreview(i: number, rotation: number, canvas: HTMLCanvasElement): void {
     const key = String(i);
-    if (this.thumbUrls.has(key) || this.capturing.has(key) || Math.max(canvas.width, canvas.height) < PREVIEW_PX / 2) return;
+    if (this.kept(key) || this.capturing.has(key) || Math.max(canvas.width, canvas.height) < PREVIEW_PX / 2) return;
     const rot = ((rotation % 360) + 360) % 360;
     const f = Math.min(1, PREVIEW_PX / Math.max(canvas.width, canvas.height));
     const w = Math.max(1, Math.round(canvas.width * f));
@@ -204,12 +219,18 @@ export class PdfEngine {
       small.width = 0;
       small.height = 0;
       this.capturing.delete(key);
-      if (blob && !this.dead && !this.thumbUrls.has(key)) this.storePreview(key, URL.createObjectURL(blob));
+      if (blob && !this.dead && !this.kept(key)) this.storePreview(key, URL.createObjectURL(blob));
       done();
     }, 'image/jpeg', 0.85)));
   }
 
+  /** Has this page a picture of its own drawing? The card's small picture, lent for the first frame, does not count: a real one replaces it. */
+  private kept(key: string): boolean {
+    return this.thumbUrls.has(key) && !this.lent.has(key);
+  }
+
   private storePreview(key: string, url: string): void {
+    this.lent.delete(key);
     this.thumbUrls.set(key, url);
     // the least recently shown go first, and never one that is on screen (a sheet near the view, or in the page strip)
     const inUse = (k: string) => k === key || this.slots.has(Number(k)) || (this.held.get(Number(k)) ?? 0) > 0;
@@ -300,7 +321,7 @@ export class PdfEngine {
       if (plan.mode === 'single') {
         keys.add(this.need(`${i}|s|${sig}`, i, 1, (job) => this.drawWhole(job, i, devScale, rot, slot, false, view.rotation)));
       } else {
-        keys.add(this.need(`${i}|b|${sig}`, i, 0, (job) => this.drawWhole(job, i, devScale * plan.base, rot, slot, true, view.rotation)));
+        keys.add(this.need(`${i}|b|${sig}`, i, this.kept(String(i)) ? 4 : 0, (job) => this.drawWhole(job, i, devScale * plan.base, rot, slot, true, view.rotation)));
         const devRect = { x: frac.x * plan.devW, y: frac.y * plan.devH, w: frac.w * plan.devW, h: frac.h * plan.devH };
         for (const t of tilesFor(plan.devW, plan.devH, devRect)) {
           const d = Math.hypot((t.x + t.w / 2) / plan.devW - center.x, (t.y + t.h / 2) / plan.devH - center.y);
@@ -344,7 +365,7 @@ export class PdfEngine {
   }
 
   private pump(): void {
-    while (!this.dead && this.running.size < CONCURRENCY && this.queue.length) {
+    while (!this.dead && this.running.size < (this.raster ? RASTER_CONCURRENCY : CONCURRENCY) && this.queue.length) {
       const job = nextJob(this.queue, this.running.size, this.last ? [...this.last.visible.keys()] : []);
       if (!job) break;
       this.queue = this.queue.filter((j) => j !== job && !j.cancelled);
@@ -370,6 +391,91 @@ export class PdfEngine {
     this.onDrawn?.();
   }
 
+  /** Quarter turns the reader added to the page's own way up (PDFium applies the page's own itself). */
+  private turns(i: number, rot: number): number {
+    return ((((rot - (this.infos[i]?.rotate ?? 0)) / 90) % 4) + 4) % 4;
+  }
+
+  /**
+   * Draw into the canvas with PDFium. False when this file is drawn by PDF.js instead (PDFium
+   * could not open it, or has just failed on this page): the caller then draws it.
+   */
+  private async pdfium(job: Job, canvas: HTMLCanvasElement, what: RasterJob): Promise<boolean> {
+    const raster = this.raster ?? (this.rasterReady ? await this.rasterReady : null);
+    if (!raster || this.dead) return false;
+    if (job.cancelled) throw new Error('cancelled');
+    const whole = what.x === 0 && what.y === 0 && what.w === what.W && what.h === what.H;
+    // the pool hands its workers to the sheet in view first: a drawing it has started cannot be stopped
+    what = { ...what, prio: job.keep ? 50 : job.prio };
+    // a small whole page (a thumbnail, the stand-in under tiles) is drawn larger and scaled down in the worker
+    const task = whole ? raster.draw(Math.max(what.W, what.H) <= OVERSAMPLE_PX ? { ...what, over: 2 } : what) : this.tileOf(raster, what);
+    job.task = { cancel: () => task.cancel() } as unknown as RenderTask;
+    if (job.preempted) task.cancel();
+    let bitmap: ImageBitmap;
+    try { bitmap = await task.promise; } catch (e) {
+      if (job.cancelled || job.preempted || this.dead) throw e;
+      // PDFium failed on a page it had opened: PDF.js draws this file from here on
+      console.warn(`PDFT PDFium gave up on page ${what.page + 1}: ${(e as Error).message}`);
+      this.raster?.destroy();
+      this.raster = null;
+      return false;
+    }
+    if (job.cancelled || this.dead) { bitmap.close(); throw new Error('cancelled'); }
+    const ctx = canvas.getContext('bitmaprenderer');
+    if (ctx) ctx.transferFromImageBitmap(bitmap); else { canvas.getContext('2d')?.drawImage(bitmap, 0, 0); bitmap.close(); }
+    return true;
+  }
+
+  /**
+   * A tile, drawn with the other tiles of its page asked for in the same moment: PDFium walks
+   * the whole page for every drawing, so eight tiles one by one cost eight walks and the eight
+   * as one region cost one.
+   */
+  private tileOf(raster: Raster, what: RasterJob): RasterTask {
+    const key = `${what.page}|${what.W}|${what.H}|${what.turns}`;
+    let batch = this.tileBatches.get(key);
+    if (!batch) {
+      const made: TileBatch = [];
+      batch = made;
+      this.tileBatches.set(key, made);
+      setTimeout(() => {
+        this.tileBatches.delete(key);
+        // one region a worker, side by side: a heavy sheet is walked once by each, a light one has half the pixels each
+        const live = made.filter((t) => !t.cancelled).sort((p, q) => p.what.y - q.what.y || p.what.x - q.what.x);
+        const groups = Math.max(1, Math.min(raster.size, live.length));
+        const each = Math.ceil(live.length / groups);
+        for (let g = 0; g < live.length; g += each) void this.drawTiles(raster, live.slice(g, g + each));
+      }, 0);
+    }
+    let entry!: TileBatch[number];
+    const promise = new Promise<ImageBitmap>((resolve, reject) => { entry = { what, resolve, reject, cancelled: false }; });
+    batch.push(entry);
+    return { promise, cancel: () => { if (!entry.cancelled) { entry.cancelled = true; entry.cancel?.(); entry.reject(new Error('cancelled')); } } };
+  }
+
+  private async drawTiles(raster: Raster, tiles: TileBatch): Promise<void> {
+    if (!tiles.length) return;
+    const { page, W, H, turns } = tiles[0].what;
+    const x = Math.min(...tiles.map((t) => t.what.x)), y = Math.min(...tiles.map((t) => t.what.y));
+    const w = Math.max(...tiles.map((t) => t.what.x + t.what.w)) - x, h = Math.max(...tiles.map((t) => t.what.y + t.what.h)) - y;
+    // tiles far apart (two corners of a sheet) are not worth one huge picture
+    if (tiles.length === 1 || w * h > TILE_REGION_MAX_PX) {
+      for (const t of tiles) { const one = raster.draw(t.what); t.cancel = () => one.cancel(); one.promise.then(t.resolve, t.reject); }
+      return;
+    }
+    const region = raster.draw({ page, W, H, turns, x, y, w, h, prio: Math.min(...tiles.map((t) => t.what.prio ?? 0)) });
+    // the region is given up only when nobody wants any of it any more
+    for (const t of tiles) t.cancel = () => { if (tiles.every((o) => o.cancelled)) region.cancel(); };
+    try {
+      const bitmap = await region.promise;
+      await Promise.all(tiles.map(async (t) => {
+        if (t.cancelled) return;
+        try { t.resolve(await createImageBitmap(bitmap, t.what.x - x, t.what.y - y, t.what.w, t.what.h)); } catch (e) { t.reject(e as Error); }
+      }));
+      bitmap.close();
+    } catch (e) { for (const t of tiles) if (!t.cancelled) t.reject(e as Error); }
+  }
+
   private async drawWhole(job: Job, i: number, scale: number, rot: number, slot: Slot, base: boolean, rotation: number): Promise<void> {
     const page = await this.page(i);
     if (job.cancelled) return;
@@ -378,11 +484,15 @@ export class PdfEngine {
     canvas.width = Math.max(1, Math.round(vp.width));
     canvas.height = Math.max(1, Math.round(vp.height));
     if (base) canvas.className = 'pdfv-base';
-    job.task = page.render({ canvas, viewport: vp, background: '#ffffff', recordOperations: this.boxing(i, page, rot) });
+    const alone = this.running.size <= 1;
     const t0 = performance.now();
-    await job.task.promise;
+    if (!(await this.pdfium(job, canvas, { page: i, W: canvas.width, H: canvas.height, x: 0, y: 0, w: canvas.width, h: canvas.height, turns: this.turns(i, rot) }))) {
+      job.task = page.render({ canvas, viewport: vp, background: '#ffffff', recordOperations: this.boxing(i, page, rot) });
+      await job.task.promise;
+    }
     const took = performance.now() - t0;
-    this.cost = this.cost ? (this.cost + took) / 2 : took;
+    // timed only when it had the workers to itself: waiting behind other drawings is not the sheet's cost
+    if (alone) this.cost = this.cost ? (this.cost + took) / 2 : took;
     this.keepPreview(i, rotation, canvas);
     this.place(job, i, slot, canvas, { left: '0', top: '0', width: '100%', height: '100%', zIndex: base ? '0' : '1' });
   }
@@ -399,8 +509,10 @@ export class PdfEngine {
     const boxes = this.boxRot.get(i) === rot ? (page as unknown as { recordedBBoxes: { isEmpty(k: number): boolean; minX(k: number): number; minY(k: number): number; maxX(k: number): number; maxY(k: number): number } | null }).recordedBBoxes : null;
     const x0 = (t.x - 2) / devW, y0 = (t.y - 2) / devH, x1 = (t.x + t.w + 2) / devW, y1 = (t.y + t.h + 2) / devH;
     const operationsFilter = boxes ? (k: number) => !boxes.isEmpty(k) && boxes.minX(k) <= x1 && boxes.maxX(k) >= x0 && boxes.minY(k) <= y1 && boxes.maxY(k) >= y0 : undefined;
-    job.task = page.render({ canvas, viewport: vp, transform: [1, 0, 0, 1, -t.x, -t.y], background: '#ffffff', operationsFilter });
-    await job.task.promise;
+    if (!(await this.pdfium(job, canvas, { page: i, W: devW, H: devH, x: t.x, y: t.y, w: t.w, h: t.h, turns: this.turns(i, rot) }))) {
+      job.task = page.render({ canvas, viewport: vp, transform: [1, 0, 0, 1, -t.x, -t.y], background: '#ffffff', operationsFilter });
+      await job.task.promise;
+    }
     const pct = (v: number, of: number) => `${(100 * v) / of}%`;
     // a hair of overlap hides seams between neighbouring tiles at fractional positions
     this.place(job, i, slot, canvas, { left: pct(t.x, devW), top: pct(t.y, devH), width: `calc(${pct(t.w, devW)} + 0.6px)`, height: `calc(${pct(t.h, devH)} + 0.6px)`, zIndex: '2' });
@@ -462,7 +574,7 @@ export class PdfEngine {
   thumbnail(i: number): Promise<string> {
     const key = String(i);
     this.held.set(i, (this.held.get(i) ?? 0) + 1);
-    const have = this.touch(key);
+    const have = this.kept(key) ? this.touch(key) : undefined;
     if (have) return Promise.resolve(have);
     let p = this.thumbs.get(key);
     if (p) return p;
@@ -473,7 +585,7 @@ export class PdfEngine {
         run: async (job) => {
           try {
             await this.capturing.get(key);
-            if (this.thumbUrls.has(key)) return;
+            if (this.kept(key)) return;
             if (!this.held.get(i)) throw new Error('No longer in the page strip');
             const page = await this.page(i);
             const info = await this.loadInfo(i);
@@ -481,14 +593,16 @@ export class PdfEngine {
             const canvas = document.createElement('canvas');
             canvas.width = Math.max(1, Math.round(vp.width));
             canvas.height = Math.max(1, Math.round(vp.height));
-            job.task = page.render({ canvas, viewport: vp, background: '#ffffff', recordOperations: this.boxing(i, page, info.rotate) });
-            if (job.preempted) job.task.cancel();
-            await job.task.promise;
+            if (!(await this.pdfium(job, canvas, { page: i, W: canvas.width, H: canvas.height, x: 0, y: 0, w: canvas.width, h: canvas.height, turns: 0 }))) {
+              job.task = page.render({ canvas, viewport: vp, background: '#ffffff', recordOperations: this.boxing(i, page, info.rotate) });
+              if (job.preempted) job.task.cancel();
+              await job.task.promise;
+            }
             const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/jpeg', 0.85));
             canvas.width = 0;
             canvas.height = 0;
             if (!blob || this.dead) throw new Error('No thumbnail');
-            if (!this.thumbUrls.has(key)) this.storePreview(key, URL.createObjectURL(blob));
+            if (!this.kept(key)) this.storePreview(key, URL.createObjectURL(blob));
           } catch (e) {
             // it gave way to the view: it goes again when the view is drawn
             if (job.preempted && !this.dead) { job.preempted = false; job.task = undefined; this.queue.push(job); return; }
@@ -527,6 +641,7 @@ export class PdfEngine {
   }
 
   destroy(): void {
+    this.raster?.destroy();
     if (this.dead) return;
     this.dead = true;
     for (const i of [...this.slots.keys()]) this.detach(i);

@@ -236,3 +236,12 @@ test('whole-page canvases kept for pages out of view fit their own, smaller budg
   assert.deepEqual(evict(kept, 12_000_000), ['1|s|0@1'], 'the page left longest ago goes first');
   assert.deepEqual(evict(kept.slice(1), 12_000_000), []);
 });
+
+test('the pool of PDFium workers is small: each holds a copy of the file', async () => {
+  const { poolSize } = await import('../src/renderer/pdf/raster.ts');
+  assert.equal(poolSize(400_000, 8), 2);
+  assert.equal(poolSize(62_000_000, 8), 2);
+  assert.equal(poolSize(200_000_000, 8), 1, 'a very big file is copied once');
+  assert.equal(poolSize(400_000, 2), 1, 'a two-core PC keeps one core for the window');
+  assert.equal(poolSize(400_000, 1), 1);
+});

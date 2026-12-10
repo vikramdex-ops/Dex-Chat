@@ -1,5 +1,6 @@
 {"name":"source","file":"real file: MM5162-868-PA.pdf","build":"this branch"}
-{"name":"memory: before opening","appMB":594}
-{"name":"memory: open, all sheets seen","appMB":739}
-{"name":"memory: closed again","appMB":711}
+{"name":"card","picture":true,"sizeMB":0}
+{"name":"memory: before opening","appMB":584}
+{"name":"memory: open, all sheets seen","appMB":768}
+{"name":"memory: closed again","appMB":629}
 PDFPERF E2E PASSED

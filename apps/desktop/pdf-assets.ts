@@ -22,6 +22,9 @@ function pdfFiles(legacy: boolean): Array<[string, string]> {
     [path.join(build, 'pdf.worker.min.mjs'), 'pdf.worker.min.mjs'],
     [path.join(build, 'pdf.renderer.min.mjs'), 'pdf.renderer.min.mjs'],
     [path.join(root, 'LICENSE'), 'LICENSE'],
+    // PDFium, the engine that draws the pages (BSD-3-Clause; built to WebAssembly by @embedpdf/pdfium, MIT)
+    [path.join(path.dirname(require.resolve('@embedpdf/pdfium')), 'pdfium.wasm'), 'pdfium.wasm'],
+    [path.join(path.dirname(require.resolve('@embedpdf/pdfium')), '..', 'LICENSE.pdfium'), 'PDFIUM-LICENSE'],
   ];
   const dir = (sub: string, keep: (f: string) => boolean = () => true) => {
     for (const f of fs.readdirSync(path.join(root, sub))) if (keep(f)) out.push([path.join(root, sub, f), `${sub}/${f}`]);
