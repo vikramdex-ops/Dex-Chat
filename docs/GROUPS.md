@@ -73,10 +73,25 @@ code** on the welcome screen. They are badged **GUEST** or **CLIENT** beside the
 lists, the header and pickers, cannot browse Spaces or the Directory, and lose access when their
 time is up or someone ends it.
 
+## An owner's and an admin's powers end with their place in the group
+
+- An owner who is **removed** by an administrator hands the group on by the same rule as when they
+  leave (longest-standing admin, else longest-standing member from the office). Removing the owner is
+  refused when only guests would be left.
+- Having made a group is not ownership once you are out of it: the hub checks that the owner is in the
+  group now (for a deleted group: was in it when it was deleted) and is from the office.
+- Someone from the office who is **made a guest** (People & roles) stops being an admin of every group,
+  and the groups they own pass on by the same rule. A group with nobody else from the office in it keeps
+  no working owner; an administrator of the office looks after it.
+- A guest's access to a group, and who may bring a guest in: `docs/SPACE-GUESTS.md`.
+
+Tests: `apps/hub/test/space-powers.test.ts`.
+
 ## Deleting a group: hidden, never erased
 
-*Delete this group* (owner or an office administrator; never the Office space) hides the group. It
-does not erase anything.
+*Delete this group* (the owner, or an office administrator who is in the group; never the Office
+space) hides the group. It does not erase anything. An administrator who is not in a group cannot
+delete it: deleting is not a way to read a group.
 
 - It leaves every member's lists, search, mentions and notifications, and takes no new posts,
   invites or joins. Guests and clients lose it the way removal does.
@@ -86,7 +101,11 @@ does not erase anything.
   from the office who were in it see the ones they were in; administrators see all of them. Each
   shows its name, project number, who deleted it and when, with **Open** (its messages and files,
   read-only) and, for its owner or an administrator only, **Restore** (back as it was, people
-  included). A guest or client never sees a deleted group, its messages or its files.
+  included). **Open** is for people from the office who were in the group when it was deleted, an
+  administrator among them; an administrator who was not in it sees the entry ("You were not in it")
+  and may restore it for its people, without reading it. A guest or client never sees a deleted
+  group, its messages or its files, and one whose access ended meanwhile is not restored with it.
+  (An administrator's audited export, Control room ▸ Compliance, is a separate thing and unchanged.)
 - Both actions are in the audit log (`conv.delete`, `conv.restore`).
 - A deleted group keeps its name: a new group cannot take the same name while it exists.
 
