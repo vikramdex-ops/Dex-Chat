@@ -10,7 +10,7 @@ Code: `packages/core/src/spaceguests.ts` (the choices and the invitation text), 
 
 ## The setting
 
-The setting is **Control room ▸ Policies ▸ Guests ▸ Space admins may invite guests to their Space**.
+The setting is **Control room ▸ Policies ▸ Guests ▸ Group owners, admins and chosen people may invite guests**.
 It is on unless an administrator turned it off (the default changed on 10 December 2026; an office
 that had turned it off stays off). One-to-one guest invites follow the same setting.
 

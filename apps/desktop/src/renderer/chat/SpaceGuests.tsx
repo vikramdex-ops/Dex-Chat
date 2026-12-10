@@ -65,7 +65,7 @@ export function InviteGuestDialog({ c, me, staff = [], onClose }: { c?: Conversa
     return (
       <Dialog title={title} onClose={onClose} narrow>
         <p style={{ margin: 0 }}>Your office has turned off guest invites outside the Control room.</p>
-        <p className="faint" style={{ margin: 0, fontSize: 12.5 }}>An administrator can invite the guest for you (Control room ▸ Guests), or let the owners and admins of groups invite guests themselves: Control room ▸ Policies ▸ Guests ▸ “Space admins may invite guests to their Space”.</p>
+        <p className="faint" style={{ margin: 0, fontSize: 12.5 }}>An administrator can invite the guest for you (Control room ▸ Guests), or let the owners and admins of groups invite guests themselves: Control room ▸ Policies ▸ Guests ▸ “Group owners, admins and chosen people may invite guests”.</p>
         <div className="dialog-actions"><button className="btn primary" onClick={onClose}>Close</button></div>
       </Dialog>
     );

@@ -64,7 +64,7 @@ and admins), and under the people picker of **New Direct conversation**.
 - **Email:** Dexterity Connect does not send mail. *Write an email* opens the person's own mail app
   (`mailto:`) with the invitation written; *Copy invitation* copies it.
 - People who are not administrators can invite unless the office turned it off: Control room ▸
-  Policies ▸ Guests ▸ *Space admins may invite guests to their Space* (on by default since
+  Policies ▸ Guests ▸ *Group owners, admins and chosen people may invite guests* (on by default since
   10 December 2026; an office that turned it off stays off). One-to-one invites follow the same
   policy. With it off they still see *Invite a guest*; the dialog says who can.
 
