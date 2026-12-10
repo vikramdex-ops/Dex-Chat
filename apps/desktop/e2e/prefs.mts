@@ -36,8 +36,8 @@ try {
   await sleep(1200);
   const notes = await app.evaluate(() => (globalThis as any).notes);
   console.log(JSON.stringify(notes)); assert.equal(notes.length, 1);
-  // who and where; the ordinary update came first, so the title counts both
-  assert.match(notes[0][0], /^Vikram Shah mentioned you in P-12 Piping · 2 new$/); assert.equal(notes[0][1], 'New message');
+  // who and where; the title counts what is new in the Space since it was read (the eight updates, the ordinary one, this one)
+  assert.match(notes[0][0], /^Vikram Shah mentioned you in P-12 Piping · 10 new$/); assert.equal(notes[0][1], 'New message');
   // compact timeline and the shortcuts sheet
   await page.getByRole('button', { name: /^Spaces/ }).first().click();
   await page.locator('.sb-row', { hasText: 'P-12 Piping' }).click();

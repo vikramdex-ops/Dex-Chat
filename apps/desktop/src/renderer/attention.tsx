@@ -16,6 +16,8 @@ import { Icon } from './ui.tsx';
 
 /** New messages per conversation since it was read (the count in a notification's title). */
 const fresh = new Map<string, number>();
+/** Of those, the ones already seen unread: a message is announced before its conversation's unread count arrives, and must not pass for read meanwhile. */
+const countedUnread = new Set<string>();
 let reminder: ReminderState = REMINDER_IDLE;
 let away: AwayItem[] = [];
 let blurredAt: number | null = null;
@@ -53,6 +55,8 @@ export function startAttention(me: string, people: () => Map<string, PublicUser>
   });
   watchChat(onChatChange);
   window.addEventListener('blur', () => {
+    // already away (focus moved again without coming back here): the same absence
+    if (blurredAt !== null) return;
     // a new absence starts a new list, unless the last one is still on screen
     if (!showingAway) away = [];
     blurredAt = Date.now();
@@ -72,7 +76,9 @@ let lastLook = '';
 function onChatChange(): void {
   // a read conversation: its count starts again and its notification leaves the Action Center
   for (const id of [...fresh.keys()]) {
-    if (unreadNow(id)) continue;
+    if (unreadNow(id)) { countedUnread.add(id); continue; }
+    if (!countedUnread.has(id)) continue;
+    countedUnread.delete(id);
     fresh.delete(id);
     window.dex.notifyClear?.(id);
   }
