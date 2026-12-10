@@ -26,7 +26,8 @@ bot maker instead: see [`BOT-NETWORK.md`](BOT-NETWORK.md).
 | For one conversation | The person who started it, its moderators, and administrators who are in it |
 | For every Space (office-wide) | Administrators |
 
-Guests cannot make rules. Administrators see every rule in the Control room but change a
+Guests cannot make rules, and cannot open a conversation’s rules or their run logs (the hub sends
+them neither): they see only the mark on a message. Administrators see every rule in the Control room but change a
 conversation’s rules only if they are in it. Every change is in the Control room’s audit log
 (created, changed, turned on or off, removed). A rule acts for its owner: once the owner leaves the
 conversation (or, for an office-wide rule, stops being an administrator), it stops running and its

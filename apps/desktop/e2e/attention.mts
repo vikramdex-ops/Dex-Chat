@@ -109,6 +109,22 @@ try {
   s = await seen();
   assert.deepEqual(s.clears.slice(before), [sp.id], 'taken back on coming back');
 
+  // a deleted group (hidden, not erased) asks for nothing: its count, its row and its notification go with it
+  const gone = await owner.request('conv.create', { kind: 'space', name: 'Rack survey', members: [priya.id] }) as any;
+  await page.evaluate(() => { (document as any).hasFocus = () => false; window.dispatchEvent(new Event('blur')); });
+  await sleep(800);
+  const quiet: number = (await seen()).badges.at(-1)[0];
+  await owner.request('msg.send', { convId: gone.id, body: `<@${priya.id}> survey is in`, clientId: 'a6' }); await sleep(1500);
+  s = await seen();
+  assert.equal(s.notes.at(-1)[2], gone.id); assert.equal(s.badges.at(-1)[0], quiet + 1);
+  await owner.request('conv.delete', { convId: gone.id }); await sleep(1500);
+  s = await seen(); console.log('deleted group: badge', JSON.stringify(s.badges.at(-1)), 'clears', JSON.stringify(s.clears.slice(-2)));
+  assert.equal(s.badges.at(-1)[0], quiet, 'a deleted group is not counted');
+  assert.ok(s.clears.includes(gone.id), 'its notification is taken back');
+  assert.equal(await page.locator('.sb-row', { hasText: 'Rack survey' }).count(), 0, 'and it is not in the Switchboard');
+  await page.evaluate(() => { delete (document as any).hasFocus; window.dispatchEvent(new Event('focus')); });
+  await sleep(500);
+
   // Preferences
   await page.keyboard.press('Control+,');
   await page.getByRole('heading', { name: 'Notifications' }).waitFor();

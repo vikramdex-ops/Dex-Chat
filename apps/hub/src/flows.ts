@@ -287,13 +287,15 @@ export class Flows {
   }
 
   private canView(row: Pick<FlowRow, 'conv_id'>, me: PublicUser): boolean {
+    // a guest or a client sees the mark on a message, never the rule or its run log (who was told, other Spaces, a webhook's address)
+    if (me.role === 'guest') return false;
     if (row.conv_id === null) return isAdminRole(me.role);
     return this.isMember(row.conv_id, me.id) || isAdminRole(me.role);
   }
 
   /** Who hears about changes to a rule: the conversation's members, or administrators. */
   private audience(convId: string | null): string[] {
-    if (convId) return this.d.messaging.members(convId);
+    if (convId) { const guests = new Set(this.d.store.activeUsers().filter((u) => u.role === 'guest').map((u) => u.id)); return this.d.messaging.members(convId).filter((u) => !guests.has(u)); }
     return this.d.store.activeUsers().filter((u) => isAdminRole(u.role)).map((u) => u.id);
   }
 
@@ -815,6 +817,7 @@ export class Flows {
         if (typeof d.convId === 'string') {
           const c = this.conv(d.convId);
           if (!c || (!this.isMember(c.id, me.id))) throw new FlowError('Conversation not found.');
+          if (me.role === 'guest') return [] satisfies Ops['flow.list']['res'];
           rows = this.db.prepare('SELECT * FROM flows WHERE conv_id = ? ORDER BY created_at').all(c.id) as unknown as FlowRow[];
         } else {
           if (!isAdminRole(me.role)) throw new FlowError('Only administrators can see office-wide automations.');
@@ -933,6 +936,7 @@ export class Flows {
     const graph = validateGraph(d.graph);
     const convId = typeof d.convId === 'string' ? d.convId : null;
     const sample = (d.sample && typeof d.sample === 'object' ? d.sample : {}) as FlowSample;
+    if (me.role === 'guest') throw new FlowError('Guests cannot test automations.');
     if (convId) {
       if (!this.conv(convId) || !this.isMember(convId, me.id)) throw new FlowError('Conversation not found.');
     } else if (!isAdminRole(me.role)) throw new FlowError('Only administrators can test office-wide automations.');

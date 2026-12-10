@@ -217,6 +217,7 @@ try {
   assert.ok(!gItems.includes('Invite a guest…'));
   await g.keyboard.press('Escape');
   step(`guest's "..." menu: ${gItems.join(' | ')}`);
+  assert.ok(!gItems.some((x) => x.startsWith('Automations')), 'a guest is not offered the rules or their run log');
 
   // ------------------------------------------------------------ end the client's access, remove Ravi
   const anaRow = dialog.locator('.guest-roster .member-row', { hasText: 'Ana Pereira' });
