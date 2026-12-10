@@ -1576,7 +1576,7 @@ export class Hub {
         conn.ws.close();
         return;
       }
-      invite = this.guests.check(frame.invite.slice(0, 40));
+      invite = this.guests.check(frame.invite.slice(0, 40), conn.ip);
       if ('error' in invite) {
         this.send(conn, { t: 'rejected', reason: invite.error });
         conn.ws.close();
