@@ -24,7 +24,8 @@ function parseSystem(raw: string): Message['system'] {
   try {
     const s = JSON.parse(raw) as { kind?: string; users?: unknown; name?: unknown };
     if (!['joined', 'left', 'added', 'removed', 'renamed', 'away', 'promoted', 'demoted', 'owner', 'archived', 'restored', 'opened', 'closed', 'described', 'deleted', 'undeleted'].includes(String(s.kind))) return null;
-    return { kind: s.kind as NonNullable<Message['system']>['kind'], users: Array.isArray(s.users) ? s.users.map(String).slice(0, 50) : [], ...(typeof s.name === 'string' ? { name: s.name } : {}), ...(typeof (s as { until?: unknown }).until === 'number' ? { until: (s as { until: number }).until } : {}) };
+    const why = (s as { why?: unknown }).why;
+    return { kind: s.kind as NonNullable<Message['system']>['kind'], users: Array.isArray(s.users) ? s.users.map(String).slice(0, 50) : [], ...(typeof s.name === 'string' ? { name: s.name } : {}), ...(typeof (s as { until?: unknown }).until === 'number' ? { until: (s as { until: number }).until } : {}), ...(why === 'guestEnded' || why === 'guestExpired' ? { why } : {}) };
   } catch { return null; }
 }
 
@@ -347,6 +348,38 @@ export class Messaging {
 
   /** Set by the hub: the office's audit log. */
   audit: (actor: string, action: string, target: string, detail?: unknown) => void = () => {};
+
+  /**
+   * Set by guests.ts. Someone from the office putting a guest into a Space needs what inviting a guest to it
+   * needs (`error` gives the reason when they may not; convId null for a Space being made), and the guest's
+   * place in it is recorded as an access of its own (`done`).
+   */
+  guestEntry: { error: (convId: string | null, by: PublicUser) => string | null; done: (convId: string, kind: 'space' | 'direct', guestIds: string[], by: PublicUser) => void } | null = null;
+  /** Set by guests.ts: when a deleted Space is restored, is this guest still to be in it? */
+  guestAllowed: (convId: string, userId: string) => boolean = () => true;
+  /** Told when a Space is deleted, and when one is restored (open invites are withdrawn; its automations stop and start). */
+  readonly onDeleted: Array<(convId: string) => void> = [];
+  readonly onRestored: Array<(convId: string) => void> = [];
+
+  private guestsAmong(ids: string[]): string[] {
+    const guests = new Set(this.users().filter((u) => u.role === 'guest').map((u) => u.id));
+    return ids.filter((u) => guests.has(u));
+  }
+
+  /**
+   * A guest's access to a conversation is over: they are out of it, everything they wrote stays, and the
+   * conversation is told. `why`: someone ended it, or its time was up.
+   */
+  dropGuest(convId: string, guestId: string, actorId: string, why: 'ended' | 'expired'): void {
+    const c = this.conv(convId);
+    if (!c || !this.isMember(convId, guestId)) return;
+    const name = (this.db.prepare('SELECT display_name FROM users WHERE id = ?').get(guestId) as { display_name: string } | undefined)?.display_name;
+    this.db.prepare('DELETE FROM conv_members WHERE conv_id = ? AND user_id = ?').run(convId, guestId);
+    this.deliver([guestId], 'conv.removed', () => ({ convId }));
+    this.pushConv(convId);
+    // apps from before this read it as "removed"; newer ones say whose access ended and why
+    this.notice(convId, actorId, 'removed', [guestId], name, undefined, why === 'expired' ? 'guestExpired' : 'guestEnded');
+  }
 
   private wasIn(c: ConvRow): string[] {
     try { return (JSON.parse(c.deleted_members ?? '[]') as Array<{ user_id: string }>).map((r) => r.user_id); } catch { return []; }
@@ -684,10 +717,10 @@ export class Messaging {
   pushConvTo(convId: string): void { this.pushConv(convId); }
 
   /** A notice in the conversation: someone joined, left, was added or removed, or it was renamed. */
-  private notice(convId: string, actorId: string, kind: NonNullable<Message['system']>['kind'], users: string[], name?: string, until?: number): void {
+  private notice(convId: string, actorId: string, kind: NonNullable<Message['system']>['kind'], users: string[], name?: string, until?: number, why?: NonNullable<Message['system']>['why']): void {
     const id = ulid();
     this.db.prepare('INSERT INTO messages (id, conv_id, author_id, body, parent_id, created_at, system) VALUES (?, ?, ?, ?, NULL, ?, ?)')
-      .run(id, convId, actorId, '', Date.now(), JSON.stringify({ kind, users, ...(name ? { name } : {}), ...(until ? { until } : {}) }));
+      .run(id, convId, actorId, '', Date.now(), JSON.stringify({ kind, users, ...(name ? { name } : {}), ...(until ? { until } : {}), ...(why ? { why } : {}) }));
     const row = this.message(id);
     if (row) this.pushMessage('msg.new', row);
   }
@@ -805,6 +838,8 @@ export class Messaging {
         // everyone in the thread joins, plus whoever was chosen
         const people = new Set<string>([src.author_id, ...replies.map((r) => r.author_id), ...(Array.isArray(d.members) ? d.members.filter((x): x is string => typeof x === 'string') : [])]);
         people.delete(me.id);
+        // guests who wrote in the thread come along only when this person may bring guests into a Space
+        if (this.guestEntry?.error(null, me)) for (const g of this.guestsAmong([...people])) people.delete(g);
         const conv = this.handle('conv.create', me, { kind: 'space', name: d.name, private: d.private === true, members: [...people] }) as Conversation;
         const c = this.memberConv(conv.id, me.id);
         const stamp = `${Date.now().toString(36)}-${src.id}`;
@@ -834,6 +869,8 @@ export class Messaging {
           const id = ulid();
           this.db.prepare(`INSERT INTO conversations (id, kind, private, direct_key, created_by, created_at) VALUES (?, 'direct', 1, ?, ?, ?)`).run(id, key, me.id, Date.now());
           for (const u of [me.id, ...others]) this.addMember(id, u);
+          // someone from the office writing to a guest: the guest's place in it ends with the rest of their access
+          if (me.role !== 'guest') { const g = this.guestsAmong(others); if (g.length) this.guestEntry?.done(id, 'direct', g, me); }
           this.pushConv(id);
           return this.view(this.conv(id)!, me.id);
         }
@@ -841,6 +878,10 @@ export class Messaging {
         if (!name) throw new MsgError('Give the Space a name.');
         const taken = this.db.prepare(`SELECT 1 FROM conversations WHERE kind = 'space' AND name = ? COLLATE NOCASE`).get(name);
         if (taken) throw new MsgError('A Space with that name already exists.');
+        // a guest in a new Space: what inviting a guest to a Space needs
+        const newGuests = this.guestsAmong(others);
+        const refused = newGuests.length ? this.guestEntry?.error(null, me) : null;
+        if (refused) throw new MsgError(refused);
         const id = ulid();
         const topic = str(d.topic, 240) || null;
         // the project number is a field; an app from before it was one sends none, and the number is read from what it typed
@@ -850,6 +891,7 @@ export class Messaging {
         this.db.prepare(`INSERT INTO conversations (id, kind, name, topic, private, created_by, created_at, project) VALUES (?, 'space', ?, ?, ?, ?, ?, ?)`)
           .run(id, name, topic, d.private === true ? 1 : 0, me.id, Date.now(), project);
         for (const u of [me.id, ...others]) this.addMember(id, u);
+        if (newGuests.length) this.guestEntry?.done(id, 'space', newGuests, me);
         this.pushConv(id);
         return this.view(this.conv(id)!, me.id);
       }
@@ -973,8 +1015,13 @@ export class Messaging {
         if (c.archived) throw new MsgError('This Space is archived. Restore it before adding anyone.');
         if (c.add_policy === 'moderators' && !this.isModerator(c, me)) throw new MsgError('Only the owner and admins of this Space add people to it.');
         const ids = Array.isArray(d.userIds) ? (d.userIds.filter(knownUser) as string[]) : [];
-        const fresh = ids.filter((u) => !this.isMember(c.id, u));
+        const fresh = [...new Set(ids)].filter((u) => !this.isMember(c.id, u));
+        // a guest comes into a Space the way an invite would bring them: by someone who may invite guests to it
+        const newGuests = this.guestsAmong(fresh);
+        const refused = newGuests.length ? this.guestEntry?.error(c.id, me) : null;
+        if (refused) throw new MsgError(refused);
         for (const u of ids) this.addMember(c.id, u);
+        if (newGuests.length) this.guestEntry?.done(c.id, 'space', newGuests, me);
         this.pushConv(c.id);
         if (fresh.length) this.notice(c.id, me.id, 'added', fresh);
         return this.view(c, me.id);
@@ -1075,6 +1122,7 @@ export class Messaging {
         } catch (err) { this.db.exec('ROLLBACK'); throw err; }
         this.deliver(rows.map((r) => r.user_id), 'conv.removed', () => ({ convId: c.id }));
         this.audit(me.id, 'conv.delete', c.id, { name: c.name, members: rows.length });
+        for (const f of this.onDeleted) f(c.id);
         return { ok: true } satisfies Ops['conv.delete']['res'];
       }
 
@@ -1088,7 +1136,10 @@ export class Messaging {
         this.db.exec('BEGIN');
         try {
           for (const r of rows) {
-            if (!this.db.prepare('SELECT 1 FROM users WHERE id = ?').get(String(r.user_id))) continue;
+            const who = this.db.prepare('SELECT role FROM users WHERE id = ?').get(String(r.user_id)) as { role: string } | undefined;
+            if (!who) continue;
+            // a guest whose access to it has ended or run out since does not come back with it
+            if (who.role === 'guest' && !this.guestAllowed(c.id, String(r.user_id))) continue;
             const keys = Object.keys(r).filter((k) => cols.has(k));
             this.db.prepare(`INSERT OR IGNORE INTO conv_members (${keys.join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`).run(...keys.map((k) => r[k]));
           }
@@ -1097,6 +1148,7 @@ export class Messaging {
         } catch (err) { this.db.exec('ROLLBACK'); throw err; }
         this.pushConv(c.id);
         this.notice(c.id, me.id, 'undeleted', []);
+        for (const f of this.onRestored) f(c.id);
         this.audit(me.id, 'conv.restore', c.id, { name: c.name, members: rows.length });
         // an administrator who restores a Space they are not in gets it back for its people, not a look inside
         const back = this.view(this.conv(c.id)!, me.id);

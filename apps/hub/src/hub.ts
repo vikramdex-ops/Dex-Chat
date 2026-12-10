@@ -320,13 +320,16 @@ export class Hub {
       return r.t;
     }, (state) => this.emit('work.updated', state));
     this.calendar = new Calendar(this.store.db, this.messaging, () => this.store.activeUsers(), (userIds, name, data) => this.deliver(userIds, name, data), (name, data) => this.emit(name, data));
-    this.guests = new Guests(this.store, this.messaging, (uid) => {
-      for (const c of this.conns) {
+    this.guests = new Guests(this.store, this.messaging, (uid, deviceIds) => {
+      // no more notifications to the phone or browser of a guest whose access is over
+      for (const id of deviceIds) { this.missed.revoke(id); this.webPush.unsubscribe(id); }
+      for (const c of [...this.conns]) {
         if (c.userId !== uid) continue;
         this.send(c, { t: 'rejected', reason: 'Your guest access has ended.' });
         c.ws.close();
       }
     });
+    this.guests.invitesAllowed = () => this.policies.get().spaceGuestInvites === true;
     this.compliance = new Compliance(this.store, this.messaging, this.files);
     this.policies = new Policies(this.store, this.files, (p) => {
       this.emit('policy.updated', p);
@@ -1519,6 +1522,8 @@ export class Hub {
     }
     conn.deviceId = device.id;
     conn.userId = device.userId;
+    // a guest whose access ended may hold a new invite: ask the app to register again, which carries it
+    if (device.status === 'revoked' && this.guests.mayReturn(device.userId)) { this.send(conn, { t: 'unknown' }); return; }
     this.continueAs(conn, device);
   }
 
@@ -1556,6 +1561,18 @@ export class Hub {
     if (existingDevice) {
       conn.deviceId = existingDevice.id;
       conn.userId = existingDevice.userId;
+      // the device of a guest whose access ended, back with a new invite: it gets what that invite names, nothing from before
+      if (existingDevice.status === 'revoked' && typeof frame.invite === 'string' && frame.invite.trim() && this.guests.mayReturn(existingDevice.userId) && !this.offboarding.hasLeft(existingDevice.userId)) {
+        const again = this.guests.check(frame.invite.slice(0, 40));
+        if ('error' in again) { this.send(conn, { t: 'rejected', reason: again.error }); conn.ws.close(); return; }
+        const back = this.store.setDeviceStatus(existingDevice.id, 'approved', null);
+        this.guests.admit(existingDevice.userId, again.invite);
+        const who = this.store.userById(existingDevice.userId);
+        if (who) this.emit('user.added', who);
+        this.store.audit(null, 'device.registered', back.id, { account: who?.account, hostname: back.hostname, ip: conn.ip, autoApproved: false, guestReturned: true });
+        this.continueAs(conn, back);
+        return;
+      }
       this.continueAs(conn, existingDevice);
       return;
     }
@@ -1912,6 +1929,17 @@ export class Hub {
         // a guest made a member can now hold the seat the drawing names them on
         if (target.role === 'guest') this.claimSeats();
         return user;
+      }
+
+      case 'admin.setGuestInviter': {
+        const me = this.requireAdmin(conn);
+        const target = typeof d.userId === 'string' ? this.store.userById(d.userId) : null;
+        if (!target || target.role === 'guest' || target.role === 'bot') throw new OpError('Choose someone from the office.');
+        this.store.setGuestInviter(target.id, d.on === true);
+        this.store.audit(me.id, d.on === true ? 'user.guestInviterOn' : 'user.guestInviterOff', target.id, null);
+        const user = this.store.userById(target.id)!;
+        this.emit('user.updated', user);
+        return user satisfies Ops['admin.setGuestInviter']['res'];
       }
 
       case 'admin.audit': {
@@ -2347,7 +2375,7 @@ export class Hub {
         if (typeof op === 'string' && op.startsWith('guests.')) {
           const me = this.store.userById(conn.userId!)!;
           try {
-            const result = this.guests.staffOp(op, me, d, this.policies.get().spaceGuestInvites === true);
+            const result = this.guests.staffOp(op, me, d);
             // an invite also carries the way in from outside the office, when there is one
             if ((op === 'guests.inviteToSpace' || op === 'guests.inviteDirect') && result) return this.guestOutside(result as Ops['admin.guests.invite']['res']);
             if (result !== undefined) return result;

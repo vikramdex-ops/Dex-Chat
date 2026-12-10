@@ -116,6 +116,11 @@ export class WebPush {
 
   publicKey(): string { return this.keys().publicKey; }
 
+  /** Pushes go only to a device that may still sign in: not one that was removed, nor a guest's after their access ended. */
+  private approved(deviceId: string): boolean {
+    return !!this.o.db.prepare("SELECT 1 FROM devices WHERE id = ? AND status = 'approved'").get(deviceId);
+  }
+
   private row(deviceId: string): SubRow | null {
     return (this.o.db.prepare('SELECT * FROM push_subs WHERE device_id = ?').get(deviceId) as SubRow | undefined) ?? null;
   }
@@ -177,7 +182,10 @@ export class WebPush {
 
   private async round(deviceId: string): Promise<void> {
     const r = this.row(deviceId);
-    if (!r || this.o.onScreen(deviceId)) return;
+    if (!r) return;
+    // checked when sending, whatever removed the device forgot to tell us
+    if (!this.approved(deviceId)) { this.unsubscribe(deviceId); return; }
+    if (this.o.onScreen(deviceId)) return;
     const page = this.o.missed.list(r.user_id, r.cursor);
     this.o.db.prepare('UPDATE push_subs SET cursor = ? WHERE device_id = ?').run(page.cursor, deviceId);
     const prefs = cleanPrefs(JSON.parse(r.prefs));
@@ -208,7 +216,7 @@ export class WebPush {
   /** Preferences ▸ Notifications ▸ Send a test. */
   async test(deviceId: string): Promise<{ ok: boolean; error: string | null }> {
     const r = this.row(deviceId);
-    if (!r) return { ok: false, error: 'Notifications are not switched on for this iPhone.' };
+    if (!r || !this.approved(deviceId)) return { ok: false, error: 'Notifications are not switched on for this iPhone.' };
     const ok = await this.send(r, { title: 'Dexterity Connect', body: 'Notifications reach this iPhone.', tag: 'test', test: true, silent: false });
     return { ok, error: ok ? null : this.row(deviceId)?.last_error ?? 'The push service did not take the notification.' };
   }

@@ -126,7 +126,7 @@ test('a guest invite: checked by the hub, for one use, to its Space only; withdr
   await assert.rejects(priya.request('guests.inviteToSpace', { ...ask, name: 42 as never }), /must be text/);
   await assert.rejects(priya.request('guests.inviteToSpace', { ...ask, days: 1000 }), /days/);
   // a member who is not an admin of the Space cannot invite, see below; nor withdraw
-  await assert.rejects(ravi.request('guests.inviteToSpace', ask), /created this Space, its moderators/);
+  await assert.rejects(ravi.request('guests.inviteToSpace', ask), /Guests are invited by/);
 
   const inv = await priya.request('guests.inviteToSpace', { ...ask, name: 'Ana\r\nClient' });
   assert.equal(inv.guestName, 'Ana Client', 'no line breaks in a name');
@@ -202,6 +202,9 @@ test('a one-to-one invite: the guest gets Direct conversations with the chosen p
   const { owner, priya, ravi } = o;
   const ask = { userIds: [me(priya)], name: 'Carl Consultant', days: 7 };
 
+  // plain staff do not invite guests (guest-access.test.ts has who may); Priya runs a group, so she may
+  await assert.rejects(priya.request('guests.inviteDirect', ask), /Guests are invited by/);
+  await priya.request('conv.create', { kind: 'space', name: 'Priya runs this', private: true });
   // on unless the office turned it off; then people who are not administrators are told to ask
   await owner.request('admin.policy.set', { spaceGuestInvites: false });
   await assert.rejects(priya.request('guests.inviteDirect', ask), /Ask an administrator/);
