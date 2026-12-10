@@ -957,7 +957,7 @@ export class Flows {
       const actorId = e.kind === 'message.new' ? e.authorId : e.userId;
       ctx = this.makeContext(e, conv, m, this.user(m.authorId), this.user(actorId), true, false);
     } else {
-      const conv = convId ? this.conv(convId)! : { id: '', kind: 'space' as const, name: 'a Space', created_by: me.id, archived: 0 };
+      const conv = convId ? this.conv(convId)! : { id: '', kind: 'space' as const, name: 'a Space', created_by: me.id, archived: 0, deleted_at: null };
       const author = (typeof sample.authorId === 'string' ? this.user(sample.authorId) : null) ?? me;
       const name = typeof sample.fileName === 'string' ? sample.fileName.trim().slice(0, 180) : '';
       const now = this.now();
