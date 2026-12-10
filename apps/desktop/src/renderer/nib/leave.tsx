@@ -25,7 +25,7 @@ export default function LeaveView({ session, users, from: seedFrom }: { session:
   const [handover, setHandover] = useState('');
   const [note, setNote] = useState('');
   const [reason, setReason] = useState('');
-  const viaOne = !!me.one?.bridge;
+  const viaOne = !!me.one?.bridge && !!me.one.mine;
   const [plan, setPlan] = useState<NibLeavePlan | null>(null);
   const [leads, setLeads] = useState<string[]>([]);
   const [spaces, setSpaces] = useState<string[]>([]);
@@ -75,8 +75,10 @@ export default function LeaveView({ session, users, from: seedFrom }: { session:
     return (
       <div className="nib-leave">
         <p className="nib-line">Done. Enjoy the time off. I’ll keep your desk.</p>
+        {done.includes('one-away') && <p className="nib-line" role="status">Dexterity One did not answer, so this is noted in Connect only. Apply for it in Dexterity One too when it is back; this note then follows it.</p>}
+        {done.includes('one-unlinked') && <p className="nib-line" role="status">You are not linked to a Dexterity One account yet, so this is noted in Connect only. Link it in Nib (Dexterity One) and apply for the leave there.</p>}
         <ul className="nib-did">
-          {done.map((d) => {
+          {done.filter((d) => !d.startsWith('one-')).map((d) => {
             const [k, n] = d.split(':');
             const text = words[k] ?? (k === 'leads' ? (n === '1' ? 'Your lead is told.' : `${n} leads are told.`) : k === 'spaces' ? (n === '1' ? 'One Space is told.' : `${n} Spaces are told.`) : k === 'reminders' ? (n === '1' ? 'One reminder is moved.' : `${n} reminders are moved.`) : d);
             return <li key={d}><Icon name="check" size={14} /><span>{text}</span></li>;

@@ -26,7 +26,8 @@ log in One; when they change a sent day, the same lines in One are updated. Noth
    One shows its settings once: `{"one": {"url", "fingerprint", "token"}}`. "Link in emails" must be One's https
    address, and One must have its certificate.
 2. In **Connect**: Control room ▸ Integrations ▸ **Dexterity One** ▸ paste ▸ Save ▸ Test.
-3. Each person's **email in the Directory** must be their One sign-in email. That is how One finds them.
+3. Nothing per person: someone whose **email in the Directory** is their One email (and nobody else's in either app)
+   is linked by it; anyone else links once from Nib by signing in to Dexterity One ("Who a person is", below).
 
 **Stop** (either side) ends it: in One the token is withdrawn at once; in Connect the settings and anything
 waiting are removed.
@@ -86,21 +87,44 @@ waiting are removed.
 ## The bridge: One's day in Nib (10 December 2026)
 
 Dexterity One is the record for attendance, leave, permissions, tasks and task timers. Nib shows them and carries
-requests to One; it keeps no copy. Nothing new is set up: the bridge uses the same settings and token as above, and
-finds a person by the same Directory email.
+requests to One; it keeps no copy. Nothing new is set up by an administrator: the bridge uses the same settings and
+token as above. Each person is linked once to their own One employee record (see "Who a person is").
 
-- **Reading.** `POST <url>/api/connect/person/read` with `{email, day}` answers the day: `working`, `holiday`,
-  `on_leave`, `attendance {first_in, last_out, flags, late_min, status}`, `permissions`, `perms_left`, `leaves`,
-  `leave_types`, `tasks [{id, name, job, status, due, assigned_by, done, minutes_today, running_since}]` and `timer`.
-  The hub asks when a person's Nib is on screen (the tray, the wrap-up, the Pulse card), every five minutes and when
-  the window comes back. Two devices of one person within 30 seconds share one read.
-- **What this One offers.** The hub asks `POST <url>/api/connect/hello`, answered `{bridge, decide,
-  perm_max_min}` (`bridge` 2 is this version). A One from before the bridge has no such path and refuses it like
-  any unknown one (401 "login required"); the hub then checks the token on the day-sheet read, which every One
-  has. Token refused there: the token is wrong. Answered: an older One (`bridge` 0), asked for nothing more than
-  day sheets. Kept ten minutes (two for an older One, so an update is noticed without anyone doing anything).
-- **Who a person is.** The Directory email, and only while no other member has the same one. An email two
-  members share names nobody: neither reads the day, asks, cancels nor decides, and both are told why.
+**Release order: Dexterity One first, the hub second.** One's new paths are additive, so an older hub keeps working
+against a new One. A new hub against an older One works too: it finds `bridge` below 3, asks One for nothing but
+day sheets, and Nib's own leave note works as it did before the bridge. Rolling back either side returns to exactly
+that state; nothing has to be undone by hand.
+
+- **Reading.** `POST <url>/api/connect/person/read` with `{uid, day}` answers the day: `working`, `holiday`,
+  `on_leave`, `attendance {first_in, last_out, flags, late_min, status, required_out}`, `permissions`, `perms_left`,
+  `leaves`, `leave_types`, `tasks [{id, name, job, status, due, assigned_by, done, minutes_today, running_since}]`
+  and `timer`. The hub asks when a person's Nib is on screen (the tray, the wrap-up, the Pulse card), every five
+  minutes and when the window comes back. Two devices of one person within 30 seconds share one read.
+- **What this One offers.** The hub asks `POST <url>/api/connect/hello`, answered `{bridge, office,
+  perm_max_min}` (`bridge` 3 is this version; 1 and 2 were never released). `office` is One's own name for its
+  database, made once. A One from before the bridge has no such path and refuses it like any unknown one (401
+  "login required"); the hub then checks the token on the day-sheet read, which every One has. Token refused
+  there: the token is wrong. Answered: an older One (`bridge` 0), asked for nothing more than day sheets, and
+  never reported as a refused token. Kept ten minutes (two for an older One, so an update is noticed without
+  anyone doing anything).
+- **Who a person is.** One's employee record is the identity. Each Connect member is linked to exactly one One
+  employee number (`one_links` on the hub, `connect_links` in One), and every read and write goes by that number;
+  the hub cannot ask in the name of an email, and One refuses a number that is not linked.
+  - *By email, automatically:* when the Directory email names exactly one member in Connect and
+    `POST <url>/api/connect/link/find` `{email}` finds exactly one active employee with it in One. Asked once per
+    person and email, again after an hour.
+  - *Otherwise, by signing in once:* the box shows **Link your Dexterity One account**; the person gives their One
+    email and password, the hub passes them to `link/verify`, and One checks them under its own rules (its limit
+    on wrong tries; a temporary password must be changed in One first). The hub keeps the employee number only. It
+    never stores, logs or reads a One password.
+  - One employee is linked to one member only. Changing a Directory email afterwards moves nothing. Signing in to
+    another One account replaces the person's own link: notes that followed the old account's leave stay, unlinked,
+    and the new account starts from a silent baseline.
+  - Not linked: nothing of anyone's is read or done, and Nib's own leave note still works.
+- **The same One.** The hub remembers the `office` it was first linked to. If the server at the address answers
+  with another one (a rebuilt or restored database, whose numbers mean other people), nothing is read or changed
+  and the Control room says so; an administrator confirms with **This is our Dexterity One now**, which drops every
+  link (they are made again by email or sign-in) and leaves all leave notes in place.
 - **Who did it.** Every request, decision and cancellation carries `actor` (the Connect name and account); One
   writes it into its audit line.
 - **One away, or older than the bridge:** the box says so and shows nothing from One. An older reading is never
@@ -110,11 +134,18 @@ finds a person by the same Directory email.
 - **Attendance.** When One has flagged today (late, no punch, left early, no out-punch) and nothing answers the
   flag yet, the tray shows what One wants, with **Ask for a permission** and **Apply for leave**. Once One has the
   request (not rejected), or the day is excused, or the person is on approved leave, the ask is gone.
-- **Asking.** `POST <url>/api/connect/permission/apply` `{email, kind, day, reason, minutes}` (minutes are needed
-  for leaving early, where One has no punch to work them out from; the form asks for them) and
-  `POST <url>/api/connect/leave/apply` `{email, type, from_date, to_date, half, reason}` make the request in One as
-  that person. One applies its own rules (quota, the 60-minute limit, clashes, a reason for sick leave), tells its
-  own approvers and writes its audit line; a refusal is shown in One's words.
+- **Asking.** `POST <url>/api/connect/permission/apply` `{uid, kind, day, reason, minutes}` and
+  `POST <url>/api/connect/leave/apply` `{uid, type, from_date, to_date, half, reason}` make the request in One as
+  that person. One applies its own rules (quota, clashes, a reason for sick leave), tells its own approvers and
+  writes its audit line ("... via Connect", with the acting person); a refusal is shown in One's words.
+- **Permissions.** One has two kinds, late arrival and leaving early (there is no mid-day kind). The form asks the
+  kind, the day, the reason, and the minutes, or for leaving early the time of leaving, from which the minutes are
+  worked out against the end of the person's day as One gives it (`required_out`). The hub checks before sending
+  what One would refuse anyway: late or early, a reason, a day within seven days of today, 1 to `perm_max_min`
+  minutes (needed for leaving early, and for a late arrival One has no punch for). Everything else is One's: already
+  asked, the month's limit, a holiday. One has no rule about office hours or about a permission on a day of leave
+  or half-day leave, so none is applied here. Asking past the month's limit, or for more minutes than a permission
+  covers, makes One record a loss-of-pay notice; the form says so before sending.
 - **Tasks and the timer.** The tray lists the person's open tasks and those finished today, who gave them, the due
   date and the minutes on the timer today; a green dot and one line show a running timer (also on the Pulse card).
   Nothing here starts, stops or completes a task.
@@ -126,24 +157,38 @@ finds a person by the same Directory email.
 - **Notices from One.** One also sends its attendance and timer news (late arrival, no punch, loss of pay, requests
   to approve, timer stopped, time nearly up, no task running) through Nib, as tool notices
   ([`TOOL-NOTICES.md`](TOOL-NOTICES.md)); each is keyed by the news and the day, so it arrives once.
-- **Ops:** `nib.one.day`, `nib.one.leave`, `nib.one.permission`, `nib.one.decide`, `nib.one.cancel`,
-  `nib.one.office`. Tests: `apps/hub/test/onebridge.test.ts`, `apps/hub/test/onesync.test.ts`.
+- **Guests, clients and bots** have none of this: every `nib.one.*` op and Nib's leave ops are refused on the hub,
+  with One connected or not.
+- **Ops:** `nib.one.day`, `nib.one.signin`, `nib.one.leave`, `nib.one.permission`, `nib.one.decide`,
+  `nib.one.cancel`, `nib.one.office`; for administrators `admin.one.release`, `admin.one.adopt`. Tests: `apps/hub/test/onebridge.test.ts`, `apps/hub/test/onesync.test.ts`.
 
 ### Leave: one record, in One
 
 With One connected, leave is asked for, approved and cancelled in One, from either app. Nib's leave note (away
 status, calendar block, leads told, cover and handover) follows One's leave; it is never a second record.
 
-- **The office read.** `POST <url>/api/connect/office/read` `{day}` answers `people [{email, first_in, last_out,
-  flags, leave, site, tasks_open, tasks_done, minutes, running}]` and `leaves [{id, email, type, from_date, to_date,
-  half, status}]` for leave ending today or later (no reasons); each person also has `tasks [{id, name, job, done,
-  minutes, running, assigned_by}]`. The hub reads it every two minutes, and at once after anything asked, decided
+- **The office read.** `POST <url>/api/connect/office/read` `{day, linked: [leave numbers]}` answers `office`,
+  `people [{uid, first_in, last_out, flags, leave, site, tasks_open, tasks_done, minutes, running, tasks}]` (linked
+  people only), `leaves [{id, uid, type, from_date, to_date, half, status}]` for leave ending today or later (no
+  reasons), and `gone`: those of the `linked` numbers One has a record of having taken off (One deletes a cancelled
+  leave; a trigger keeps the number). The hub reads it every two minutes, and at once after anything asked, decided
   or cancelled from Connect. One read at a time.
-- **Used whole or not at all.** The answer must name the day asked for and carry a `people` list and a `leaves`
-  list in which every row has its number, email, dates and status. Anything else is refused: nothing is made,
-  moved or taken off, and the views say One's answer could not be used.
-- **The first read links silently.** An office that already has leave in One gets its notes (status, calendar) on
-  the first read without a message to anyone. Only leave approved after that is told.
+- **Used whole or not at all.** The answer must name the day asked for and the office the hub knows, carry the
+  three lists, and every row must be whole (number, employee number, dates, status); `gone` may only name numbers
+  the hub asked about; where people are linked the people list may not be empty. Anything else, a timeout, a 5xx
+  or a refused token: nothing is made, moved or taken off, and the views say One could not be read.
+- **A note comes off only on One's word about that leave.** One lists it as no longer approved, or names its
+  number in `gone`. A leave merely missing from an answer changes nothing.
+- **Too many at once are held.** If one read would take off more than 3 notes and more than a quarter of the notes
+  that follow One, nothing is taken off; the administrators are told once (a line from Nib, and the Control room),
+  and one of them lets exactly those through after checking in One. If One shows the leaves again, the hold ends
+  by itself.
+- **Reversible.** What the person chose stays with the leave's number for a week after a note is taken off: if One
+  shows the leave as approved again, the note is back as it was.
+- **Each person starts from a silent baseline.** The first read after a person is linked (all at once, in phases,
+  or after linking to another account) gives their existing leave its notes (status, calendar) without a message
+  to anyone. Only leave approved after that is told. The baseline is kept in the database, so a hub restart or
+  signing in again tells nobody anything twice.
 - **Approved in One -> one leave note.** Each approved leave gets one note, keyed by One's leave number
   (`one_leaves`), so reading again does nothing. A note the person had already made for exactly those days is
   linked, not doubled; a note that only overlaps is another leave and is left alone, unlinked. A leave that began
@@ -155,24 +200,22 @@ status, calendar block, leads told, cover and handover) follows One's leave; it 
   (`one_leave_plans`) and is used when One approves; it is dropped if One rejects or the request is withdrawn.
   A leave approved without having been asked here uses the form's defaults: the suggested leads are told, no
   spaces, reminders moved, no cover.
-- **Changed or gone in One.** New dates: the note moves, keeping cover and handover. Cancelled, or no longer
-  approved: the note comes off (status, calendar, day sheets). One's own notice tells the person.
-- **A read that fails changes nothing.** No note is made or taken off unless One answered.
-- **Cancelling in Connect** goes to One first (`leave/cancel` `{email, id}`). One decides who may: the person
+- **Changed in One.** New dates: the note moves, keeping cover and handover. One's own notice tells the person.
+- **Cancelling in Connect** goes to One first (`leave/cancel` `{uid, id}`). One decides who may: the person
   before the final decision, the management any time. If One refuses, the note stays and One's words are shown.
-- **Someone One does not know** (no person with that email), **or an older One:** Nib's own leave note, as
-  without One. One unreachable: nothing is made, and the person is told. Two members sharing one email are matched
-  to nobody.
+- **Leave always works.** Not linked to One, an older One, One not reachable, or One not taking the hub's token:
+  the leave is noted in Connect as without One, and the answer says it is in Connect only and to apply in One too.
+  When the same days are later approved in One, that note is linked, not doubled. One refusing by its own rule:
+  nothing is made, and One's words are shown.
 - **Older desktop apps.** An app from before this cannot show "asked, not yet approved" and has no reason field,
   so its leave request is refused with words it shows as an error (update, or apply in One). The new app sends
   `viaOne`. Guests and bots are refused as everywhere in Nib.
-- **Approving.** `person/read` also answers `approvals`: what waits for this person under One's own rules. Nib
-  shows them with Approve and Reject; `leave/decide` and `permission/decide` `{email, id, action, note}` decide in
-  One as that person. **This is off in One until an administrator switches it on** (Dexterity One, Connect
-  settings, "Approving from Connect"): while off, One refuses approve and reject from Connect and cancelling
-  someone else's leave, Nib shows the requests with "Decide it in Dexterity One" and no buttons. A person's own
-  pending request can always be withdrawn. Decided in One meanwhile: One refuses ("this request is not waiting for you") and nothing
-  changes. One's own notice remains the alert; the hub sends none of its own.
+- **Approving.** `person/read` also answers `approvals`: what waits for this person under One's own rules (who
+  leads whom, who gives the final approval). Nib shows them with Approve and Reject; `leave/decide` and
+  `permission/decide` `{uid, id, action, note}` decide in One as that linked person, and One's own gates say
+  whether they may. There is no switch and no extra set-up; the earlier "Approving from Connect" switch is gone.
+  Decided in One meanwhile: One refuses ("this request is not waiting for you") and nothing changes. One's own
+  notice remains the alert; the hub sends none of its own.
 
 ### The register, a lead's card and who's in
 

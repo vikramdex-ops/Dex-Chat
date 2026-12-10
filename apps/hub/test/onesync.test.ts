@@ -13,27 +13,36 @@ import { office, me } from './office.ts';
 import { loadOrCreateCertificate } from '../src/tls.ts';
 import { localDate } from '../src/work.ts';
 import { oneOfficeFrom } from '../src/onelink.ts';
-
 const today = localDate(Date.now());
 const plus = (n: number) => { const d = new Date(); d.setDate(d.getDate() + n); return localDate(d.getTime()); };
 const EMAIL = { priya: 'priya@dexterity.example', ravi: 'ravi@dexterity.example', owner: 'owner@dexterity.example' };
 
 interface Leave { id: number; email: string; type: string; from_date: string; to_date: string; half: string; status: string; reason: string }
 interface Perm { id: number; email: string; day: string; kind: string; minutes: number; status: string }
+/** One's employee numbers. */
+const UID: Record<string, number> = { [EMAIL.priya]: 11, [EMAIL.ravi]: 12, [EMAIL.owner]: 13 };
 
-/** One, as far as the bridge sees it. ravi leads priya; owner is the final approver ("PE"). */
+/**
+ * One, as far as the bridge sees it: everything by a linked employee number, a link made by an email that names one employee
+ * or by signing in, a leave row deleted when cancelled (with a record that it was). ravi leads priya; owner is the final approver ("PE").
+ */
 async function fakeOne() {
   const certDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fake-one-'));
   const cert = loadOrCreateCertificate(certDir, 'one.office.test');
   const leaves: Leave[] = [];
   const perms: Perm[] = [];
+  const staff: Array<{ id: number; email: string; password: string; temp?: boolean }> = Object.entries(UID).map(([email, id]) => ({ id, email, password: `pw-${id}` }));
   const known = new Set(Object.values(EMAIL));
+  const links = new Set<number>();
+  const gone = new Set<number>();
   const people: Record<string, Record<string, unknown>> = {};
-  // `old`: a One from before the bridge. `decide`: One's switch for approving from Connect. `office`: a broken office answer
-  const state = { status: 200, calls: [] as string[], bodies: [] as Array<{ path: string; body: Record<string, unknown> }>, old: false, decide: true, office: null as null | 'noleaves' | 'wrongday' | 'badrow' | 'empty' };
+  // `old`: a One from before the bridge. `office`: a broken office answer. `id`: One's own name for itself
+  const state = { status: 200, calls: [] as string[], bodies: [] as Array<{ path: string; body: Record<string, unknown> }>, old: false, id: 'a1b2c3d4e5f60718',
+    office: null as null | 'noleaves' | 'wrongday' | 'badrow' | 'empty' | 'nopeople' | 'badgone' | 'otherone' | 'nogone' };
   let next = 100;
   const lead = (email: string) => email === EMAIL.ravi;
   const pe = (email: string) => email === EMAIL.owner;
+  const uidOf = (email: string) => staff.find((s) => s.email === email)?.id ?? 0;
   const srv = https.createServer({ key: cert.key, cert: cert.cert }, (req, res) => {
     let b = '';
     req.on('data', (c) => { b += c; });
@@ -43,34 +52,57 @@ async function fakeOne() {
       state.calls.push(req.url ?? '');
       const p = (req.url ?? '').replace('/api/connect/', '');
       state.bodies.push({ path: p, body });
+      if (state.status === 0) return;   // never answers
       if (state.status !== 200) return send(state.status, { error: 'away' });
       // a path this One does not have is answered as any stranger is, whatever the token (as the real server does)
-      const paths = state.old ? ['dlog/read', 'dlog/write'] : ['dlog/read', 'dlog/write', 'hello', 'person/read', 'office/read', 'leave/apply', 'permission/apply', 'leave/decide', 'permission/decide', 'leave/cancel'];
+      const paths = state.old ? ['dlog/read', 'dlog/write'] : ['dlog/read', 'dlog/write', 'hello', 'link/find', 'link/verify', 'link/drop', 'person/read', 'office/read', 'leave/apply', 'permission/apply', 'leave/decide', 'permission/decide', 'leave/cancel'];
       if (!paths.includes(p)) return send(401, { error: 'login required' });
       if (req.headers.authorization !== 'Bearer dxo_testtoken_0123456789abcdef') return send(401, { error: 'the token from Dexterity One is missing or was withdrawn' });
-      const email = String(body.email ?? '').toLowerCase();
-      if (p === 'hello') return send(200, { bridge: 2, decide: state.decide, perm_max_min: 60 });
-      if (p === 'dlog/read') return known.has(email) ? send(200, { entries: [] }) : send(404, { error: 'no active person in Dexterity One has that email' });
-      if (p === 'office/read') {
-        if (state.office === 'empty') return send(200, {});
-        if (state.office === 'noleaves') return send(200, { day: body.day, working: true, people: [] });
-        if (state.office === 'wrongday') return send(200, { day: '2020-01-01', working: true, people: [], leaves: [] });
-        if (state.office === 'badrow') return send(200, { day: body.day, working: true, people: [], leaves: [...leaves.filter((l) => l.to_date >= String(body.day)).slice(1), { id: 'x', email: 'priya@dexterity.example' }] });
-        return send(200, {
-          day: body.day, working: true,
-          people: [...known].map((e) => ({ email: e, first_in: null, last_out: null, flags: [], leave: leaves.some((l) => l.email === e && l.status === 'Approved' && l.from_date <= today && l.to_date >= today) ? 'day' : null, site: false, tasks_open: 0, tasks_done: 0, minutes: 0, running: null, tasks: [], ...(people[e] ?? {}) })),
-          leaves: leaves.filter((l) => l.to_date >= String(body.day)).map(({ reason: _r, ...l }) => l),
-        });
+      if (p === 'hello') return send(200, { bridge: 3, office: state.id, perm_max_min: 60 });
+      if (p === 'link/find' || p === 'link/verify') {
+        const hits = staff.filter((s) => s.email === String(body.email ?? '').trim().toLowerCase() && known.has(s.email));
+        if (p === 'link/find') {
+          if (hits.length !== 1) return send(200, { id: null, why: hits.length ? 'many' : 'none' });
+        } else {
+          if (hits.length !== 1 || String(body.password ?? '').trim() !== hits[0].password) return send(401, { error: 'wrong email or password' });
+          if (hits[0].temp) return send(403, { error: 'sign in to Dexterity One once and choose your own password, then link here' });
+        }
+        links.add(hits[0].id);
+        return send(200, { id: hits[0].id, name: hits[0].email.split('@')[0] });
       }
-      if (!known.has(email)) return send(404, { error: 'no active person in Dexterity One has that email' });
+      if (p === 'dlog/read' && body.uid === undefined) {
+        const e = String(body.email ?? '').toLowerCase();
+        return known.has(e) ? send(200, { entries: [] }) : send(404, { error: 'no active person in Dexterity One has that email' });
+      }
+      if (p === 'office/read') {
+        const asked = Array.isArray(body.linked) ? body.linked as number[] : [];
+        const shown = leaves.filter((l) => l.to_date >= String(body.day) && links.has(uidOf(l.email)) && known.has(l.email)).map(({ reason: _r, email, ...l }) => ({ ...l, uid: uidOf(email) }));
+        const who = staff.filter((s) => links.has(s.id) && known.has(s.email)).map((s) => ({ uid: s.id, first_in: null, last_out: null, flags: [], leave: leaves.some((l) => l.email === s.email && l.status === 'Approved' && l.from_date <= today && l.to_date >= today) ? 'day' : null, site: false, tasks_open: 0, tasks_done: 0, minutes: 0, running: null, tasks: [], ...(people[s.email] ?? {}) }));
+        const base = { day: body.day, at: 'now', office: state.id, working: true, people: who, leaves: shown, gone: asked.filter((x) => gone.has(x)) };
+        if (state.office === 'empty') return send(200, {});
+        if (state.office === 'noleaves') return send(200, { ...base, leaves: undefined });
+        if (state.office === 'nogone') return send(200, { ...base, gone: undefined });
+        if (state.office === 'wrongday') return send(200, { ...base, day: '2020-01-01' });
+        if (state.office === 'badrow') return send(200, { ...base, leaves: [...shown.slice(1), { id: 'x', uid: 11 }] });
+        if (state.office === 'nopeople') return send(200, { ...base, people: [], leaves: [], gone: asked });
+        if (state.office === 'badgone') return send(200, { ...base, leaves: [], gone: [...asked, 424242] });
+        if (state.office === 'otherone') return send(200, { ...base, office: 'ffffffffffffffff', leaves: [], gone: asked });
+        return send(200, base);
+      }
+      const me_ = staff.find((s) => s.id === body.uid && known.has(s.email));
+      if (typeof body.uid !== 'number') return send(400, { error: 'which person? (the linked employee number)' });
+      if (!me_ || !links.has(me_.id)) return send(403, { error: 'this person is not linked from Connect' });
+      const email = me_.email;
+      if (p === 'link/drop') { links.delete(me_.id); return send(200, { ok: true }); }
+      if (p === 'dlog/read') return send(200, { entries: [] });
       if (p === 'person/read') {
         const wait = [
           ...leaves.filter((l) => l.email !== email && ((l.status === 'Pending' && lead(email)) || ((l.status === 'Pending' || l.status === 'Lead approved') && pe(email))))
-            .map((l) => ({ kind: 'leave', id: l.id, who: l.email.split('@')[0], email: l.email, status: l.status, title: `${l.type} leave`, from: l.from_date, to: l.to_date, days: 1, reason: l.reason })),
+            .map((l) => ({ kind: 'leave', id: l.id, who: l.email.split('@')[0], uid: uidOf(l.email), status: l.status, title: `${l.type} leave`, from: l.from_date, to: l.to_date, days: 1, reason: l.reason })),
           ...perms.filter((x) => x.email !== email && ((x.status === 'Pending' && lead(email)) || ((x.status === 'Pending' || x.status === 'Lead approved') && pe(email))))
-            .map((x) => ({ kind: 'permission', id: x.id, who: x.email.split('@')[0], email: x.email, status: x.status, title: `Late arrival, ${x.minutes} min`, from: x.day, to: x.day, days: null, reason: 'Bus' })),
+            .map((x) => ({ kind: 'permission', id: x.id, who: x.email.split('@')[0], uid: uidOf(x.email), status: x.status, title: `Late arrival, ${x.minutes} min`, from: x.day, to: x.day, days: null, reason: 'Bus' })),
         ];
-        return send(200, { day: body.day, working: true, on_leave: false, attendance: null, perms_left: 3, leave_types: ['Casual', 'Sick', 'Comp-off'], tasks: [], timer: null, decide: state.decide, perm_max_min: 60,
+        return send(200, { day: body.day, uid: me_.id, working: true, on_leave: false, attendance: null, perms_left: 3, leave_types: ['Casual', 'Sick', 'Comp-off'], tasks: [], timer: null, perm_max_min: 60,
           leaves: leaves.filter((l) => l.email === email), permissions: perms.filter((x) => x.email === email), approvals: wait });
       }
       if (p === 'leave/apply') {
@@ -80,18 +112,22 @@ async function fakeOne() {
         leaves.push(l);
         return send(200, { id: l.id });
       }
+      if (p === 'permission/apply') {
+        if (perms.some((x) => x.email === email && x.day === body.day && x.kind === body.kind && x.status !== 'Rejected')) return send(400, { error: 'you already asked for this' });
+        const x: Perm = { id: next++, email, day: String(body.day), kind: String(body.kind), minutes: Number(body.minutes ?? 18), status: 'Pending' };
+        perms.push(x);
+        return send(200, { id: x.id, left: 2 });
+      }
       if (p === 'leave/cancel') {
         const i = leaves.findIndex((l) => l.id === body.id);
         if (i < 0) return send(404, { error: 'not found' });
         const l = leaves[i];
-        if (l.email !== email && !state.decide) return send(403, { error: "cancelling someone else's leave from Connect is switched off in Dexterity One: do it here" });
         if (!(pe(email) || (l.email === email && (l.status === 'Pending' || l.status === 'Lead approved')))) return send(403, { error: 'you can only cancel your own requests before the final decision' });
-        leaves.splice(i, 1);
+        leaves.splice(i, 1); gone.add(l.id);
         return send(200, { ok: true });
       }
       if (p === 'leave/decide' || p === 'permission/decide') {
         const r = (p === 'leave/decide' ? leaves : perms).find((x) => x.id === body.id) as Leave | Perm | undefined;
-        if (!state.decide) return send(403, { error: 'approving from Connect is switched off in Dexterity One: decide it here' });
         if (!r) return send(404, { error: 'not found' });
         if (r.email === email) return send(403, { error: 'you cannot approve your own leave' });
         let to: string;
@@ -109,7 +145,9 @@ async function fakeOne() {
   const settings = JSON.stringify({ one: { url: `https://127.0.0.1:${port}`, fingerprint: cert.fingerprint.replace(/:/g, '').toLowerCase(), token: 'dxo_testtoken_0123456789abcdef' } });
   const close = () => { srv.closeAllConnections(); srv.close(); fs.rmSync(certDir, { recursive: true, force: true }); };
   const add = (l: Partial<Leave> & { email: string }) => { const x: Leave = { id: next++, type: 'Casual', from_date: today, to_date: today, half: '', status: 'Approved', reason: '', ...l }; leaves.push(x); return x; };
-  return { leaves, perms, people, known, state, settings, close, add, nextId: () => next++ };
+  /** Cancelled in One itself: the row is deleted, and One keeps the record that it was. */
+  const cancel = (l: Leave) => { leaves.splice(leaves.indexOf(l), 1); gone.add(l.id); };
+  return { leaves, perms, people, known, staff, links, gone, state, settings, close, add, cancel, nextId: () => next++ };
 }
 
 /** `seed`: the first read of One is already behind us (it tells nobody; a test about that read passes false). */
@@ -132,20 +170,25 @@ async function setup(link = true, seed = true) {
   return { ...o, one, notes, live, lines, posts, user };
 }
 
-test('One’s office read is used whole or not at all: another day, a missing list or a leave that cannot be read is refused', () => {
-  const ok = { day: today,
-    people: [{ email: 'A@x.com', first_in: `${today}T09:31:00`, leave: 'First half', site: true, tasks_open: 3, tasks_done: 1, minutes: 95.4, running: 'ISO',
-      tasks: [{ id: 4, name: 'ISO', job: 'P-12', done: false, minutes: 95, running: true, assigned_by: 'Ravi' }, { name: 'no id' }, { id: 5 }] }, { first_in: 'x' }, { email: 'nobody' }],
-    leaves: [{ id: 1, email: 'a@x.com', type: 'Casual', from_date: today, to_date: today, half: 'Second half', status: 'Approved' }] };
-  const o = oneOfficeFrom(ok, today, 7);
-  assert.deepEqual(o.people, [{ email: 'a@x.com', firstIn: `${today}T09:31:00`, leave: 'half', site: true, tasksOpen: 3, tasksDone: 1, minutes: 95, running: 'ISO',
-    tasks: [{ id: 4, name: 'ISO', job: 'P-12', done: false, minutes: 95, running: true, assignedBy: 'Ravi' }] }], 'a person without an email is left out, the rest stands');
-  assert.deepEqual(o.leaves, [{ id: 1, email: 'a@x.com', type: 'Casual', from: today, to: today, half: 'pm', status: 'Approved' }]);
+test('One’s office read is used whole or not at all: another day, another office, a missing list, a leave or a "taken off" that cannot be right is refused', () => {
+  const ID = 'a1b2c3d4e5f60718';
+  const ok = { day: today, office: ID, gone: [9],
+    people: [{ uid: 4, first_in: `${today}T09:31:00`, leave: 'First half', site: true, tasks_open: 3, tasks_done: 1, minutes: 95.4, running: 'ISO',
+      tasks: [{ id: 4, name: 'ISO', job: 'P-12', done: false, minutes: 95, running: true, assigned_by: 'Ravi' }, { name: 'no id' }, { id: 5 }] }],
+    leaves: [{ id: 1, uid: 4, type: 'Casual', from_date: today, to_date: today, half: 'Second half', status: 'Approved' }] };
+  const o = oneOfficeFrom(ok, today, 7, [9, 10]);
+  assert.deepEqual(o.people, [{ uid: 4, firstIn: `${today}T09:31:00`, leave: 'half', site: true, tasksOpen: 3, tasksDone: 1, minutes: 95, running: 'ISO',
+    tasks: [{ id: 4, name: 'ISO', job: 'P-12', done: false, minutes: 95, running: true, assignedBy: 'Ravi' }] }]);
+  assert.deepEqual(o.leaves, [{ id: 1, uid: 4, type: 'Casual', from: today, to: today, half: 'pm', status: 'Approved' }]);
+  assert.deepEqual([o.gone, o.office], [[9], ID]);
   const leave = ok.leaves[0];
+  const person = ok.people[0];
   for (const bad of [null, 4, {}, [], { people: 'x', leaves: {} }, { ...ok, day: plus(1) }, { ...ok, day: undefined }, { ...ok, leaves: undefined }, { ...ok, people: undefined }, { ...ok, leaves: {} },
-    { ...ok, leaves: [leave, { ...leave, id: 0 }] }, { ...ok, leaves: [{ ...leave, from_date: 'soon' }] }, { ...ok, leaves: [{ ...leave, status: undefined }] }, { ...ok, leaves: [{ ...leave, email: 'x' }] },
+    { ...ok, office: undefined }, { ...ok, office: 'not hex' }, { ...ok, gone: undefined }, { ...ok, gone: [77] }, { ...ok, gone: [9, 9] }, { ...ok, gone: ['9x'] }, { ...ok, gone: [0] },
+    { ...ok, people: [person, { first_in: 'x' }] }, { ...ok, people: [person, { email: 'a@x.com' }] }, { ...ok, people: [person, person] }, { ...ok, people: [person, 'x'] },
+    { ...ok, leaves: [leave, { ...leave, id: 0 }] }, { ...ok, leaves: [{ ...leave, from_date: 'soon' }] }, { ...ok, leaves: [{ ...leave, status: undefined }] }, { ...ok, leaves: [{ ...leave, uid: undefined, email: 'a@x.com' }] },
     { ...ok, leaves: [{ ...leave, from_date: plus(2) }] }, { ...ok, leaves: [leave, leave] }, { ...ok, leaves: [leave, 'x'] }]) {
-    assert.throws(() => oneOfficeFrom(bad, today, 1), /cannot be used/, JSON.stringify(bad)?.slice(0, 80));
+    assert.throws(() => oneOfficeFrom(bad, today, 1, [9, 10]), /cannot be used/, JSON.stringify(bad)?.slice(0, 80));
   }
 });
 
@@ -273,14 +316,23 @@ test('cancelled in One: the note goes; One away or failing changes nothing; chan
     assert.equal(notes(me(priya)).length, 2);
     assert.doesNotMatch((await user(ravi, me(priya))).statusText ?? '', /^On leave/, 'not away today any more');
 
-    // cancelled in One (the row is gone)
+    // the leave is simply not in One's answer, and One does not say it was taken off: that proves nothing, the note stays
     one.leaves.length = 0;
+    await hub.nib.oneSync(true);
+    assert.equal(live(me(priya)).length, 1, 'absence is not a cancellation');
+    assert.equal(hub.store.db.prepare('SELECT COUNT(*) AS n FROM one_leaves').get()!.n, 1, 'and it stays linked');
+    // cancelled in One: One names that very leave as taken off
+    one.gone.add(kept.id);
     await hub.nib.oneSync(true);
     assert.equal(live(me(priya)).length, 0);
     assert.equal((await priya.request('nib.me')).leave, null);
     assert.deepEqual(lines(me(priya)).filter((r) => r.startsWith('one-leave')), [], 'One sends the notice of a cancelled leave; Nib adds none');
     await hub.nib.oneSync(true);
     assert.equal(hub.store.db.prepare('SELECT COUNT(*) AS n FROM one_leaves').get()!.n, 0);
+    // reversible: One shows the leave as approved again (taken off by mistake, a restore): the note is back, with the cover chosen
+    one.gone.delete(kept.id); one.leaves.push(kept);
+    await hub.nib.oneSync(true);
+    assert.deepEqual(live(me(priya)).map((n) => [n.from_date, n.to_date, n.cover_id]), [[plus(1), plus(2), me(ravi)]]);
   } finally { one.close(); }
 });
 
@@ -322,21 +374,33 @@ test('cancelling in Connect goes to One first: withdrawn while pending; an appro
   } finally { one.close(); }
 });
 
-test('someone One does not know keeps Nib’s own leave note; One away when asking makes nothing; a half day and comp-off map across', async () => {
-  const { hub, priya, ravi, one, live } = await setup();
+test('leave always works: not linked to One, or One away, it is noted in Connect and says so; a half day and comp-off map across', async () => {
+  const { hub, owner, priya, ravi, one, live } = await setup(false);
   try {
+    // ravi has no employee in One: no link, so his leave is Nib's own note, and the answer says why
     one.known.delete(EMAIL.ravi);
+    await owner.request('admin.one.set', { settings: one.settings });
+    await hub.nib.oneSync(true);
     const r = await ravi.request('nib.leave', { viaOne: true, kind: 'annual', from: plus(1), to: plus(1) });
     assert.ok(r.leave, 'noted here, as without One');
+    assert.ok(r.done.includes('one-unlinked') && !r.done.includes('one-asked'));
     assert.equal(one.leaves.length, 0);
     await ravi.request('nib.leave.cancel', { id: r.leave!.id });
     assert.equal(live(me(ravi)).length, 0);
 
-    one.state.status = 503;
-    await assert.rejects(priya.request('nib.leave', { viaOne: true, kind: 'annual', from: plus(1), to: plus(1) }), /Dexterity One answered 503/);
+    // One does not answer: the person is away all the same, so it is noted here, truthfully, and nothing waits for One
+    for (const status of [503, 500, 401]) {
+      one.state.status = status;
+      hub.nib.setClock(hub.nib.now() + 11 * 60_000);   // what One offers is asked afresh
+      const a = await priya.request('nib.leave', { viaOne: true, kind: 'annual', from: plus(1), to: plus(1) });
+      assert.ok(a.leave && a.done.includes('one-away'), `${status}: noted in Connect, and the answer says One was away`);
+      assert.doesNotMatch(a.done.join(' '), /token/);
+      assert.equal(hub.store.db.prepare('SELECT COUNT(*) AS n FROM one_leave_plans').get()!.n, 0);
+      one.state.status = 200;
+      await priya.request('nib.leave.cancel', { id: a.leave!.id });
+    }
+    hub.nib.setClock(null);
     assert.equal(live(me(priya)).length, 0);
-    assert.equal(hub.store.db.prepare('SELECT COUNT(*) AS n FROM one_leave_plans').get()!.n, 0);
-    one.state.status = 200;
 
     await priya.request('nib.leave', { viaOne: true, kind: 'half', from: plus(1), to: plus(1), half: 'pm' });
     await priya.request('nib.leave', { viaOne: true, kind: 'comp', from: plus(3), to: plus(3) });
@@ -349,20 +413,14 @@ test('someone One does not know keeps Nib’s own leave note; One away when aski
     await assert.rejects(priya.request('nib.leave', { viaOne: true, kind: 'annual', from: plus(-1), to: today }), /starts today or later/);
     await assert.rejects(priya.request('nib.leave', { viaOne: true, kind: 'annual', from: plus(3), to: plus(3) }), /already have leave on those days/);
     assert.equal(one.state.calls.length, calls);
-  } finally { one.close(); }
+  } finally { hub.nib.setClock(null); one.close(); }
 });
 
-test('two members with one email are matched to nobody; a leave far ahead is noted too', async () => {
-  const { hub, owner, priya, ravi, one, live } = await setup();
+test('a leave far ahead is noted too', async () => {
+  const { hub, ravi, one, live } = await setup();
   try {
-    await owner.request('admin.org.setProfile', { userId: me(ravi), email: EMAIL.priya });
-    one.add({ email: EMAIL.priya, from_date: plus(1), to_date: plus(1) });
-    await hub.nib.oneSync(true);
-    assert.equal(live(me(priya)).length + live(me(ravi)).length, 0);
-    await owner.request('admin.org.setProfile', { userId: me(ravi), email: EMAIL.ravi });
     one.add({ email: EMAIL.ravi, from_date: plus(200), to_date: plus(201) });
     await hub.nib.oneSync(true);
-    assert.equal(live(me(priya)).length, 1);
     assert.deepEqual(live(me(ravi)).map((n) => n.from_date), [plus(200)]);
   } finally { one.close(); }
 });
@@ -479,74 +537,349 @@ test('a hand-made note is linked only for exactly the same days; one that merely
     assert.deepEqual(links(), [[same.id, exact.id]], 'the same days are the same leave; the overlapping one is not linked');
     assert.deepEqual(live(me(priya)).map((n) => n.id), [wide.id], 'and no second note is made over it');
     // One's single day is cancelled: the five-day note is not One's to take off
-    one.leaves.splice(one.leaves.indexOf(inside), 1);
+    one.cancel(inside);
     await hub.nib.oneSync(true);
     assert.deepEqual(live(me(priya)).map((n) => [n.id, n.from_date, n.to_date]), [[wide.id, plus(3), plus(7)]]);
     // the linked one does follow One
-    one.leaves.splice(one.leaves.indexOf(same), 1);
+    one.cancel(same);
     await hub.nib.oneSync(true);
     assert.equal(live(me(ravi)).length, 0);
   } finally { one.close(); }
 });
 
-test('an office read that cannot be used removes nothing: no leaves list, another day, an unreadable leave, an empty answer', async () => {
+test('an office read that cannot be used removes nothing: missing lists, another day, an unreadable leave, an empty answer, nobody in it, a made-up "taken off", another server', async () => {
   const { hub, priya, ravi, one, live } = await setup();
   try {
     one.add({ email: EMAIL.priya, from_date: plus(1), to_date: plus(2) });
     one.add({ email: EMAIL.ravi, from_date: plus(5), to_date: plus(5) });
     await hub.nib.oneSync(true);
     assert.equal(live(me(priya)).length + live(me(ravi)).length, 2);
-    for (const bad of ['empty', 'noleaves', 'wrongday', 'badrow'] as const) {
+    for (const bad of ['empty', 'noleaves', 'nogone', 'wrongday', 'badrow', 'nopeople', 'badgone', 'otherone'] as const) {
       one.state.office = bad;
       await hub.nib.oneSync(true);
       assert.equal(live(me(priya)).length + live(me(ravi)).length, 2, `${bad}: the notes stay`);
       assert.equal((hub.store.db.prepare('SELECT COUNT(*) AS n FROM one_leaves').get() as { n: number }).n, 2, `${bad}: and stay linked`);
       const v = await priya.request('nib.one.office');
-      assert.match(v.error ?? '', /cannot be used/, bad);
+      assert.match(v.error ?? '', bad === 'otherone' ? /another server|not the Dexterity One/ : /cannot be used/, bad);
       assert.deepEqual(v.people, []);
+      hub.nib.setClock(hub.nib.now() + 11 * 60_000);   // what One offers is asked afresh
     }
     one.state.office = null;
+    // One not answering at all, failing, or refusing the token: no change either
+    for (const status of [0, 500, 503, 401, 403]) {
+      one.state.status = status;
+      hub.nib.setClock(hub.nib.now() + 11 * 60_000);
+      await hub.nib.oneSync(true);
+      assert.equal(live(me(priya)).length + live(me(ravi)).length, 2, `${status}: the notes stay`);
+      assert.ok((await priya.request('nib.one.office')).error, `${status}: and the app is told One could not be read`);
+    }
+    one.state.status = 200;
+    hub.nib.setClock(hub.nib.now() + 11 * 60_000);
     await hub.nib.oneSync(true);
     assert.equal((await priya.request('nib.one.office')).error, null);
     assert.equal(live(me(priya)).length + live(me(ravi)).length, 2);
+  } finally { hub.nib.setClock(null); one.close(); }
+});
+
+const linkRows = (hub: { store: { db: { prepare(q: string): { all(): unknown[] } } } }) => (hub.store.db.prepare('SELECT user_id, one_id, how, baselined FROM one_links ORDER BY one_id').all() as Array<{ user_id: string; one_id: number; how: string; baselined: number }>).map((r) => ({ ...r }));
+
+test('an email two members share links nobody: neither sees or does anything of anyone’s, each links by signing in to One, and One alone checks the password', async () => {
+  const { hub, owner, priya, ravi, one, live } = await setup(false);
+  try {
+    // before One is connected, ravi's Directory email is the same as priya's (a slip, or on purpose)
+    await owner.request('admin.org.setProfile', { userId: me(ravi), email: EMAIL.priya.toUpperCase() });
+    const pending = one.add({ email: EMAIL.owner, from_date: plus(4), to_date: plus(4), status: 'Lead approved' });
+    one.add({ email: EMAIL.priya, from_date: plus(2), to_date: plus(2) });
+    await owner.request('admin.one.set', { settings: one.settings });
+    await hub.nib.oneSync(true);
+    assert.deepEqual(linkRows(hub).map((r) => r.user_id), [me(owner)], 'only the owner, whose email names one person in each app');
+    for (const c of [ravi, priya]) {
+      assert.deepEqual(await c.request('nib.one.day'), { linked: true, day: null, error: null, needLink: true });
+      assert.equal((await c.request('nib.me')).one?.mine, false);
+      await assert.rejects(c.request('nib.one.permission', { kind: 'late', reason: 'Bus' }), /Link your Dexterity One account/);
+      await assert.rejects(c.request('nib.one.leave', { type: 'Casual', from: plus(2), to: plus(2) }), /Link your Dexterity One account/);
+      await assert.rejects(c.request('nib.one.decide', { kind: 'leave', id: pending.id, action: 'approve' }), /Link your Dexterity One account/);
+      await assert.rejects(c.request('nib.one.cancel', { id: pending.id }), /Link your Dexterity One account/);
+      assert.deepEqual((await c.request('nib.one.today')).entries, []);
+    }
+    assert.deepEqual(one.state.bodies.filter((b) => b.body.uid === UID[EMAIL.priya] || b.body.uid === UID[EMAIL.ravi]), [], 'One was never asked as either of them');
+    assert.equal(live(me(priya)).length + live(me(ravi)).length, 0, 'priya’s leave in One is nobody’s here yet');
+    assert.equal(pending.status, 'Lead approved');
+    // leave still works for them: Nib's own note, and the answer says it is in Connect only
+    const r = await ravi.request('nib.leave', { viaOne: true, kind: 'annual', from: plus(9), to: plus(9) });
+    assert.ok(r.leave && r.done.includes('one-unlinked'));
+
+    // each links once by signing in to One. A wrong password is One's to refuse; nothing is linked
+    await assert.rejects(priya.request('nib.one.signin', { email: EMAIL.priya, password: 'nope' }), /Dexterity One: wrong email or password/);
+    await assert.rejects(priya.request('nib.one.signin', { email: 'priya', password: '' }), /Give your Dexterity One email and password/);
+    assert.equal(linkRows(hub).length, 1);
+    const a = await priya.request('nib.one.signin', { email: ` ${EMAIL.priya.toUpperCase()} `, password: 'pw-11' });
+    assert.ok(a.day && !a.needLink, 'linked, and her day is read at once');
+    assert.deepEqual(linkRows(hub).find((x) => x.user_id === me(priya)), { user_id: me(priya), one_id: 11, how: 'sign-in', baselined: 1 });
+    assert.equal((await priya.request('nib.me')).one?.mine, true);
+    assert.deepEqual(live(me(priya)).map((n) => n.from_date), [plus(2)], 'her leave in One is hers now');
+    // ravi cannot take her account, with her password or not: one One employee, one person in Connect
+    await assert.rejects(ravi.request('nib.one.signin', { email: EMAIL.priya, password: 'pw-11' }), /already linked to another person in Connect/);
+    await ravi.request('nib.one.signin', { email: EMAIL.ravi, password: 'pw-12' });
+    assert.deepEqual(linkRows(hub).map((x) => [x.user_id, x.one_id]), [[me(priya), 11], [me(ravi), 12], [me(owner), 13]]);
+    // the password went to One to be checked and is nowhere on the hub
+    const dump = JSON.stringify(hub.store.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((t) => hub.store.db.prepare(`SELECT * FROM "${(t as { name: string }).name}"`).all()), (_k, v) => (typeof v === 'bigint' ? String(v) : v instanceof Uint8Array ? '' : v));
+    assert.ok(!dump.includes('pw-11') && !dump.includes('pw-12'), 'no table holds a One password');
+    assert.equal(one.state.bodies.filter((b) => b.path !== 'link/verify' && JSON.stringify(b.body).includes('pw-1')).length, 0, 'and it is sent on the sign-in call only');
   } finally { one.close(); }
 });
 
-test('an email two members share names nobody: neither reads the day, asks, cancels nor decides as the other', async () => {
+test('one email, two employees in One: no link by email; a temporary One password is changed in One first', async () => {
+  const { hub, owner, priya, one } = await setup(false);
+  try {
+    one.staff.push({ id: 21, email: EMAIL.priya, password: 'pw-21' });
+    await owner.request('admin.one.set', { settings: one.settings });
+    await hub.nib.oneSync(true);
+    assert.ok(!linkRows(hub).some((x) => x.user_id === me(priya)), 'two employees share her email in One: not linked');
+    assert.equal((await priya.request('nib.one.day')).needLink, true);
+    // asked once, then not again for an hour (and never as someone else)
+    const finds = () => one.state.bodies.filter((b) => b.path === 'link/find' && b.body.email === EMAIL.priya).length;
+    const n = finds();
+    await hub.nib.oneSync(true); await priya.request('nib.one.day');
+    assert.equal(finds(), n);
+    one.staff.pop();
+    // One still has her on a temporary password: its forced change stands, done in One, not from here
+    one.staff.find((s) => s.id === 11)!.temp = true;
+    await assert.rejects(priya.request('nib.one.signin', { email: EMAIL.priya, password: 'pw-11' }), /sign in to Dexterity One once and choose your own password/);
+    assert.ok(!linkRows(hub).some((x) => x.user_id === me(priya)));
+    one.staff.find((s) => s.id === 11)!.temp = false;
+    // an hour on, the email (now naming one employee) links her without anything from her
+    hub.nib.setClock(Date.now() + 61 * 60_000);
+    assert.ok((await priya.request('nib.one.day')).day);
+    assert.equal(linkRows(hub).find((x) => x.user_id === me(priya))?.how, 'email');
+  } finally { hub.nib.setClock(null); one.close(); }
+});
+
+test('a link stays where it was made: a changed Directory email moves nothing, and nobody inherits a link by taking an email', async () => {
   const { hub, owner, priya, ravi, one, live } = await setup();
   try {
-    const pending = one.add({ email: EMAIL.owner, from_date: plus(4), to_date: plus(4), status: 'Lead approved' });
-    // ravi's Directory email is set to priya's (a slip, or on purpose)
-    await owner.request('admin.org.setProfile', { userId: me(ravi), email: EMAIL.priya.toUpperCase() });
-    const seen = one.state.bodies.length;
-    for (const c of [ravi, priya]) {
-      const d = await c.request('nib.one.day');
-      assert.equal(d.day, null);
-      assert.match(d.error ?? '', /in the Directory for more than one person/);
-      await assert.rejects(c.request('nib.one.permission', { kind: 'late', reason: 'Bus' }), /more than one person/);
-      await assert.rejects(c.request('nib.one.leave', { type: 'Casual', from: plus(2), to: plus(2) }), /more than one person/);
-      await assert.rejects(c.request('nib.one.decide', { kind: 'leave', id: pending.id, action: 'approve' }), /more than one person/);
-      await assert.rejects(c.request('nib.one.cancel', { id: pending.id }), /more than one person/);
-      assert.deepEqual((await c.request('nib.one.today')).entries, []);
+    const before = linkRows(hub);
+    assert.deepEqual(before.map((x) => [x.user_id, x.one_id, x.how]), [[me(priya), 11, 'email'], [me(ravi), 12, 'email'], [me(owner), 13, 'email']]);
+    // priya's Directory email is changed to ravi's, then to one nobody in One has; ravi's is emptied
+    for (const [u, email] of [[priya, EMAIL.ravi], [priya, 'someone.else@dexterity.example'], [ravi, '']] as const) {
+      await owner.request('admin.org.setProfile', { userId: me(u), email });
+      hub.nib.setClock(hub.nib.now() + 61 * 60_000);
+      await hub.nib.oneSync(true);
+      assert.deepEqual(linkRows(hub), before, `after ${email || 'no email'}: every link as it was`);
     }
-    assert.deepEqual(one.state.bodies.slice(seen).filter((b) => b.body.email), [], 'One was never asked in that email’s name');
-    assert.equal(pending.status, 'Lead approved');
-    // leave from either of them is Nib's own note, as for someone with no email at all
-    const r = await ravi.request('nib.leave', { viaOne: true, kind: 'annual', from: plus(2), to: plus(2) });
-    assert.ok(r.leave && !r.done.includes('one-asked'));
-    assert.equal(one.leaves.filter((l) => l.email === EMAIL.priya).length, 0);
+    hub.nib.setClock(null);
+    one.add({ email: EMAIL.priya, from_date: plus(3), to_date: plus(3) });
+    await hub.nib.oneSync(true);
+    assert.deepEqual(live(me(priya)).map((n) => n.from_date), [plus(3)], 'One’s priya is still Connect’s priya');
+    await priya.request('nib.one.permission', { kind: 'late', reason: 'Bus' });
+    assert.equal(one.state.bodies.findLast((b) => b.path === 'permission/apply')!.body.uid, 11);
+    assert.equal(live(me(ravi)).length, 0);
+  } finally { hub.nib.setClock(null); one.close(); }
+});
+
+test('relinking to another One account: the old account’s leave is let go (notes stay), the new one starts from a silent baseline; One losing its links asks for the link again', async () => {
+  const { hub, priya, ravi, one, live, posts, lines } = await setup();
+  try {
+    const old = one.add({ email: EMAIL.priya, from_date: plus(3), to_date: plus(3) });
+    await hub.nib.oneSync(true);
+    assert.equal(live(me(priya)).length, 1);
+    // she was linked to the wrong account (or HR made her a new one): she signs in to the right one
+    one.staff.push({ id: 31, email: 'priya.k@dexterity.example', password: 'pw-31' });
+    one.known.add('priya.k@dexterity.example');
+    one.add({ email: 'priya.k@dexterity.example', from_date: plus(8), to_date: plus(8) });
+    const told = [posts(me(ravi), 'leave').length, lines(me(priya)).length];
+    await priya.request('nib.one.signin', { email: 'priya.k@dexterity.example', password: 'pw-31' });
+    assert.deepEqual(linkRows(hub).find((x) => x.user_id === me(priya)), { user_id: me(priya), one_id: 31, how: 'sign-in', baselined: 1 });
+    assert.ok(one.state.bodies.some((b) => b.path === 'link/drop' && b.body.uid === 11), 'One is told the old link is over');
+    assert.deepEqual(live(me(priya)).map((n) => n.from_date).sort(), [plus(3), plus(8)].sort(), 'the old note stays, the new account’s leave is noted');
+    assert.deepEqual((hub.store.db.prepare('SELECT one_id FROM one_leaves WHERE user_id = ?').all(me(priya)) as Array<{ one_id: number }>).map((x) => x.one_id), [one.leaves.at(-1)!.id], 'only the new account’s leave follows One');
+    assert.deepEqual([posts(me(ravi), 'leave').length, lines(me(priya)).length], told, 'the baseline of the new link tells nobody');
+    // the old account's leave is cancelled in One: it is no longer hers, so her note stays
+    one.cancel(old);
+    await hub.nib.oneSync(true);
+    assert.equal(live(me(priya)).length, 2);
+    // signing in again to the same account changes nothing and tells nobody
+    await priya.request('nib.one.signin', { email: 'priya.k@dexterity.example', password: 'pw-31' });
+    await hub.nib.oneSync(true);
+    assert.deepEqual([posts(me(ravi), 'leave').length, lines(me(priya)).length, live(me(priya)).length], [...told, 2]);
+
+    // One lost its links (restored from before): it refuses the number, the hub drops its link and asks her to link again
+    one.links.delete(31);
+    hub.nib.setClock(Date.now() + 60_000);   // past the shared reading
+    assert.deepEqual(await priya.request('nib.one.day'), { linked: true, day: null, error: null, needLink: true });
+    assert.ok(!linkRows(hub).some((x) => x.user_id === me(priya)));
+    assert.equal(live(me(priya)).length, 2, 'and no note is touched');
+  } finally { hub.nib.setClock(null); one.close(); }
+});
+
+test('too many cancellations in one answer are held: nothing changes, an administrator is told once, and lets them through or One shows the leave again', async () => {
+  const { hub, owner, priya, ravi, one, live, lines } = await setup();
+  try {
+    const all = [1, 2, 3, 4, 5, 6, 7, 8].map((i) => one.add({ email: i % 2 ? EMAIL.priya : EMAIL.ravi, from_date: plus(i * 2), to_date: plus(i * 2) }));
+    await hub.nib.oneSync(true);
+    const n = () => live(me(priya)).length + live(me(ravi)).length;
+    assert.equal(n(), 8);
+    // one leave cancelled in One: an everyday thing, it goes through
+    one.cancel(all[0]);
+    await hub.nib.oneSync(true);
+    assert.equal(n(), 7);
+    assert.equal((await owner.request('admin.one.get')).held, null);
+    // five of the seven at once: held
+    for (const l of all.slice(1, 6)) one.cancel(l);
+    await hub.nib.oneSync(true);
+    assert.equal(n(), 7, 'nothing was taken off');
+    assert.deepEqual([(await owner.request('admin.one.get')).held?.n, (await owner.request('admin.one.get')).held?.of], [5, 7]);
+    const heldLines = () => lines(me(owner)).filter((r) => r.startsWith('one-held')).length;
+    assert.equal(heldLines(), 1, 'the administrator is told');
+    assert.equal(lines(me(priya)).filter((r) => r.startsWith('one-held')).length, 0, 'nobody else is');
+    await hub.nib.oneSync(true); await hub.nib.oneSync(true);
+    assert.deepEqual([n(), heldLines()], [7, 1], 'still held, and told once');
+    await assert.rejects(priya.request('admin.one.release'), /./, 'only an administrator lets them through');
+    // One shows two of them again (it was a mistake there): three left to cancel, which is no longer a mass cancellation
+    for (const l of all.slice(1, 3)) { one.gone.delete(l.id); one.leaves.push(l); }
+    await hub.nib.oneSync(true);
+    assert.equal(n(), 4, 'the three really cancelled go; the two shown again were never touched');
+    assert.equal((await owner.request('admin.one.get')).held, null);
+    // again five at once (of four live notes plus new ones), and this time the administrator confirms
+    const more = [11, 12, 13, 14].map((i) => one.add({ email: EMAIL.priya, from_date: plus(i * 2), to_date: plus(i * 2) }));
+    await hub.nib.oneSync(true);
+    assert.equal(n(), 8);
+    for (const l of more) one.cancel(l);
+    one.cancel(all[6]);
+    await hub.nib.oneSync(true);
+    assert.equal(n(), 8);
+    assert.equal((await owner.request('admin.one.get')).held?.n, 5);
+    await owner.request('admin.one.release');
+    await hub.nib.oneSync(true);
+    assert.equal((await owner.request('admin.one.get')).held, null);
+    assert.equal(n(), 3, 'exactly the held ones went');
+  } finally { one.close(); }
+});
+
+test('One’s database replaced (another server at the address): nothing is read or changed until an administrator takes it over; then everyone is linked afresh', async () => {
+  const { hub, owner, priya, ravi, one, live } = await setup();
+  try {
+    one.add({ email: EMAIL.priya, from_date: plus(3), to_date: plus(3) });
+    one.add({ email: EMAIL.ravi, from_date: plus(4), to_date: plus(4) });
+    await hub.nib.oneSync(true);
+    // a new, empty One answers at the same address with the same token: other numbers, no leave
+    one.state.id = 'ffff0000ffff0000';
+    one.leaves.length = 0; one.links.clear();
+    for (const s of one.staff) s.id += 100;
+    hub.nib.setClock(Date.now() + 11 * 60_000);
+    await hub.nib.oneSync(true);
+    assert.equal(live(me(priya)).length + live(me(ravi)).length, 2, 'no note is taken off');
+    const d = await priya.request('nib.one.day');
+    assert.equal(d.day, null);
+    assert.match(d.error ?? '', /not the Dexterity One this office was linked to/);
+    await assert.rejects(priya.request('nib.one.permission', { kind: 'late', reason: 'Bus' }), /not the Dexterity One this office was linked to/);
+    assert.ok(!one.state.bodies.some((b) => typeof b.body.uid === 'number' && b.body.uid > 100), 'nothing was asked of the new server by number');
+    assert.equal((await owner.request('admin.one.get')).foreign, true);
+    await assert.rejects(priya.request('admin.one.adopt'), /./);
+    // leave still works meanwhile, noted here
+    const r = await priya.request('nib.leave', { viaOne: true, kind: 'annual', from: plus(9), to: plus(9) });
+    assert.ok(r.leave && r.done.includes('one-away'));
+    // the administrator confirms: links are made again from the new server's own numbers, notes stay, unlinked
+    assert.equal((await owner.request('admin.one.adopt')).foreign, false);
+    await hub.nib.oneSync(true);
+    assert.deepEqual(linkRows(hub).map((x) => x.one_id), [111, 112, 113]);
+    assert.equal(live(me(priya)).length + live(me(ravi)).length, 3);
+    assert.equal(hub.store.db.prepare('SELECT COUNT(*) AS n FROM one_leaves').get()!.n, 0);
+    assert.ok((await priya.request('nib.one.day')).day);
+  } finally { hub.nib.setClock(null); one.close(); }
+});
+
+test('switched on in phases: each person’s first read is silent, whenever it comes; reading again or signing in again tells nobody; only later changes are news', async () => {
+  const { hub, owner, priya, ravi, one, live, posts, lines } = await setup(false);
+  try {
+    // phase 1: only priya has a Directory email. Both already have approved leave in One
+    await owner.request('admin.org.setProfile', { userId: me(ravi), email: '' });
+    await owner.request('admin.org.setProfile', { userId: me(owner), email: '' });
+    one.add({ email: EMAIL.priya, from_date: plus(2), to_date: plus(2) });
+    one.add({ email: EMAIL.ravi, from_date: plus(3), to_date: plus(3) });
+    const msgs = () => (hub.store.db.prepare('SELECT COUNT(*) AS n FROM messages').get() as { n: number }).n;
+    const before = msgs();
+    await owner.request('admin.one.set', { settings: one.settings });
+    await hub.nib.oneSync(true); await hub.nib.oneSync(true);
+    assert.deepEqual([live(me(priya)).length, live(me(ravi)).length], [1, 0]);
+    assert.equal(msgs(), before, 'priya’s old leave: no message to anyone');
+    // later a leave of priya's is approved: that is news, her lead is told, once
+    await priya.request('nib.leave', { viaOne: true, kind: 'annual', from: plus(10), to: plus(10), leadIds: [me(ravi)] });
+    one.leaves.at(-1)!.status = 'Approved';
+    await hub.nib.oneSync(true); await hub.nib.oneSync(true);
+    assert.deepEqual(posts(me(ravi), 'leave'), [live(me(priya)).find((x) => x.from_date === plus(10))!.id]);
+    // phase 2: ravi joins later by signing in. His old leave is his baseline: silent, though the office's first read was long ago
+    const then = [msgs(), posts(me(ravi), 'leave').length, posts(me(owner), 'leave').length, lines(me(ravi)).length];
+    await ravi.request('nib.one.signin', { email: EMAIL.ravi, password: 'pw-12' });
+    await hub.nib.oneSync(true);
     assert.equal(live(me(ravi)).length, 1);
+    assert.deepEqual([msgs(), posts(me(ravi), 'leave').length, posts(me(owner), 'leave').length, lines(me(ravi)).length], then, 'nobody hears of it');
+    // the hub restarts: what was baselined is in the database, not in memory
+    assert.deepEqual(linkRows(hub).map((x) => [x.one_id, x.baselined]), [[11, 1], [12, 1]]);
+    (hub.nib as unknown as { oneFeedSig: null; oneOffice: null }).oneFeedSig = null;
+    (hub.nib as unknown as { oneOffice: null }).oneOffice = null;
+    await hub.nib.oneSync(true);
+    assert.deepEqual([msgs(), live(me(priya)).length, live(me(ravi)).length], [then[0], 2, 1]);
+    // and priya's next approval is still news
+    await priya.request('nib.leave', { viaOne: true, kind: 'annual', from: plus(14), to: plus(14), leadIds: [me(ravi)] });
+    one.leaves.at(-1)!.status = 'Approved';
+    await hub.nib.oneSync(true);
+    assert.equal(posts(me(ravi), 'leave').length, then[1] + 1, 'her lead is told of the new one');
+  } finally { one.close(); }
+});
+
+test('a permission is checked against One’s own rules before it is sent, and One’s refusal is shown in its words', async () => {
+  const { hub, priya, one } = await setup();
+  try {
+    const sent = () => one.state.bodies.filter((b) => b.path === 'permission/apply').length;
+    for (const [d, why] of [
+      [{ kind: 'midday', reason: 'Bank' }, /Late arrival or early leaving/],
+      [{ kind: 'late', reason: '  ' }, /Give a reason/],
+      [{ kind: 'late', reason: 'Bus', day: plus(8) }, /Permissions are for this week/],
+      [{ kind: 'late', reason: 'Bus', day: plus(-8) }, /Permissions are for this week/],
+      [{ kind: 'late', reason: 'Bus', day: 'tomorrow' }, /Which day/],
+      [{ kind: 'early', reason: 'Doctor' }, /how many minutes early/],
+      [{ kind: 'early', reason: 'Doctor', minutes: 0 }, /1 to 60 minutes/],
+      [{ kind: 'early', reason: 'Doctor', minutes: 61 }, /1 to 60 minutes/],
+      [{ kind: 'early', reason: 'Doctor', minutes: 12.5 }, /1 to 60 minutes/],
+      [{ kind: 'late', reason: 'Bus', minutes: '20' }, /1 to 60 minutes/],
+    ] as const) await assert.rejects(priya.request('nib.one.permission', d as never), why, JSON.stringify(d));
+    assert.equal(sent(), 0, 'One was not asked for any of them');
+    // late: One works the minutes out from the punch. early: the person's minutes go with it. A day within the week either side is One's to judge
+    await priya.request('nib.one.permission', { kind: 'late', reason: 'Bus', day: plus(-7) });
+    await priya.request('nib.one.permission', { kind: 'early', reason: 'Doctor', minutes: 45, day: plus(7) });
+    assert.deepEqual(one.state.bodies.filter((b) => b.path === 'permission/apply').map((b) => [b.body.kind, b.body.day, b.body.minutes, b.body.uid]), [['late', plus(-7), undefined, 11], ['early', plus(7), 45, 11]]);
+    // One's own refusals (already asked, over the month's limit, a holiday…) come back as One worded them
+    await assert.rejects(priya.request('nib.one.permission', { kind: 'early', reason: 'Again', minutes: 30, day: plus(7) }), /Dexterity One: you already asked for this/);
+    assert.equal(hub.store.db.prepare('SELECT COUNT(*) AS n FROM nib_leave').get()!.n, 0);
   } finally { one.close(); }
 });
 
 test('guests and bots never reach the leave note; an app from before this is told to update, in words it shows as an error', async () => {
-  const { hub, priya, one, live } = await setup();
+  const { hub, owner, priya, one, live } = await setup();
   try {
     const p = priya.session!.me;
     for (const role of ['guest', 'bot'] as const) {
       await assert.rejects(hub.nib.leaveAsk({ ...p, role }, { kind: 'annual', from: plus(1), to: plus(1), viaOne: true }), /members of the office/);
       await assert.rejects(hub.nib.leaveCancelAsk({ ...p, role }, { id: 'x' }), /members of the office/);
+      // every bridge op, on the hub, whatever the app sends; and Nib's own leave ops too
+      for (const [op, d] of [['nib.one.day', {}], ['nib.one.today', {}], ['nib.one.office', {}], ['nib.one.signin', { email: EMAIL.priya, password: 'pw-11' }], ['nib.one.leave', { type: 'Casual', from: plus(1), to: plus(1) }],
+        ['nib.one.permission', { kind: 'late', reason: 'Bus' }], ['nib.one.decide', { kind: 'leave', id: 1, action: 'approve' }], ['nib.one.cancel', { id: 1 }], ['nib.one.link', { on: false }],
+        ['nib.leave', { kind: 'annual', from: plus(1), to: plus(1), viaOne: true }], ['nib.leave.cancel', { id: 'x' }], ['nib.leave.plan', { from: plus(1), to: plus(1) }]] as const) {
+        hub.store.db.prepare('UPDATE users SET role = ? WHERE id = ?').run(role, p.id);
+        try { await assert.rejects(priya.request(op as never, d as never), /members of the office/, `${role} ${op}`); } finally { hub.store.db.prepare('UPDATE users SET role = ? WHERE id = ?').run(p.role, p.id); }
+      }
     }
+    // and the same with One not connected at all
+    await owner.request('admin.one.set', { clear: true });
+    for (const role of ['guest', 'bot'] as const) {
+      for (const [op, d] of [['nib.leave', { kind: 'annual', from: plus(1), to: plus(1) }], ['nib.leave.cancel', { id: 'x' }], ['nib.one.day', {}], ['nib.one.permission', { kind: 'late', reason: 'Bus' }]] as const) {
+        hub.store.db.prepare('UPDATE users SET role = ? WHERE id = ?').run(role, p.id);
+        try { await assert.rejects(priya.request(op as never, d as never), /members of the office/, `${role} ${op}, One off`); } finally { hub.store.db.prepare('UPDATE users SET role = ? WHERE id = ?').run(p.role, p.id); }
+      }
+    }
+    await owner.request('admin.one.set', { settings: one.settings });
+    await hub.nib.oneSync(true);
     assert.equal(hub.store.db.prepare('SELECT COUNT(*) AS n FROM nib_leave').get()!.n, 0);
     // an older desktop app: it would show "Done. Enjoy the time off" for a request that is only pending, and cannot send a reason
     await assert.rejects(priya.request('nib.leave', { kind: 'annual', from: plus(1), to: plus(1) }), /Leave is asked for in Dexterity One now\. Update Dexterity Connect/);
@@ -556,29 +889,21 @@ test('guests and bots never reach the leave note; an app from before this is tol
   } finally { one.close(); }
 });
 
-test('approving from Connect follows One’s switch: off, nobody decides here and nothing is sent; who acted goes to One’s audit', async () => {
-  const { hub, owner, priya, ravi, one } = await setup();
+test('who acted goes to One with the linked employee number, never an email; nobody can be named by the app', async () => {
+  const { priya, ravi, one } = await setup();
   try {
     await priya.request('nib.leave', { viaOne: true, kind: 'annual', from: plus(2), to: plus(2), reason: 'Family' });
-    assert.equal(one.state.bodies.findLast((b) => b.path === 'leave/apply')!.body.actor, 'Priya (dex\\priya)');
-    one.state.decide = false;
-    const d = await ravi.request('nib.one.day');
-    assert.equal(d.day?.decide, false, 'the app shows no Approve or Reject');
-    assert.equal(d.day?.approvals.length, 1, 'still shown, to be decided in One');
-    // the hub may still think the switch is on (read ten minutes ago): One refuses, in its own words
-    await assert.rejects(ravi.request('nib.one.decide', { kind: 'leave', id: one.leaves[0].id, action: 'approve' }), /switched off in Dexterity One/);
-    assert.equal(one.leaves[0].status, 'Pending');
-    // her own pending request is hers to withdraw whatever the switch says
-    await priya.request('nib.one.cancel', { id: one.leaves[0].id });
-    assert.equal(one.leaves.length, 0, 'withdrawn in One');
-    // once the hub has learnt the switch is off, it does not even ask
-    const again = one.add({ email: EMAIL.priya, from_date: plus(6), to_date: plus(6), status: 'Pending' });
-    hub.nib.setClock(Date.now() + 11 * 60_000);
-    const sent = one.state.bodies.filter((b) => b.path === 'leave/decide').length;
-    await assert.rejects(owner.request('nib.one.decide', { kind: 'leave', id: again.id, action: 'approve' }), /switched off in Dexterity One/);
-    assert.equal(one.state.bodies.filter((b) => b.path === 'leave/decide').length, sent);
-    assert.equal(again.status, 'Pending');
-  } finally { hub.nib.setClock(null); one.close(); }
+    const sent = one.state.bodies.findLast((b) => b.path === 'leave/apply')!.body;
+    assert.equal(sent.actor, 'Priya (dex' + String.fromCharCode(92) + 'priya)');
+    assert.equal(sent.uid, UID[EMAIL.priya]);
+    assert.equal(sent.email, undefined, 'no email is sent to act with');
+    // an app naming someone else (an id, an email) changes nothing: the hub sends the caller's own linked number
+    await ravi.request('nib.one.decide', { kind: 'leave', id: one.leaves[0].id, action: 'approve', uid: UID[EMAIL.owner], email: EMAIL.owner } as never);
+    const dec = one.state.bodies.findLast((b) => b.path === 'leave/decide')!.body;
+    assert.equal(dec.uid, UID[EMAIL.ravi]);
+    assert.equal(one.leaves[0].status, 'Lead approved', 'decided as the lead he is, not as the final approver he named');
+    for (const b of one.state.bodies) if (!['hello', 'link/find', 'link/verify', 'office/read'].includes(b.path)) assert.equal(typeof b.body.uid, 'number', `${b.path} goes by the linked number`);
+  } finally { one.close(); }
 });
 
 test('the day sheet starts from One’s tasks: what was finished or worked on today is on it, kept in step, never sent back, and stays off once taken off', async () => {

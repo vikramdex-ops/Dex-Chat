@@ -136,6 +136,9 @@ button.nib-item-row:hover { background: var(--subtle); }
 .nib-one-run { margin: 2px 0; font-size: 12.5px; display: flex; align-items: center; gap: 6px; }
 .nib-one-act { margin-left: 8px; }
 .nib-one-min { max-width: 130px; }
+.nib-one-rule { flex: 1 1 100%; font-size: 12px; }
+.nib-one-links { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.nib-one-link .nib-one-form { margin-top: 6px; }
 .nib-one-tasks { margin: 2px 0 6px 14px; padding: 0; list-style: none; font-size: 12px; }
 .nib-one-wait { display: grid; gap: 4px; }
 .nib-one-wait li { margin-bottom: 6px; }

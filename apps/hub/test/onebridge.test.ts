@@ -34,7 +34,6 @@ test('One’s day is mapped as sent: the late ask, tasks and timer; nothing One 
   assert.deepEqual(d.timer, { taskId: 7, name: 'Check ISO-1001 rev B', job: 'P-12', since: `${DAY}T10:05:00`, sinceAt: new Date(y, mo - 1, dd, 10, 5, 0).getTime() });
   assert.equal(officeTime('2026-03-01T23:59'), new Date(2026, 2, 1, 23, 59, 0).getTime());
   for (const junk of ['yesterday', '', null, 5, '2026-13-45']) assert.equal(officeTime(junk), null);
-  assert.equal(d.decide, false, 'deciding from Connect is off unless One says it is on');
   assert.equal(d.permsLeft, 2);
   assert.equal(d.at, 5);
   // garbage or an empty answer: an empty day, no ask, no tasks
@@ -75,12 +74,13 @@ async function fakeOne() {
       const send = (st: number, x: unknown) => { res.writeHead(st, { 'content-type': 'application/json' }); res.end(JSON.stringify(x)); };
       if (state.status !== 200) return send(state.status, { error: 'away' });
       const p = (req.url ?? '').replace('/api/connect/', '');
-      const known = state.old ? ['dlog/read', 'dlog/write'] : ['dlog/read', 'dlog/write', 'hello', 'person/read', 'office/read', 'permission/apply', 'leave/apply'];
+      const known = state.old ? ['dlog/read', 'dlog/write'] : ['dlog/read', 'dlog/write', 'hello', 'link/find', 'person/read', 'office/read', 'permission/apply', 'leave/apply'];
       if (!known.includes(p)) return send(401, { error: 'login required' });
       if (req.headers.authorization !== 'Bearer dxo_testtoken_0123456789abcdef') return send(401, { error: 'the token from Dexterity One is missing or was withdrawn' });
-      if (p === 'hello') return send(200, { bridge: 2, decide: false, perm_max_min: 60 });
-      if (p === 'office/read') return send(200, { day: body.day, working: true, people: [], leaves: [] });
-      if (body.email !== 'priya@dexterity.example') return send(404, { error: 'no active person in Dexterity One has that email' });
+      if (p === 'hello') return send(200, { bridge: 3, office: 'a1b2c3d4e5f60718', perm_max_min: 60 });
+      if (p === 'link/find') return body.email === 'priya@dexterity.example' ? send(200, { id: 11, name: 'Priya' }) : send(200, { id: null, why: 'none' });
+      if (p === 'office/read') return send(200, { day: body.day, office: 'a1b2c3d4e5f60718', working: true, people: [{ uid: 11, first_in: null, last_out: null, flags: [], leave: null, site: false, tasks_open: 0, tasks_done: 0, minutes: 0, running: null, tasks: [] }], leaves: [], gone: [] });
+      if (state.old ? body.email !== 'priya@dexterity.example' : body.uid !== 11) return send(state.old ? 404 : 403, { error: state.old ? 'no active person in Dexterity One has that email' : 'this person is not linked from Connect' });
       if (p === 'dlog/read') return send(200, { entries: [] });
       if (req.url === '/api/connect/person/read') return send(200, state.day);
       if (state.refuse) return send(400, { error: state.refuse });
@@ -103,9 +103,9 @@ test('Nib reads a person’s day from One; One away gives an error and no day; a
   try {
     assert.deepEqual(await priya.request('nib.one.day'), { linked: false, day: null, error: null });
     await owner.request('admin.one.set', { settings: one.settings });
-    // no email in the Directory: said so, One is not asked
-    assert.match((await priya.request('nib.one.day')).error ?? '', /email is not in the Directory/);
-    assert.equal(one.seen.length, 0);
+    // no email in the Directory: not linked to anyone in One, so nothing of anyone's is read, and the app shows how to link
+    assert.deepEqual(await priya.request('nib.one.day'), { linked: true, day: null, error: null, needLink: true });
+    assert.ok(!one.seen.some((s) => /person|link/.test(s.path)), 'One is asked what it offers, and nothing about anyone');
     await owner.request('admin.org.setProfile', { userId: me(priya), email: 'priya@dexterity.example' });
     await owner.request('admin.org.setProfile', { userId: me(ravi), email: 'ravi@dexterity.example' });
 
@@ -123,10 +123,8 @@ test('Nib reads a person’s day from One; One away gives an error and no day; a
     const calls = one.seen.length;
     await priya.request('nib.one.day');
     assert.equal(one.seen.length, calls, 'within 30 s the same reading is shared, One is not asked twice');
-    // someone One does not know: One's own words, no day
-    const r = await ravi.request('nib.one.day');
-    assert.equal(r.day, null);
-    assert.match(r.error ?? '', /no active person in Dexterity One has that email/);
+    // someone One does not know: no day, nothing of anyone's, and how to link
+    assert.deepEqual(await ravi.request('nib.one.day'), { linked: true, day: null, error: null, needLink: true });
   } finally { one.close(); }
 });
 
@@ -145,11 +143,11 @@ test('a permission or leave asked in Nib is made in One as the person; One’s r
     const after = await priya.request('nib.one.permission', { kind: 'late', day: DAY, reason: 'Bus broke down' });
     const sent = one.seen.filter((s) => s.path === '/api/connect/permission/apply').at(-1)!;
     // who in Connect asked goes along, for One's audit line
-    assert.deepEqual(sent.body, { kind: 'late', day: DAY, reason: 'Bus broke down', email: 'priya@dexterity.example', actor: 'Priya (dex\\priya)' });
+    assert.deepEqual(sent.body, { kind: 'late', day: DAY, reason: 'Bus broke down', uid: 11, actor: 'Priya (dex\\priya)' });
     // leaving early: One cannot work the minutes out, so they are asked for and sent
     const before = one.seen.length;
     await assert.rejects(priya.request('nib.one.permission', { kind: 'early', day: DAY, reason: 'Dentist' }), /how many minutes early/);
-    await assert.rejects(priya.request('nib.one.permission', { kind: 'early', day: DAY, reason: 'Dentist', minutes: 0 }), /how many minutes early/);
+    await assert.rejects(priya.request('nib.one.permission', { kind: 'early', day: DAY, reason: 'Dentist', minutes: 0 }), /1 to 60 minutes/);
     assert.equal(one.seen.length, before, 'One is not asked without them');
     await priya.request('nib.one.permission', { kind: 'early', day: DAY, reason: 'Dentist', minutes: 30 });
     assert.equal(one.seen.findLast((x) => x.path.endsWith('/permission/apply'))!.body.minutes, 30);
@@ -158,7 +156,7 @@ test('a permission or leave asked in Nib is made in One as the person; One’s r
 
     await assert.rejects(priya.request('nib.one.leave', { type: 'Casual', from: 'tomorrow', to: DAY }), /kind of leave and its dates/);
     const l = await priya.request('nib.one.leave', { type: 'Casual', from: DAY, to: DAY, reason: 'Family' });
-    assert.deepEqual(one.seen.findLast((x) => x.path.endsWith('/leave/apply'))!.body, { type: 'Casual', from_date: DAY, to_date: DAY, half: '', reason: 'Family', email: 'priya@dexterity.example', actor: 'Priya (dex\\priya)' });
+    assert.deepEqual(one.seen.findLast((x) => x.path.endsWith('/leave/apply'))!.body, { type: 'Casual', from_date: DAY, to_date: DAY, half: '', reason: 'Family', uid: 11, actor: 'Priya (dex\\priya)' });
     assert.deepEqual(l.day?.requests.map((r) => [r.kind, r.what, r.status]), [['leave', 'Casual', 'Pending']]);
   } finally { one.close(); }
 });

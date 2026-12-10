@@ -159,7 +159,7 @@ export type NibOneState = 'waiting' | 'sent' | 'unassigned' | 'changed' | 'refus
 export interface NibOneEntry { id: number; job: string | null; task: string | null; description: string | null; planned: number | null; actual: number | null; fromConnect: boolean }
 /** The person's link to One's daily log. linked: the hub is connected to One; on: the person has not turned it off. */
 /** `bridge`: this One takes leave, permissions and approvals from Connect (false: an older One, day sheets only, or not asked yet). */
-export interface NibOneLink { linked: boolean; on: boolean; bridge?: boolean }
+export interface NibOneLink { linked: boolean; on: boolean; bridge?: boolean; /** This person is linked to their own Dexterity One account. */ mine?: boolean }
 
 /** A task of the person's in Dexterity One (One owns it: Connect shows it, never edits it). */
 export interface NibOneTask {
@@ -183,8 +183,8 @@ export interface NibOneDay {
   firstIn: string | null; lastOut: string | null; ask: NibOneAsk | null; permsLeft: number | null; leaveTypes: string[];
   /** `sinceAt`: the moment `since` names, worked out by the hub in the office's own time zone (One sends wall-clock times). */
   tasks: NibOneTask[]; timer: { taskId: number | null; name: string; job: string | null; since: string; sinceAt: number | null } | null;
-  /** Whether One lets leave and permissions be decided from Connect (a switch in One, off until an administrator there turns it on). */
-  decide: boolean;
+  /** When One's attendance rule lets the person leave today (wall clock, from their punch); null before the punch. */
+  requiredOut: string | null;
   /** The most minutes a permission covers in One; null when One did not say. */
   permMaxMin: number | null;
   requests: NibOneRequest[];
@@ -192,7 +192,8 @@ export interface NibOneDay {
   approvals: NibOneApproval[];
 }
 /** `linked` false: One is not connected to this hub. `day` null with an `error`: One could not be read now, so nothing is shown as current. */
-export interface NibOneDayAnswer { linked: boolean; day: NibOneDay | null; error: string | null }
+/** `needLink`: this person is not linked to a Dexterity One account yet: nothing of One's is shown until they link (once). */
+export interface NibOneDayAnswer { linked: boolean; day: NibOneDay | null; error: string | null; needLink?: boolean }
 export interface NibOneLeaveInput { type: string; from: string; to: string; half?: '' | 'First half' | 'Second half'; reason?: string }
 export interface NibOnePermissionInput { kind: 'late' | 'early'; day?: string; reason: string; minutes?: number }
 export interface OneAdminView {
@@ -204,6 +205,12 @@ export interface OneAdminView {
   /** Days One refused or that keep failing, newest first. */
   failing: Array<{ userId: string; date: string; tries: number; error: string }>;
   lastTest: OneTestResult | null;
+  /** People linked to their Dexterity One account. */
+  links?: number;
+  /** Leave notes One's last read would take off, held because there were too many at once; null when nothing is held. */
+  held?: { n: number; of: number; at: number } | null;
+  /** The server at this address is not the Dexterity One this hub was linked to (database replaced or restored): everything is on hold. */
+  foreign?: boolean;
 }
 export interface OneTestResult { ok: boolean; error: string | null; at: number }
 export type NibDayState = 'open' | 'sent' | 'nothing' | 'leave';
@@ -1227,6 +1234,12 @@ export interface NibOps extends HolidayOps {
   'nib.one.decide': { req: { kind: 'leave' | 'permission'; id: number; action: 'approve' | 'reject'; note?: string }; res: NibOneDayAnswer };
   /** Withdraw your own leave request in One (One allows it until the final decision). */
   'nib.one.cancel': { req: { id: number }; res: NibOneDayAnswer };
+  /** Link this person to their Dexterity One account by signing in there once. One checks the password; the hub keeps neither it nor a copy. */
+  'nib.one.signin': { req: { email: string; password: string }; res: NibOneDayAnswer };
+  /** Let the held cancellations go through (an administrator has checked they are real). */
+  'admin.one.release': { req: void; res: OneAdminView };
+  /** This is our Dexterity One now (its database was rebuilt): everyone links afresh. */
+  'admin.one.adopt': { req: void; res: OneAdminView };
   /** Who One's attendance has in today, on leave or on site. No times: those are for leads, in the register. */
   'nib.one.office': { req: void; res: { linked: boolean; at: number | null; error: string | null; people: Array<{ userId: string; state: 'in' | 'leave' | 'half' | 'site' }> } };
   'admin.one.get': { req: void; res: OneAdminView };

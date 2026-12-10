@@ -621,9 +621,12 @@ export class Hub {
       now: () => this.nib.now(),
       sheet: (uid, date) => this.nib.oneSheet(uid, date),
       saved: (uid, date, results) => this.nib.oneSaved(uid, date, results),
+      bridge: () => this.nib.oneBridge(),
+      released: () => { this.nib.oneRelease(); void this.nib.oneSync(true); },
+      adopted: () => { this.nib.oneAdopted(); void this.nib.oneSync(true); },
     });
     this.nib = new Nib({
-      db: this.store.db, store: this.store, messaging: this.messaging, desk: this.desk, calendar: this.calendar, work: this.work, days: this.holidays, sheets: this.sheets, one: this.one,
+      db: this.store.db, store: this.store, messaging: this.messaging, desk: this.desk, calendar: this.calendar, work: this.work, days: this.holidays, sheets: this.sheets, one: this.one, oneAdminChanged: () => this.emit('admin.one', this.one.adminView(), (c) => this.isAdminConn(c)),
       deliver: (userIds, name, data) => this.deliver(userIds, name, data),
       online: (uid) => [...this.conns].some((c) => c.ready && c.userId === uid),
       busy: (uid) => {
@@ -2385,10 +2388,14 @@ export class Hub {
         if (typeof op === 'string' && (op.startsWith('admin.one.') || op.startsWith('nib.one.') && op !== 'nib.one.link' || (this.one.configured() && (op === 'nib.leave' || op === 'nib.leave.cancel')))) {
           const me = this.store.userById(conn.userId!)!;
           try {
-            const result = op === 'nib.one.today' ? await this.nib.oneToday(me) : op === 'nib.one.day' ? await this.nib.oneDay(me) : op === 'nib.one.office' ? await this.nib.oneOfficeView(me)
+            // guests, clients and bots have no leave, attendance or task features: refused here for every such op, whatever the method does
+            if (!op.startsWith('admin.') && (me.role === 'bot' || me.role === 'guest')) throw new NibError('Nib keeps day sheets for members of the office.');
+            const result = op === 'nib.one.signin' ? await this.nib.oneSignin(me, d) : op === 'nib.one.today' ? await this.nib.oneToday(me) : op === 'nib.one.day' ? await this.nib.oneDay(me) : op === 'nib.one.office' ? await this.nib.oneOfficeView(me)
               : op === 'nib.one.decide' || op === 'nib.one.cancel' ? await this.nib.oneAct(op, me, d) : op.startsWith('nib.one.') ? await this.nib.oneApply(op, me, d)
                 : op === 'nib.leave' ? await this.nib.leaveAsk(me, d as never) : op === 'nib.leave.cancel' ? await this.nib.leaveCancelAsk(me, d)
                   : await this.one.handle(op, me, d);
+            // noted here after all (not linked to One, or One away): bots listening for someone going on leave act, as without One
+            if (op === 'nib.leave' && (result as { leave?: unknown } | undefined)?.leave && typeof d.from === 'string') this.botflows.net.emitAway(me.id, d.from, typeof d.to === 'string' ? d.to : null);
             if (result !== undefined) return result;
           } catch (err) {
             if (err instanceof OneError || err instanceof NibError || err instanceof MsgError || err instanceof CalError) throw new OpError(err.message);

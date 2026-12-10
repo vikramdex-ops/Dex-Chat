@@ -21,7 +21,8 @@ try {
   const dir = (await owner.request('directory.list')).users;
   const id = (u: string) => dir.find((x: any) => x.account.endsWith(`\\${u}`) && x.role !== 'bot')?.id as string;
   const ids = { priya: id('priya'), ravi: id('ravi'), owner: owner.session!.me.id };
-  for (const [k, uid] of Object.entries(ids)) await owner.request('admin.org.setProfile', { userId: uid, email: `${k}@dexterity.example` });
+  // ravi has no email in the Directory: he is not linked by it, and links himself by signing in to One (step 3)
+  for (const [k, uid] of Object.entries(ids)) await owner.request('admin.org.setProfile', { userId: uid, email: k === 'ravi' ? '' : `${k}@dexterity.example` });
   await owner.request('admin.nib.set', { givers: [{ userId: ids.ravi, kind: 'area', scope: 'Area 4' }], managers: [ids.ravi], workdays: [0, 1, 2, 3, 4, 5, 6], projects: [], startPromptAt: '09:45', wrapAt: '18:00', digestAt: '19:00', followUpAt: '21:00', nudgeLimit: 3 });
   await owner.request('admin.one.set', { settings: JSON.stringify({ one: { url: oneUrl, token: oneToken } }) });
   for (const pg of [P, R]) { await pg.reload(); await pg.locator('.frame').waitFor(); }
@@ -50,6 +51,19 @@ try {
 
   // 3. Ravi's tray: waiting for him, Approve
   await R.locator('.nib-btn').click();
+  // not linked: nothing of anyone's, only the one step. A wrong password is refused by One, in its words; the right one links
+  const linkBox = R.locator('.nib-tray .nib-one-link');
+  await linkBox.waitFor({ timeout: 15000 });
+  assert.match((await linkBox.textContent()) ?? '', /Link your Dexterity One account/);
+  assert.equal(await R.locator('.nib-tray .nib-one-wait').count(), 0);
+  await snap(R, '03b-link');
+  await linkBox.getByLabel('Dexterity One email').fill('ravi@dexterity.example');
+  await linkBox.getByLabel('Dexterity One password').fill('not-his-password');
+  await linkBox.getByRole('button', { name: 'Link' }).click();
+  await R.getByText(/wrong email or password/).first().waitFor({ timeout: 15000 });
+  assert.equal(await linkBox.getByLabel('Dexterity One password').inputValue(), '', 'the password field is emptied');
+  await linkBox.getByLabel('Dexterity One password').fill(process.env.DEX_E2E_ONE_PW ?? '');
+  await linkBox.getByRole('button', { name: 'Link' }).click();
   const wait = R.locator('.nib-tray .nib-one-wait');
   await wait.waitFor({ timeout: 15000 });
   console.log('waiting:', ((await wait.textContent()) ?? '').replace(/\s+/g, ' '));

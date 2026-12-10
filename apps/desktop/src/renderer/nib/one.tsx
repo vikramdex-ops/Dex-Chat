@@ -2,7 +2,7 @@
 // tasks and running timer, read from One by the hub each time. One owns all of it: nothing here edits a task, and
 // a leave or permission asked here is made in One, under One's rules. When One cannot be read the box says so and
 // shows nothing, rather than an older reading as if it were current.
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore, type FormEvent } from 'react';
 import type { NibOneAsk, NibOneDay, NibOneDayAnswer, NibOneOffice, NibOnePerson } from '@dex/core';
 import { refreshNib } from './store.ts';
 import { useToast } from '../ui.tsx';
@@ -43,6 +43,41 @@ const sinceMin = (at: number) => Math.max(0, Math.round((Date.now() - at) / 60_0
 /** One line for the running timer; null when nothing runs. */
 export const timerLine = (d: NibOneDay | null | undefined) => (d?.timer ? `${d.timer.name}${d.timer.job ? ` · ${d.timer.job}` : ''} · running since ${hm(d.timer.since)}${d.timer.sinceAt ? ` (${minutesWords(sinceMin(d.timer.sinceAt))})` : ''}` : null);
 
+/** `YYYY-MM-DD` some days from another. */
+const shift = (day: string, n: number) => { const x = new Date(`${day}T12:00:00`); x.setDate(x.getDate() + n); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
+const clock = (hhmm: string) => (/^\d{2}:\d{2}$/.test(hhmm) ? Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3)) : null);
+
+/**
+ * Linking a person to their own Dexterity One account, once: they sign in to One from here. The password goes to the hub and
+ * on to One only to be checked there; nothing keeps it, and the field is emptied whatever One answers.
+ */
+function OneLinkBox({ again, onDone }: { again?: boolean; onDone?: () => void }) {
+  const toast = useToast();
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const go = (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    void window.dex.request('nib.one.signin', { email, password })
+      .then((r) => { set(r); toast('Linked to your Dexterity One account'); void refreshNib(); onDone?.(); })
+      .catch((err: Error) => toast(err.message, true))
+      .finally(() => { setPassword(''); setBusy(false); });
+  };
+  return (
+    <form className="nib-one-box nib-one-link" onSubmit={go}>
+      <span className="label">{again ? 'Link another Dexterity One account' : 'Link your Dexterity One account'}</span>
+      <p className="faint">Sign in to Dexterity One once, here, with your Dexterity One email and password. After that your attendance, leave, permissions and tasks show in Nib. Dexterity One checks the password; Connect does not keep it.</p>
+      <div className="nib-one-form">
+        <input className="input" type="email" required autoComplete="username" placeholder="Dexterity One email" aria-label="Dexterity One email" value={email} onChange={(e) => setEmail(e.target.value)} />
+        <input className="input" type="password" required autoComplete="off" placeholder="Dexterity One password" aria-label="Dexterity One password" value={password} onChange={(e) => setPassword(e.target.value)} />
+        <button className="btn primary sm" disabled={busy || !email.trim() || !password}>{busy ? 'Checking…' : 'Link'}</button>
+        {onDone && <button type="button" className="btn ghost sm" onClick={onDone}>Cancel</button>}
+      </div>
+    </form>
+  );
+}
+
 const ASK: Record<NibOneAsk['kind'], (a: NibOneAsk) => string> = {
   late: (a) => (a.kind === 'late' ? `You came in ${a.minutes} min late${a.at ? ` (${hm(a.at)})` : ''}. One wants a permission or a leave for it.` : ''),
   absent: () => 'One has no punch for you today. On leave? Apply now.',
@@ -57,18 +92,31 @@ export function OneDayBox({ wrap }: { wrap?: boolean }) {
   const [form, setForm] = useState<'permission' | 'leave' | null>(null);
   const [reason, setReason] = useState('');
   const [mins, setMins] = useState('');
-  const minsOk = /^\d{1,3}$/.test(mins) && Number(mins) >= 1 && Number(mins) <= (a?.day?.permMaxMin ?? 600);
+  const [pkind, setPkind] = useState<'late' | 'early'>('late');
+  const [pday, setPday] = useState('');
+  const [leaveAt, setLeaveAt] = useState('');
+  const [relink, setRelink] = useState(false);
+  const cap = a?.day?.permMaxMin ?? 60;
+  const minsOk = /^\d{1,3}$/.test(mins) && Number(mins) >= 1 && Number(mins) <= cap;
   const [type, setType] = useState('');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [busy, setBusy] = useState(false);
   if (!a || !a.linked) return null;
+  // not linked to a One account yet: nothing of anyone's is shown, only how to link (once, and not twice on one screen)
+  if (a.needLink) return wrap ? null : <OneLinkBox />;
+  if (relink && !wrap) return <OneLinkBox again onDone={() => setRelink(false)} />;
   const d = a.day;
   if (!d) return <div className="nib-one-box"><span className="label">Dexterity One</span><p className="faint">{a.error ?? 'Dexterity One could not be asked.'} Nothing from One is shown until it answers.</p><button className="link" onClick={() => void refreshOneDay()}>Try again</button></div>;
   // what One answered is shown, and Nib's own state (a leave note One's answer made or took off) is read again
   const send = (p: Promise<NibOneDayAnswer>, ok: string) => { setBusy(true); void p.then((r) => { set(r); setForm(null); setReason(''); toast(ok); void refreshNib(); }).catch((e: Error) => { toast(e.message, true); void refreshOneDay(); }).finally(() => setBusy(false)); };
   const types = d.leaveTypes.length ? d.leaveTypes : ['Casual', 'Sick'];
   const openLeave = () => { setType(types[0]); setFrom(d.date); setTo(d.date); setForm('leave'); };
+  const openPerm = (kind: 'late' | 'early') => { setPkind(kind); setPday(d.date); setMins(''); setLeaveAt(''); setForm('permission'); };
+  // One works a late arrival's minutes out from the punch when it has one; otherwise, and for leaving early, the person says them
+  const needMins = pkind === 'early' || !(pday === d.date && d.firstIn);
+  const outAt = pday === d.date && d.requiredOut ? hm(d.requiredOut) : '';
+  const pdayOk = !!pday && pday >= shift(d.date, -7) && pday <= shift(d.date, 7);
   const done = d.tasks.filter((t) => t.done);
   const total = d.tasks.reduce((n, t) => n + t.minutesToday, 0);
   const run = timerLine(d);
@@ -84,19 +132,28 @@ export function OneDayBox({ wrap }: { wrap?: boolean }) {
           <p>{ASK[d.ask.kind](d.ask)}</p>
           {d.ask.kind !== 'missing_out' && !form && (
             <div className="nib-callout-actions">
-              {d.ask.kind !== 'absent' && <button className="btn primary sm" onClick={() => setForm('permission')}>Ask for a permission{d.permsLeft !== null ? ` (${d.permsLeft} left)` : ''}</button>}
+              {d.ask.kind !== 'absent' && <button className="btn primary sm" onClick={() => openPerm(d.ask!.kind === 'early' ? 'early' : 'late')}>Ask for a permission{d.permsLeft !== null ? ` (${d.permsLeft} left)` : ''}</button>}
               <button className={`btn sm${d.ask.kind === 'absent' ? ' primary' : ' ghost'}`} onClick={openLeave}>Apply for leave</button>
             </div>
           )}
         </div>
       )}
-      {!wrap && !d.ask && !form && <button className="link" onClick={openLeave}>Apply for leave in Dexterity One</button>}
-      {!wrap && form === 'permission' && d.ask && (d.ask.kind === 'late' || d.ask.kind === 'early') && (
+      {!wrap && !d.ask && !form && <span className="nib-one-links"><button className="link" onClick={openLeave}>Apply for leave in Dexterity One</button><button className="link" onClick={() => openPerm('early')}>Ask for a permission</button></span>}
+      {!wrap && form === 'permission' && (
         <div className="nib-one-form">
+          <select className="input" aria-label="Kind of permission" value={pkind} onChange={(e) => setPkind(e.target.value === 'early' ? 'early' : 'late')}><option value="late">Late arrival</option><option value="early">Leaving early</option></select>
+          <input type="date" className="input" aria-label="Day of the permission" value={pday} min={shift(d.date, -7)} max={shift(d.date, 7)} onChange={(e) => setPday(e.target.value)} />
+          {pkind === 'early' && outAt && <input type="time" className="input nib-one-min" aria-label="Leaving at" title={`Your day ends at ${outAt}`} max={outAt} value={leaveAt} onChange={(e) => { setLeaveAt(e.target.value); const t = clock(e.target.value), o = clock(outAt); setMins(t !== null && o !== null && o > t ? String(o - t) : ''); }} />}
+          {needMins && <input className="input nib-one-min" type="number" min={1} max={cap} step={1} placeholder={pkind === 'early' ? 'Minutes early' : 'Minutes late'} aria-label={pkind === 'early' ? 'Minutes early' : 'Minutes late'} value={mins} onChange={(e) => { setMins(e.target.value); setLeaveAt(''); }} />}
           <input className="input" autoFocus maxLength={300} placeholder="Reason" aria-label="Reason for the permission" value={reason} onChange={(e) => setReason(e.target.value)} />
-          {d.ask.kind === 'early' && <input className="input nib-one-min" type="number" min={1} max={d.permMaxMin ?? 600} step={1} placeholder="Minutes early" aria-label="Minutes early" value={mins} onChange={(e) => setMins(e.target.value)} />}
-          <button className="btn primary sm" disabled={busy || !reason.trim() || (d.ask.kind === 'early' && !minsOk)} onClick={() => send(window.dex.request('nib.one.permission', { kind: (d.ask as { kind: 'late' | 'early' }).kind, day: d.date, reason, ...(d.ask!.kind === 'early' ? { minutes: Number(mins) } : {}) }), 'Asked in Dexterity One')}>Send to One</button>
+          <button className="btn primary sm" disabled={busy || !reason.trim() || !pdayOk || (needMins && !minsOk)} onClick={() => send(window.dex.request('nib.one.permission', { kind: pkind, day: pday, reason, ...(needMins ? { minutes: Number(mins) } : {}) }), 'Asked in Dexterity One')}>Send to One</button>
           <button className="btn ghost sm" onClick={() => setForm(null)}>Cancel</button>
+          <span className="faint nib-one-rule" role="status">
+            {`A permission covers 1 to ${cap} minutes, for a day within a week of today.`}
+            {pkind === 'early' && outAt ? ` Your day ends at ${outAt}.` : ''}
+            {needMins && mins && !minsOk ? ` ${mins} minutes is outside that: Dexterity One would refuse it.` : ''}
+            {d.permsLeft !== null ? (d.permsLeft > 0 ? ` ${d.permsLeft} left this month.` : ' None left this month: Dexterity One will refuse this and count the day as loss of pay.') : ''}
+          </span>
         </div>
       )}
       {!wrap && form === 'leave' && (
@@ -127,12 +184,10 @@ export function OneDayBox({ wrap }: { wrap?: boolean }) {
               <li key={`${p.kind}${p.id}`}>
                 <span translate="no">{p.who}</span><span className="faint">{` · ${p.title} · ${p.from === p.to ? p.from : `${p.from} to ${p.to}`}${p.days ? ` · ${p.days} day${p.days === 1 ? '' : 's'}` : ''}${p.status === 'Lead approved' ? ' · lead approved' : ''}`}</span>
                 {p.reason && <span className="nib-one-reason" translate="no">{p.reason}</span>}
-                {d.decide ? (
-                  <span className="nib-one-acts">
+                <span className="nib-one-acts">
                   <button className="btn primary sm" disabled={busy} onClick={() => send(window.dex.request('nib.one.decide', { kind: p.kind, id: p.id, action: 'approve' }), `Approved for ${p.who}`)}>Approve</button>
                   <button className="btn ghost sm" disabled={busy} onClick={() => send(window.dex.request('nib.one.decide', { kind: p.kind, id: p.id, action: 'reject' }), `Rejected for ${p.who}`)}>Reject</button>
                 </span>
-                ) : <span className="faint nib-one-reason">Decide it in Dexterity One. Approving from Connect is switched off there.</span>}
               </li>
             ))}
           </ul>
