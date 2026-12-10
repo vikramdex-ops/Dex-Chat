@@ -3,7 +3,7 @@
 // sheets from Connect) and pasted here once. The token stays on the hub, sealed; it is never shown again.
 import { useCallback, useEffect, useState } from 'react';
 import type { OneAdminView, OneTestResult, PublicUser } from '@dex/core';
-import { relativeTime, useToast } from '../ui.tsx';
+import { relativeTime, useToast, confirmAction } from '../ui.tsx';
 import './zoho.css';
 
 export function OneAdmin({ live, users }: { live: boolean; users: PublicUser[] }) {
@@ -31,16 +31,16 @@ export function OneAdmin({ live, users }: { live: boolean; users: PublicUser[] }
   });
   const check = () => void run('test', async () => setTest(await window.dex.request('admin.one.test')));
   const sendNow = () => void run('send', async () => adopt(await window.dex.request('admin.one.send')));
-  const clear = () => {
-    if (!confirm('Stop sending day sheets to Dexterity One? Days still waiting are dropped. Paste One’s settings again to start.')) return;
+  const clear = async () => {
+    if (!(await confirmAction({ title: 'Stop sending day sheets to Dexterity One?', body: 'Days still waiting are dropped. Paste One’s settings again to start.', confirm: 'Stop sending', danger: true }))) return;
     void run('clear', async () => { adopt(await window.dex.request('admin.one.set', { clear: true })); setTest(null); });
   };
-  const release = () => {
-    if (!confirm('Let these cancellations through? Do this only after checking in Dexterity One that those leaves really were cancelled or rejected.')) return;
+  const release = async () => {
+    if (!(await confirmAction({ title: 'Let these cancellations through?', body: 'Do this only after checking in Dexterity One that those leaves really were cancelled or rejected. Their leave notes in Connect are then taken off.', confirm: 'Let them through', cancel: 'Keep them held', danger: true }))) return;
     void run('release', async () => { adopt(await window.dex.request('admin.one.release')); toast('The held cancellations go through on the next read.'); });
   };
-  const takeOver = () => {
-    if (!confirm('Take the server now answering as this office’s Dexterity One? Everyone’s link to their One account is made afresh (by email, or by signing in once). Leave notes already in Connect stay.')) return;
+  const takeOver = async () => {
+    if (!(await confirmAction({ title: 'Take this server as the office’s Dexterity One?', body: 'Everyone’s link to their One account is made afresh (by email, or by signing in once). Leave notes already in Connect stay.', confirm: 'Take it over', cancel: 'Not yet', danger: true }))) return;
     void run('adopt', async () => { adopt(await window.dex.request('admin.one.adopt')); toast('Taken as this office’s Dexterity One. People are being linked again.'); });
   };
   const shown = test ?? v.lastTest;
@@ -63,19 +63,19 @@ export function OneAdmin({ live, users }: { live: boolean; users: PublicUser[] }
           <button className="btn primary" disabled={!live || !!busy || !settings.trim()}>Save</button>
           <button type="button" className="btn" disabled={!live || !!busy || !v.configured} onClick={check}>{busy === 'test' ? 'Testing…' : 'Test'}</button>
           {v.configured && <button type="button" className="btn ghost" disabled={!live || !!busy || !v.waiting && !v.failing.length} onClick={sendNow}>{busy === 'send' ? 'Sending…' : 'Send now'}</button>}
-          {v.configured && <button type="button" className="btn ghost danger" disabled={!live || !!busy} onClick={clear}>Stop</button>}
+          {v.configured && <button type="button" className="btn ghost danger" disabled={!live || !!busy} onClick={() => void clear()}>Stop</button>}
         </div>
       </form>
       {v.configured && v.foreign && (
         <div className="chip warn" role="alert">
           The server at this address is not the Dexterity One this office was linked to (its database was replaced or restored). Nothing is read from it or changed here until you confirm.
-          <button type="button" className="btn sm" disabled={!live || !!busy} onClick={takeOver}>This is our Dexterity One now</button>
+          <button type="button" className="btn sm" disabled={!live || !!busy} onClick={() => void takeOver()}>This is our Dexterity One now</button>
         </div>
       )}
       {v.configured && v.held && (
         <div className="chip warn" role="alert">
           {`Dexterity One’s last answer would take ${v.held.n} of ${v.held.of} leave notes off at once (${relativeTime(v.held.at)}). They are held: nothing was changed.`}
-          <button type="button" className="btn sm" disabled={!live || !!busy} onClick={release}>They were cancelled in One: let them through</button>
+          <button type="button" className="btn sm" disabled={!live || !!busy} onClick={() => void release()}>They were cancelled in One: let them through</button>
         </div>
       )}
       {v.configured && <div className="faint">{v.links === 1 ? '1 person linked to their Dexterity One account.' : `${v.links ?? 0} people linked to their Dexterity One account.`}</div>}

@@ -78,6 +78,22 @@ try {
   await snap(P, '01d-permission-refused');
   await form.getByRole('button', { name: 'Cancel' }).click();
 
+  // 1e. the wrap-up's switch for the daily log is the app's own toggle: a click on the row and Space both turn it
+  await P.getByRole('button', { name: 'Wrap up and send' }).click();
+  const sw = P.getByRole('switch', { name: 'Also put my sheet in my daily log in Dexterity One' });
+  await sw.waitFor({ timeout: 15000 });
+  assert.equal(await P.locator('.nib-tray input[type="checkbox"]').count(), 0, 'no browser tick box');
+  assert.equal(await sw.getAttribute('aria-checked'), 'true');
+  await P.getByText('Also put my sheet in my daily log in Dexterity One').click();
+  await P.waitForFunction(() => document.querySelector('.nib-tray [role="switch"]')?.getAttribute('aria-checked') === 'false');
+  assert.equal((await P.evaluate(() => window.dex.request('nib.me'))).one?.on, false);
+  await snap(P, '01e-switch-off');
+  await sw.focus();
+  await P.keyboard.press('Space');
+  await P.waitForFunction(() => document.querySelector('.nib-tray [role="switch"]')?.getAttribute('aria-checked') === 'true');
+  assert.equal((await P.evaluate(() => window.dex.request('nib.me'))).one?.on, true);
+  await P.getByRole('button', { name: 'Back to Nib' }).click();
+
   // 2. leave asked from Nib's form goes to One
   let d1 = day(1), n = 1; while (new Date(`${d1}T12:00:00`).getDay() === 0) d1 = day(++n);
   await P.locator('.nib-skill', { hasText: 'Going on leave' }).click();
@@ -208,7 +224,8 @@ try {
     await hub.nib.oneSync(true);
     assert.equal(notes(), 4, 'held: nothing was taken off');
     await owner.request('admin.setRole', { userId: ids.ravi, role: 'admin' });
-    R.on('dialog', (dlg: any) => void dlg.accept());
+    let nativeDialogs = 0;
+    R.on('dialog', (dlg: any) => { nativeDialogs++; void dlg.dismiss(); });   // the app asks in its own dialog, never the browser's
     await R.reload(); await R.locator('.frame').waitFor();
     await R.locator('.me-btn').click();
     await R.getByRole('menuitem', { name: /Control room/ }).click();
@@ -223,6 +240,16 @@ try {
     assert.match((await panel.textContent()) ?? '', /3 people linked to their Dexterity One account/);
     await snap(R, '08-held');
     await held.getByRole('button', { name: /let them through/ }).click();
+    // the app's own question: the safe button has the focus, Escape keeps things as they are, the red button does it
+    const ask = R.getByRole('dialog', { name: 'Let these cancellations through?' });
+    await ask.waitFor({ timeout: 10000 });
+    assert.equal(await R.evaluate(() => document.activeElement?.textContent), 'Keep them held');
+    await snap(R, '08b-held-confirm');
+    await R.keyboard.press('Escape');
+    await ask.waitFor({ state: 'detached' });
+    assert.equal(notes(), 4, 'kept held');
+    await held.getByRole('button', { name: /let them through/ }).click();
+    await ask.getByRole('button', { name: 'Let them through' }).click();
     await held.waitFor({ state: 'detached', timeout: 20000 });
     await hub.nib.oneSync(true);
     assert.equal(notes(), 0, 'let through by the administrator: the four notes are off');
@@ -244,11 +271,17 @@ try {
     console.log('control room, another One:', ((await foreign.textContent()) ?? '').replace(/\s+/g, ' '));
     await snap(R, '09-foreign');
     await foreign.getByRole('button', { name: 'This is our Dexterity One now' }).click();
+    const take = R.getByRole('dialog', { name: 'Take this server as the office’s Dexterity One?' });
+    await take.waitFor({ timeout: 10000 });
+    assert.equal(await R.evaluate(() => document.activeElement?.textContent), 'Not yet');
+    await snap(R, '09b-adopt-confirm');
+    await take.getByRole('button', { name: 'Take it over' }).click();
     await foreign.waitFor({ state: 'detached', timeout: 20000 });
     await hub.nib.oneSync(true);
     assert.ok((await P.evaluate(() => window.dex.request('nib.one.day'))).day, 'Priya is linked again by her email and reads her day');
     assert.match((await panel.textContent()) ?? '', /2 people linked to their Dexterity One account/);   // ravi (no Directory email) signs in again
     await snap(R, '10-adopted');
+    assert.equal(nativeDialogs, 0, 'no browser confirm was shown');
     hub.nib.setClock(null);
   } else console.log('Control room hold and take-over: SKIPPED (DEX_E2E_ONE_DB is not set)');
 
