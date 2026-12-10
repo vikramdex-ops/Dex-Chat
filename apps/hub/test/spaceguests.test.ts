@@ -19,7 +19,7 @@ test('a Space invites a guest: only when the office allows it, only its creator,
 
   await owner.request('admin.policy.set', { spaceGuestInvites: true });
   // a member who does not moderate it never can
-  await assert.rejects(ravi.request('guests.inviteToSpace', ask), /created this Space, its moderators/);
+  await assert.rejects(ravi.request('guests.inviteToSpace', ask), /owner and admins of a group/);
   // 7, 30 or 90 days only; a name is needed
   await assert.rejects(priya.request('guests.inviteToSpace', { ...ask, days: 365 }), /7, 30, 90 days/);
   await assert.rejects(priya.request('guests.inviteToSpace', { ...ask, name: '  ' }), /name/);

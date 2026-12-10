@@ -256,7 +256,7 @@ export interface OfficePolicy {
   assistFiles?: boolean;
   /** a support session survives a network drop or a reboot for a few minutes and resumes by itself. */
   assistReconnect?: boolean;
-  /** A Space's creator and moderators may invite guests to that Space (docs/SPACE-GUESTS.md). Off unless turned on. */
+  /** The office's master switch for guest invites outside the Control room: a group's owner and admins, department heads and people ticked "May invite guests" invite; off, administrators only (docs/SPACE-GUESTS.md). On unless an administrator turned it off. */
   spaceGuestInvites?: boolean;
   /**
    * IT staff may use office PCs through the Dexterity Connect IT Support service (installed by an

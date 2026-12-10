@@ -10,6 +10,7 @@ import crypto from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { ulid } from '@dex/core';
 import type { GuestInvite, GuestRoster, Ops, PublicUser } from '@dex/core';
+import { RateWindow } from '@dex/core/botnet';
 import { GUEST_NAME_LIMIT, SPACE_GUEST_DAYS, SPACE_INVITE_VALID_DAYS } from '@dex/core/spaceguests';
 import type { Store } from './store.ts';
 import type { Messaging } from './messaging.ts';
@@ -75,7 +76,12 @@ function newCode(): string {
   return `DEX-${s.slice(0, 5)}-${s.slice(5)}`;
 }
 
+/** Invites one person may make in an hour, and invite codes one address may try in ten minutes. */
+export const INVITES_PER_HOUR = 20;
+export const CODES_PER_10_MIN = 20;
+
 export class Guests {
+  private readonly rate = new RateWindow();
   private readonly db: DatabaseSync;
   private readonly store: Store;
   private readonly messaging: Messaging;
@@ -353,7 +359,9 @@ export class Guests {
   }
 
   /** A usable invite for this code, or a reason it cannot be used. */
-  check(code: string, userId?: string | null): { invite: GuestInvite } | { error: string } {
+  check(code: string, from?: string, userId?: string | null): { invite: GuestInvite } | { error: string } {
+    // codes are not to be guessed: an address gets a few tries, right or wrong
+    if (from !== undefined && !this.rate.take(`code:${from}`, CODES_PER_10_MIN, Date.now(), 600_000)) return { error: 'Too many invite codes were tried from this network. Try again in 10 minutes.' };
     const r = this.checked(code);
     if ('error' in r || !userId) return r;
     // someone whose access was ended comes back only on an invite made after that, not on a code that was still lying about
@@ -473,6 +481,7 @@ export class Guests {
     if (!(SPACE_GUEST_DAYS as readonly number[]).includes(d.days as number)) throw new GuestError(`Choose ${SPACE_GUEST_DAYS.join(', ')} days.`);
     const accessDays = d.days as number;
     const note = text(d.note, 'The note').slice(0, 120) || null;
+    if (!this.rate.take(`invite:${me.id}`, INVITES_PER_HOUR, Date.now(), 3600_000)) throw new GuestError('You made several guest invites just now. Wait a while before making more.');
     const code = newCode();
     const id = ulid();
     const now = Date.now();
@@ -600,6 +609,7 @@ export class Guests {
         const accessDays = int(d.accessDays, 1, 365, 'Access');
         const validDays = int(d.validDays, 1, 30, 'The code');
         const uses = int(d.uses, 1, 50, 'Number of guests');
+        if (!this.rate.take(`invite:${me.id}`, INVITES_PER_HOUR, Date.now(), 3600_000)) throw new GuestError('You made several guest invites just now. Wait a while before making more.');
         const code = newCode();
         const id = ulid();
         const note = typeof d.note === 'string' ? d.note.trim().slice(0, 120) || null : null;

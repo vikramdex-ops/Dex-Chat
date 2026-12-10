@@ -10,13 +10,13 @@ Code: `packages/core/src/spaceguests.ts` (the choices and the invitation text), 
 
 ## The setting
 
-The setting is **Control room ▸ Policies ▸ Guests ▸ Space admins may invite guests to their Space**.
+The setting is **Control room ▸ Policies ▸ Guests ▸ Guests may be invited outside the Control room**.
 It is on unless an administrator turned it off (the default changed on 10 December 2026; an office
 that had turned it off stays off). One-to-one guest invites follow the same setting.
 
-- **Off:** only administrators invite guests, from a Space or from Control room ▸ Guests, as before.
-- **On:** a Space's creator and its moderators can invite guests to that Space. Members who do not
-  moderate the Space never can.
+- **Off:** only office administrators invite guests, from a Space or from Control room ▸ Guests.
+- **On:** guests are invited by office administrators, a group's owner and its admins, department and
+  team heads, and people ticked *May invite guests* in People & roles. Other staff cannot.
 - **Turned off later:** invites already made still work. New ones need an administrator.
 
 ## Making an invite

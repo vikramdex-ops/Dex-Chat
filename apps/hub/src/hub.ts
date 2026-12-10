@@ -1564,7 +1564,7 @@ export class Hub {
       conn.userId = existingDevice.userId;
       // the device of a guest whose access ended, back with a new invite: it gets what that invite names, nothing from before
       if (existingDevice.status === 'revoked' && typeof frame.invite === 'string' && frame.invite.trim() && this.guests.mayReturn(existingDevice.id) && !this.offboarding.hasLeft(existingDevice.userId)) {
-        const again = this.guests.check(frame.invite.slice(0, 40), existingDevice.userId);
+        const again = this.guests.check(frame.invite.slice(0, 40), conn.ip, existingDevice.userId);
         if ('error' in again) { this.send(conn, { t: 'rejected', reason: again.error }); conn.ws.close(); return; }
         const back = this.store.setDeviceStatus(existingDevice.id, 'approved', null);
         this.guests.cameBack(existingDevice.id);
@@ -1595,7 +1595,7 @@ export class Hub {
         conn.ws.close();
         return;
       }
-      invite = this.guests.check(frame.invite.slice(0, 40), user?.id);
+      invite = this.guests.check(frame.invite.slice(0, 40), conn.ip, user?.id);
       if ('error' in invite) {
         this.send(conn, { t: 'rejected', reason: invite.error });
         conn.ws.close();
