@@ -99,6 +99,23 @@ try {
   assert.match((await linkBox.textContent()) ?? '', /Link your Dexterity One account/);
   assert.equal(await R.locator('.nib-tray .nib-one-wait').count(), 0);
   await snap(R, '03b-link');
+  // not linked, he can still say he is away: noted in Connect, and the answer says it is in Connect only
+  await R.locator('.nib-skill', { hasText: 'Going on leave' }).click();
+  await R.locator('.nib-leave').waitFor();
+  await R.locator('.nib-leave').getByRole('button', { name: /^Tomorrow/ }).click();
+  assert.equal(await R.getByLabel('Reason for the leave').count(), 0, 'the plain Nib form: nothing is asked of One for him');
+  await R.locator('.nib-leave').getByRole('button', { name: 'Do it' }).click();
+  const unlinkedMsg = R.getByText('You are not linked to a Dexterity One account yet, so this is noted in Connect only. Link it in Nib (Dexterity One) and apply for the leave there.');
+  await unlinkedMsg.waitFor({ timeout: 15000 });
+  console.log('leave, not linked:', ((await R.locator('.nib-leave').textContent()) ?? '').replace(/\s+/g, ' ').slice(0, 260));
+  assert.doesNotMatch((await R.locator('.nib-leave').textContent()) ?? '', /one-unlinked/, 'the reason code itself is not shown as a line');
+  await snap(R, '03c-leave-unlinked');
+  const mine = (await R.evaluate(() => window.dex.request('nib.me'))).leave!;
+  assert.equal(mine.from, day(1));
+  await R.evaluate((id: string) => window.dex.request('nib.leave.cancel', { id }), mine.id);
+  await R.reload(); await R.locator('.frame').waitFor();
+  await R.locator('.nib-btn').click();
+  await linkBox.waitFor({ timeout: 15000 });
   await linkBox.getByLabel('Dexterity One email').fill('ravi@dexterity.example');
   await linkBox.getByLabel('Dexterity One password').fill('not-his-password');
   await linkBox.getByRole('button', { name: 'Link' }).click();
@@ -231,6 +248,27 @@ try {
     await snap(R, '10-adopted');
     hub.nib.setClock(null);
   } else console.log('Control room hold and take-over: SKIPPED (DEX_E2E_ONE_DB is not set)');
+
+  // 8. One goes away (its process is stopped): a linked person's leave is noted in Connect, and the answer says so
+  if (process.env.DEX_E2E_ONE_PID) {
+    assert.equal((await P.evaluate(() => window.dex.request('nib.me'))).one?.mine, true);
+    process.kill(Number(process.env.DEX_E2E_ONE_PID));
+    await sleep(1500);
+    await P.reload(); await P.locator('.frame').waitFor();
+    await P.locator('.nib-btn').click();
+    await P.locator('.nib-tray').waitFor();
+    await P.locator('.nib-skill', { hasText: 'Going on leave' }).click();
+    await P.locator('.nib-leave').waitFor();
+    await P.locator('.nib-leave').getByRole('button', { name: /^Tomorrow/ }).click();
+    await P.getByLabel('Reason for the leave').fill('Family function');
+    await P.locator('.nib-leave').getByRole('button', { name: 'Ask in Dexterity One' }).click();
+    const awayMsg = P.getByText('Dexterity One did not answer, so this is noted in Connect only. Apply for it in Dexterity One too when it is back; this note then follows it.');
+    await awayMsg.waitFor({ timeout: 40000 });
+    console.log('leave, One away:', ((await P.locator('.nib-leave').textContent()) ?? '').replace(/\s+/g, ' ').slice(0, 260));
+    assert.doesNotMatch((await P.locator('.nib-leave').textContent()) ?? '', /token|one-away|Asked for in Dexterity One/);
+    assert.equal((await P.evaluate(() => window.dex.request('nib.me'))).leave?.from, day(1), 'noted in Connect');
+    await snap(P, '11-leave-one-away');
+  } else console.log('Leave with One away: SKIPPED (DEX_E2E_ONE_PID is not set)');
   console.log('NIBONE E2E PASSED');
 } catch (e) {
   for (const [pg, nm] of [[P, 'priya'], [R, 'ravi']] as const) if (pg) await snap(pg, `FAIL-${nm}`).catch(() => {});
