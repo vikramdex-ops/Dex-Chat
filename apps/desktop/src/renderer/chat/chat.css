@@ -158,7 +158,8 @@ button.sb-kind-title[aria-expanded='false'] .sb-kind-chev { transform: rotate(-9
 .pane-title h2 { font-size: 17px; display: flex; align-items: center; gap: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pane-title h2 svg { color: var(--text-3); flex: none; }
 .pane-title h2 > .pane-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.pane-title p { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12.5px; white-space: nowrap; }
+/* the stamps (Sheet 1/2, Project group) never draw over the buttons beside the title: what does not fit is cut */
+.pane-title p { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; font-size: 12.5px; white-space: nowrap; }
 .pane-sub { overflow: hidden; text-overflow: ellipsis; }
 .pane-title .e2e-chip { margin-right: 0; flex: none; }
 .sheet-no { flex: none; padding: 1px 5px; border: 1px solid var(--stroke-strong); border-radius: 3px; font-size: 9.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--text-3); }
@@ -467,18 +468,22 @@ button.sb-kind-title[aria-expanded='false'] .sb-kind-chev { transform: rotate(-9
 .md-help { width: 390px; }
 
 /* ------------------------------------------------------------------ narrow Panes (container) */
-@container (max-width: 640px) {
+/* The Pane's name comes first. The tile, the buttons with their words and the title block need about
+   735 px between them, 550 px without the title block, 415 px with Show screen and Lounges as icons:
+   each gives way while the name would have under about 170 px (two Panes side by side on a 1280 to
+   1680 px screen showed no name at all, or one letter). */
+@container (max-width: 900px) {
   .title-block { display: none; }
+}
+@container (max-width: 720px) {
+  .room-open.share-only .share-only-label, .lg-menu-btn > span:not(.mono) { display: none; }
+  .room-open.share-only { padding: 0 9px; }
 }
 @container (max-width: 470px) {
   .room-split > .room-open:first-child { padding: 0 9px; font-size: 0; gap: 0; }
   .room-split > .room-open:first-child::before { margin: 0; }
   .room-open.live { font-size: 11.5px; padding: 0 9px; }
   .pane-head { gap: 8px; padding-left: 14px; }
-  /* three Panes side by side: Show screen and Lounges keep their icons (and titles), so the
-     Pane's name and its close button stay inside the Pane */
-  .room-open.share-only .share-only-label, .lg-menu-btn > span:not(.mono) { display: none; }
-  .room-open.share-only { padding: 0 9px; }
 }
 
 /* ------------------------------------------------------------------ phones and narrow windows */
