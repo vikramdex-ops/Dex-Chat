@@ -11,6 +11,10 @@ import { reportCsv } from '@dex/core/meet-csv';
 import type { HubClient } from '@dex/core/client';
 import type { Hub } from '../src/hub.ts';
 import { office, me, nextEvent } from './office.ts';
+import { workerBin } from '../src/relay.ts';
+
+// the stage's relay route needs the relay's worker, as in relay.test.ts: a checkout without it (a fresh worktree) skips, it does not fail
+const noRelay = workerBin() ? false : 'the mediasoup worker is not installed here';
 
 const GW = 'https://dexconnect-gateway.example.workers.dev';
 const dev = (c: HubClient) => c.session!.deviceId;
@@ -157,7 +161,7 @@ test('registration from the gateway: auto and manual approval, honeypot, cap, du
   for (const a of ['webinar.created', 'webinar.registered', 'webinar.registrantsApproved']) assert.ok(audit.some((x) => x.action === a), a);
 });
 
-test('practice, go live, attendees who only watch, the stage\'s routes, Q&A, polls, hands and handouts', async () => {
+test('practice, go live, attendees who only watch, the stage\'s routes, Q&A, polls, hands and handouts', { skip: noRelay }, async () => {
   const { hub, owner, priya, ravi } = await office();
   await owner.request('admin.remote.set', { url: GW, enabled: true });
   const gw = fakeGateway(hub);

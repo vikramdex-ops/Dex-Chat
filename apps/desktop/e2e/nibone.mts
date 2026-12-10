@@ -34,6 +34,48 @@ try {
   console.log('tray:', ((await P.locator('.nib-one-box').textContent()) ?? '').replace(/\s+/g, ' ').slice(0, 400));
   await snap(P, '01-tray');
 
+  // 1b. the permission form: kind, day, minutes or the time of leaving, reason; One's limits said before sending, One's refusal in its words
+  const box = P.locator('.nib-tray .nib-one-box');
+  await box.getByRole('button', { name: /Ask for a permission/ }).click();
+  const form = box.locator('.nib-one-form');
+  await form.waitFor();
+  assert.equal(await form.getByLabel('Kind of permission').inputValue(), 'late', 'One flagged a late arrival: the form starts there');
+  assert.equal(await form.getByLabel('Minutes late').count(), 0, 'One has the punch: no minutes asked for a late arrival');
+  assert.match((await form.locator('.nib-one-rule').textContent()) ?? '', /A permission covers 1 to 60 minutes, for a day within a week of today/);
+  await form.getByLabel('Kind of permission').selectOption('early');
+  const send = form.getByRole('button', { name: 'Send to One' });
+  console.log('permission form:', ((await form.locator('.nib-one-rule').textContent()) ?? '').trim(), '| leaving-at field:', await form.getByLabel('Leaving at').count());
+  await form.getByLabel('Reason for the permission').fill('Dentist');
+  assert.ok(await send.isDisabled(), 'leaving early needs the minutes');
+  await form.getByLabel('Minutes early').fill('90');
+  assert.ok(await send.isDisabled());
+  assert.match((await form.locator('.nib-one-rule').textContent()) ?? '', /90 minutes is outside that: Dexterity One would refuse it/);
+  await snap(P, '01b-permission-over');
+  if (await form.getByLabel('Leaving at').count()) {
+    const out = ((await form.locator('.nib-one-rule').textContent()) ?? '').match(/Your day ends at (\d\d):(\d\d)/)!;
+    const at = Number(out[1]) * 60 + Number(out[2]) - 25;
+    await form.getByLabel('Leaving at').fill(`${String(Math.floor(at / 60)).padStart(2, '0')}:${String(at % 60).padStart(2, '0')}`);
+    assert.equal(await form.getByLabel('Minutes early').inputValue(), '25', 'the minutes are worked out from the time of leaving');
+  }
+  await form.getByLabel('Minutes early').fill('30');
+  await form.getByLabel('Day of the permission').fill(day(9));
+  assert.ok(await send.isDisabled(), 'a day more than a week away is not sent');
+  await form.getByLabel('Day of the permission').fill(day(0));
+  await snap(P, '01c-permission-ok');
+  await send.click();
+  await form.waitFor({ state: 'detached', timeout: 15000 });
+  await box.locator('.nib-one-list li', { hasText: /PENDING/ }).first().waitFor({ timeout: 15000 });
+  console.log('requests:', ((await box.locator('.nib-one-list').first().textContent()) ?? '').replace(/\s+/g, ' ').slice(0, 200));
+  // the same again: One refuses, and its words are shown
+  await box.getByRole('button', { name: /Ask for a permission/ }).click();
+  await form.getByLabel('Kind of permission').selectOption('early');
+  await form.getByLabel('Minutes early').fill('30');
+  await form.getByLabel('Reason for the permission').fill('Dentist again');
+  await send.click();
+  await P.getByText(/Dexterity One: you already asked for this/).first().waitFor({ timeout: 15000 });
+  await snap(P, '01d-permission-refused');
+  await form.getByRole('button', { name: 'Cancel' }).click();
+
   // 2. leave asked from Nib's form goes to One
   let d1 = day(1), n = 1; while (new Date(`${d1}T12:00:00`).getDay() === 0) d1 = day(++n);
   await P.locator('.nib-skill', { hasText: 'Going on leave' }).click();
@@ -69,10 +111,11 @@ try {
   console.log('waiting:', ((await wait.textContent()) ?? '').replace(/\s+/g, ' '));
   assert.match((await wait.textContent()) ?? '', /Priya Raman.*Casual leave/);
   await snap(R, '04-waiting');
-  await wait.getByRole('button', { name: 'Approve' }).click();
-  await wait.waitFor({ state: 'detached', timeout: 15000 });
+  const leaveRow = wait.locator('li', { hasText: 'Casual leave' });
+  await leaveRow.getByRole('button', { name: 'Approve' }).click();
+  await leaveRow.waitFor({ state: 'detached', timeout: 15000 });
   // the final approver, from Connect too
-  const req = (await owner.request('nib.one.day')).day!.approvals[0];
+  const req = (await owner.request('nib.one.day')).day!.approvals.find((x) => x.kind === 'leave')!;
   assert.equal(req.status, 'Lead approved');
   await owner.request('nib.one.decide', { kind: 'leave', id: req.id, action: 'approve' });
 
@@ -123,6 +166,71 @@ try {
   // the management takes the leave off in One: the note goes
   await owner.request('nib.one.cancel', { id: req.id });
   assert.equal((await P.evaluate(() => window.dex.request('nib.me'))).leave, null);
+
+  // 7. the Control room: cancellations held, and a replaced One. Needs One's database, to do what only One can (DEX_E2E_ONE_DB)
+  if (process.env.DEX_E2E_ONE_DB) {
+    const { DatabaseSync } = await import('node:sqlite');
+    const oneDb = () => new DatabaseSync(process.env.DEX_E2E_ONE_DB!, { timeout: 20000 } as never);
+    // four leaves of Priya's, approved in One through both approvers
+    const days: string[] = [];
+    for (let k = 10; days.length < 4; k++) if (new Date(`${day(k)}T12:00:00`).getDay() !== 0) days.push(day(k));
+    for (const d of days) await P.evaluate((x: string) => window.dex.request('nib.leave', { viaOne: true, kind: 'annual', from: x, to: x, reason: 'Site visit' }), d);
+    for (const a of (await R.evaluate(() => window.dex.request('nib.one.day'))).day!.approvals) if (a.kind === 'leave') await R.evaluate((id: number) => window.dex.request('nib.one.decide', { kind: 'leave', id, action: 'approve' }), a.id);
+    for (const a of (await owner.request('nib.one.day')).day!.approvals) if (a.kind === 'leave') await owner.request('nib.one.decide', { kind: 'leave', id: a.id, action: 'approve' });
+    await hub.nib.oneSync(true);
+    const notes = () => (hub.store.db.prepare('SELECT COUNT(*) AS n FROM nib_leave WHERE user_id = ? AND cancelled = 0').get(ids.priya) as { n: number }).n;
+    assert.equal(notes(), 4, 'four leave notes follow One');
+    // One loses all four at once (deleted in its database, as a cancellation there does)
+    let db = oneDb();
+    const gone = db.prepare("DELETE FROM leaves WHERE user_id = (SELECT id FROM users WHERE email = 'priya@dexterity.example')").run();
+    db.close();
+    assert.equal(Number(gone.changes), 4);
+    await hub.nib.oneSync(true);
+    assert.equal(notes(), 4, 'held: nothing was taken off');
+    await owner.request('admin.setRole', { userId: ids.ravi, role: 'admin' });
+    R.on('dialog', (dlg: any) => void dlg.accept());
+    await R.reload(); await R.locator('.frame').waitFor();
+    await R.locator('.me-btn').click();
+    await R.getByRole('menuitem', { name: /Control room/ }).click();
+    await R.getByRole('button', { name: /^Integrations/ }).click();
+    const panel = R.locator('section[aria-labelledby="one-admin-h"]');
+    await panel.waitFor({ timeout: 15000 });
+    await panel.evaluate((el: HTMLElement) => el.scrollIntoView({ block: 'center' }));
+    const held = panel.locator('.chip.warn', { hasText: 'leave notes off at once' });
+    await held.waitFor({ timeout: 15000 });
+    console.log('control room, held:', ((await held.textContent()) ?? '').replace(/\s+/g, ' '));
+    assert.match((await held.textContent()) ?? '', /would take 4 of 4 leave notes off at once.*They are held: nothing was changed/);
+    assert.match((await panel.textContent()) ?? '', /3 people linked to their Dexterity One account/);
+    await snap(R, '08-held');
+    await held.getByRole('button', { name: /let them through/ }).click();
+    await held.waitFor({ state: 'detached', timeout: 20000 });
+    await hub.nib.oneSync(true);
+    assert.equal(notes(), 0, 'let through by the administrator: the four notes are off');
+
+    // One's database is replaced: another office id answers at the same address
+    db = oneDb();
+    db.prepare("UPDATE settings SET value = 'e2e0e2e0e2e0e2e0e2e0e2e0' WHERE key = 'connect_office_id'").run();
+    db.close();
+    hub.nib.setClock(Date.now() + 11 * 60_000);
+    await hub.nib.oneSync(true);
+    const far = await P.evaluate(() => window.dex.request('nib.one.day'));
+    assert.equal(far.day, null);
+    assert.match(far.error ?? '', /not the Dexterity One this office was linked to/);
+    await R.getByRole('button', { name: /^Policies/ }).click();
+    await R.getByRole('button', { name: /^Integrations/ }).click();
+    await panel.evaluate((el: HTMLElement) => el.scrollIntoView({ block: 'center' }));
+    const foreign = panel.locator('.chip.warn', { hasText: 'is not the Dexterity One this office was linked to' });
+    await foreign.waitFor({ timeout: 15000 });
+    console.log('control room, another One:', ((await foreign.textContent()) ?? '').replace(/\s+/g, ' '));
+    await snap(R, '09-foreign');
+    await foreign.getByRole('button', { name: 'This is our Dexterity One now' }).click();
+    await foreign.waitFor({ state: 'detached', timeout: 20000 });
+    await hub.nib.oneSync(true);
+    assert.ok((await P.evaluate(() => window.dex.request('nib.one.day'))).day, 'Priya is linked again by her email and reads her day');
+    assert.match((await panel.textContent()) ?? '', /2 people linked to their Dexterity One account/);   // ravi (no Directory email) signs in again
+    await snap(R, '10-adopted');
+    hub.nib.setClock(null);
+  } else console.log('Control room hold and take-over: SKIPPED (DEX_E2E_ONE_DB is not set)');
   console.log('NIBONE E2E PASSED');
 } catch (e) {
   for (const [pg, nm] of [[P, 'priya'], [R, 'ravi']] as const) if (pg) await snap(pg, `FAIL-${nm}`).catch(() => {});

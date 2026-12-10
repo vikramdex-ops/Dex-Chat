@@ -49,7 +49,7 @@ export function OneAdmin({ live, users }: { live: boolean; users: PublicUser[] }
   return (
     <section className="card zoho-admin" aria-labelledby="one-admin-h">
       <div className="eyebrow" id="one-admin-h">Dexterity One · the daily log</div>
-      <p className="muted">With this, each day sheet sent to Nib also goes into that person’s daily log in Dexterity One, a few seconds after the wrap-up, and again when they change it. One’s daily log is the record: a line someone changes in One is never overwritten from here. People are found in One by the email in the Directory. Each person can turn this off for themselves.</p>
+      <p className="muted">With this, each day sheet sent to Nib also goes into that person’s daily log in Dexterity One, a few seconds after the wrap-up, and again when they change it. One’s daily log is the record: a line someone changes in One is never overwritten from here. Each person is linked to their own Dexterity One account: by the email in the Directory when it names one person in both apps, otherwise by signing in to Dexterity One once from Nib. Each person can turn this off for themselves.</p>
       {v.configured
         ? <div className="faint mono">{v.url}{v.fingerprint ? ` · certificate ${v.fingerprint.slice(0, 16)}…` : ''}</div>
         : <div className="faint">Not connected. In Dexterity One, an administrator opens Settings ▸ Integrations ▸ Dexterity Connect ▸ Day sheets from Connect, makes a token, and pastes the settings it shows here.</div>}

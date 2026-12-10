@@ -665,6 +665,7 @@ export class Nib {
     this.db.prepare('DELETE FROM one_link_tries WHERE user_id = ?').run(me.id);
     this.d.audit(me.id, 'nib.one.link', me.id, { one: oneId, how });
     this.pushMe([me.id]);
+    this.d.oneAdminChanged?.();   // the Control room's count of people linked
   }
   /**
    * Link people whose Directory email names exactly one member here and exactly one employee in One. Asked once per person
@@ -704,6 +705,7 @@ export class Nib {
     this.db.prepare('DELETE FROM one_links WHERE user_id = ?').run(me.id);
     this.db.prepare('DELETE FROM one_leaves WHERE user_id = ?').run(me.id);
     this.pushMe([me.id]);
+    this.d.oneAdminChanged?.();
     return true;
   }
   /**
