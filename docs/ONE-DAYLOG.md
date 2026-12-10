@@ -120,7 +120,7 @@ lines never go by email to a One that has the bridge.
   and `timer`. The hub asks when a person's Nib is on screen (the tray, the wrap-up, the Pulse card), every five
   minutes and when the window comes back. Two devices of one person within 30 seconds share one read.
 - **What this One offers.** The hub asks `POST <url>/api/connect/hello`, answered `{bridge, office,
-  perm_max_min}` (`bridge` 3 is this version; 1 and 2 were never released). `office` is One's own name for its
+  perm_max_min, refs}` (`refs` true: One answers a repeated request name with the request it made; `bridge` 3 is this version; 1 and 2 were never released). `office` is One's own name for its
   database, made once. A One from before the bridge has no such path and refuses it like any unknown one (401
   "login required"); the hub then checks the token on the day-sheet read, which every One has. Token refused
   there: the token is wrong. Answered: an older One (`bridge` 0), asked for nothing more than day sheets, and
@@ -154,7 +154,7 @@ lines never go by email to a One that has the bridge.
   flag yet, the tray shows what One wants, with **Ask for a permission** and **Apply for leave**. Once One has the
   request (not rejected), or the day is excused, or the person is on approved leave, the ask is gone.
 - **Asking.** `POST <url>/api/connect/permission/apply` `{uid, kind, day, reason, minutes}` and
-  `POST <url>/api/connect/leave/apply` `{uid, type, from_date, to_date, half, reason}` make the request in One as
+  `POST <url>/api/connect/leave/apply` `{uid, type, from_date, to_date, half, reason, ref}` (`ref`: the hub's own name for this request, sent only to a One whose `hello` says `refs`; asking again under it never makes a second leave) make the request in One as
   that person. One applies its own rules (quota, clashes, a reason for sick leave), tells its own approvers and
   writes its audit line ("... via Connect", with the acting person); a refusal is shown in One's words.
 - **Permissions.** One has two kinds, late arrival and leaving early (there is no mid-day kind). The form asks the
@@ -229,9 +229,13 @@ status, calendar block, leads told, cover and handover) follows One's leave; it 
   the hub asks again under that name and One answers a repeat with the request it already made, never a second one.
   One has it: it goes on as any request. One refuses it: the person is told in One's words, nothing stays noted. No
   word for ten minutes: the person is noted away in Connect only, and that note comes off if One later shows the request
-  rejected or taken off. Given up after a week (`one_leave_asks`).
+  rejected or taken off. Given up after a week (`one_leave_asks`). The request is on record before it is sent, so a hub
+  restart or a second press meanwhile changes nothing; it is never dropped without the person being told where it stands.
+  One not taking the hub's token keeps it waiting. A One without `refs`: a late answer is noted in Connect as before.
+  Not built yet: the same for permission requests; cancelling the ten-minute Connect note does not cancel the request in One.
 - **A withdrawn token and waiting day sheets.** The run stops at the first refused day; all waiting days back off
-  together. One refused call a run, not one set for each day.
+  together. One refused call a run, not one set for each day. One person's refusal in One's words backs off that
+  day alone. Not built yet: a notice to administrators beyond the failing list in the Control room.
   When the same days are later approved in One, that note is linked, not doubled. One refusing by its own rule:
   nothing is made, and One's words are shown.
 - **Older desktop apps.** An app from before this cannot show "asked, not yet approved" and has no reason field,

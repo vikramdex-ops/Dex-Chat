@@ -39,7 +39,7 @@ async function fakeOne() {
   const written: Array<{ by: 'uid' | 'email'; who: number | string }> = [];
   const people: Record<string, Record<string, unknown>> = {};
   // `old`: a One from before the bridge. `office`: a broken office answer. `id`: One's own name for itself
-  const state = { status: 200, calls: [] as string[], bodies: [] as Array<{ path: string; body: Record<string, unknown> }>, old: false, id: 'a1b2c3d4e5f60718', punched: true, swallow: false, applyNo: '',
+  const state = { status: 200, calls: [] as string[], bodies: [] as Array<{ path: string; body: Record<string, unknown> }>, old: false, id: 'a1b2c3d4e5f60718', punched: true, swallow: false, applyNo: '', norefs: false, bare: false, notLinked: 0,
     office: null as null | 'noleaves' | 'wrongday' | 'badrow' | 'empty' | 'nopeople' | 'badgone' | 'otherone' | 'nogone' };
   let next = 100;
   const lead = (email: string) => email === EMAIL.ravi;
@@ -55,12 +55,12 @@ async function fakeOne() {
       const p = (req.url ?? '').replace('/api/connect/', '');
       state.bodies.push({ path: p, body });
       if (state.status === 0) return;   // never answers
-      if (state.status !== 200) return send(state.status, { error: 'away' });
+      if (state.status !== 200) return send(state.status, state.bare ? {} : { error: 'away' });
       // a path this One does not have is answered as any stranger is, whatever the token (as the real server does)
       const paths = state.old ? ['dlog/read', 'dlog/write'] : ['dlog/read', 'dlog/write', 'hello', 'link/find', 'link/verify', 'link/drop', 'person/read', 'office/read', 'leave/apply', 'permission/apply', 'leave/decide', 'permission/decide', 'leave/cancel'];
       if (!paths.includes(p)) return send(401, { error: 'login required' });
       if (req.headers.authorization !== 'Bearer dxo_testtoken_0123456789abcdef') return send(401, { error: 'the token from Dexterity One is missing or was withdrawn' });
-      if (p === 'hello') return send(200, { bridge: 3, office: state.id, perm_max_min: 60 });
+      if (p === 'hello') return send(200, { bridge: 3, office: state.id, perm_max_min: 60, ...(state.norefs ? {} : { refs: true }) });
       if (p === 'link/find' || p === 'link/verify') {
         const hits = staff.filter((s) => s.email === String(body.email ?? '').trim().toLowerCase() && known.has(s.email));
         if (p === 'link/find') {
@@ -73,6 +73,7 @@ async function fakeOne() {
         return send(200, { id: hits[0].id, name: hits[0].email.split('@')[0] });
       }
       if (p === 'dlog/write') {
+        if (state.notLinked && body.uid === state.notLinked) return send(403, { error: 'this person is not linked from Connect' });
         // an older One knows people by email only; this One takes the linked number (and, from older hubs, an email)
         const e = String(body.email ?? '').toLowerCase();
         const byUid = !state.old && typeof body.uid === 'number' && links.has(body.uid);
@@ -1147,5 +1148,69 @@ test('the token is withdrawn in One with many day sheets waiting: one refused ca
     assert.equal(rows.filter((r) => r.tries === 1).length, 1, 'only the first was tried');
     assert.ok(one.state.calls.filter((c) => c.endsWith('dlog/write')).length <= 1 && one.state.calls.length <= 4, `a handful of calls, not one set for each day: ${one.state.calls.join(',')}`);
     assert.match((await owner.request('admin.one.get')).failing[0]?.error ?? '', /refused the token/);
+  } finally { one.close(); }
+});
+
+test('a One that does not answer a repeated request name: a late answer is handled as before, noted in Connect, nothing asked again', async () => {
+  const { hub, priya, one, live } = await setup();
+  try {
+    one.state.norefs = true;
+    hub.nib.setClock(Date.now() + 11 * 60_000);   // what One offers is asked afresh
+    one.state.swallow = true;
+    const r = await priya.request('nib.leave', { viaOne: true, kind: 'annual', from: plus(3), to: plus(3) });
+    assert.ok(r.leave && r.done.includes('one-away'));
+    assert.equal(live(me(priya)).length, 1);
+    assert.equal((hub.store.db.prepare('SELECT count(*) AS n FROM one_leave_asks').get() as { n: number }).n, 0);
+    assert.ok(!one.state.bodies.some((b) => b.path === 'leave/apply' && 'ref' in b.body), 'no request name is sent to a One that would not know it');
+  } finally { hub.nib.setClock(null); one.close(); }
+});
+
+test('a request is on record before it is sent; a second press meanwhile is refused; One not taking the token keeps it waiting; given up with a word', async () => {
+  const { hub, priya, one, live, lines } = await setup();
+  const n = () => (hub.store.db.prepare('SELECT count(*) AS n FROM one_leave_asks').get() as { n: number }).n;
+  try {
+    one.state.swallow = true;
+    const first = priya.request('nib.leave', { viaOne: true, kind: 'annual', from: plus(6), to: plus(6) });
+    await new Promise((r) => setTimeout(r, 1500));
+    assert.equal(n(), 1, 'on record while One is still thinking');
+    await assert.rejects(priya.request('nib.leave', { viaOne: true, kind: 'annual', from: plus(6), to: plus(6) }), /still being confirmed with Dexterity One/);
+    assert.deepEqual((await first).done, ['one-sent']);
+    assert.equal(one.leaves.length, 1);
+    // the hub's token is not taken (a 403 without words): the link's trouble. The request waits, she is shown nothing of it
+    one.state.swallow = false; one.state.status = 403; one.state.bare = true;
+    const before = lines(me(priya)).length;
+    await hub.nib.oneSync(true);
+    assert.equal(n(), 1);
+    assert.equal(lines(me(priya)).length, before, 'no token message for her');
+    assert.equal(live(me(priya)).length, 0);
+    // a week on, still nothing: stopped, and she is told where it stands
+    hub.nib.setClock(Date.now() + 2 * 86400_000);
+    await hub.nib.oneSync(true);
+    assert.equal(live(me(priya)).length, 1, 'noted here meanwhile (after ten minutes)');
+    hub.store.db.prepare('UPDATE one_leave_asks SET created_at = created_at - ?').run(8 * 86400_000);
+    await hub.nib.oneSync(true);
+    assert.equal(n(), 0);
+    assert.ok(lines(me(priya)).some((x) => x.startsWith('one-ask-end:')), 'told that asking has stopped');
+    assert.equal(live(me(priya)).length, 1, 'the Connect note stays');
+  } finally { hub.nib.setClock(null); one.close(); }
+});
+
+test('one person refused by One in its words: their day sheet backs off alone, the others go the same run', async () => {
+  const { hub, priya, ravi, one } = await setup();
+  try {
+    await hub.nib.oneSync(true);
+    hub.store.db.prepare('DELETE FROM one_queue').run();
+    const day = plus(-1);
+    for (const [i, u] of [me(priya), me(ravi)].entries()) {
+      hub.store.db.prepare(`INSERT INTO nib_items (id, user_id, date, activity, status, source, created_at, updated_at) VALUES (?, ?, ?, 'Check ISO', 'done', 'typed', ?, ?)`).run(`p${i}`, u, day, Date.now(), Date.now());
+      hub.store.db.prepare(`INSERT OR REPLACE INTO nib_days (user_id, date, state, sent_at) VALUES (?, ?, 'sent', ?)`).run(u, day, Date.now());
+      hub.store.db.prepare('INSERT INTO one_queue (user_id, date, due_at, first_at, tries, failed) VALUES (?, ?, ?, ?, 0, 0)').run(u, day, Date.now() - 2000 + i, Date.now() - 2000);
+    }
+    one.state.notLinked = 11;   // Priya's number
+    one.written.length = 0;
+    await hub.one.run();
+    const rows = hub.store.db.prepare('SELECT user_id, due_at FROM one_queue').all() as Array<{ user_id: string; due_at: number }>;
+    assert.deepEqual(rows.map((r) => r.user_id), [me(priya)], 'hers waits; his went');
+    assert.equal(one.written.length, 1);
   } finally { one.close(); }
 });

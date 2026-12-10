@@ -17,7 +17,7 @@ import type {
   FirstWeekStep, LeadCardView, NibAsk, NibCard, NibCardKind, NibConfig, NibDay, NibDayState, NibItem, NibItemInput, NibLeave, NibLeaveInput, NibLeaveKind,
   NibLeavePlan, NibMe, NibNudgeView, NibOneDayAnswer, NibOneEntry, NibOneOffice, NibOneState, NibParse, NibQty, NibRegister, NibSheetView, NibSource, NibStatus, NibWeek, NibWelcome,
 } from '@dex/core/nib';
-import { OneError, OneForeign, OneOlder, OneSilent, Refused } from './onelink.ts';
+import { OneError, OneForeign, OneOlder, OneSilent, Refused, tokenRefused } from './onelink.ts';
 import type { OneLine, OneLink, OneOffice, OneOfficeLeave, OneOfficePerson, OneResult, OneWho } from './onelink.ts';
 import type { Messaging, MsgRow } from './messaging.ts';
 import type { Store } from './store.ts';
@@ -845,22 +845,29 @@ export class Nib {
       type: kind === 'sick' ? 'Sick' : kind === 'comp' ? 'Comp-off' : 'Casual', from_date: d.from, to_date: to,
       half: kind === 'half' ? (d.half === 'pm' ? 'Second half' : 'First half') : '', reason: line(d.reason, 500) || '',
     };
-    const ref = `nib-${ulid()}`;
+    // a One that answers a repeated request name with the request it made (`refs`) can be asked again safely; one that does
+    // not would refuse the repeat as an overlap, so with it a late answer is handled as before (noted here)
+    const ref = one.capsKnown()?.refs ? `nib-${ulid()}` : null;
+    // written before it is sent: a hub that stops while One is thinking still asks again and reports, and a second press
+    // meanwhile finds this one and is refused above instead of becoming a second request
+    if (ref) this.db.prepare('INSERT INTO one_leave_asks (ref, user_id, body, input, actor, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(ref, me.id, JSON.stringify(body), JSON.stringify({ ...d, kind, to }), this.actor(me), this.now());
+    const settled = () => { if (ref) this.db.prepare('DELETE FROM one_leave_asks WHERE ref = ?').run(ref); };
     try {
-      id = await one.apply('leave', uid, body, this.actor(me), ref);
+      id = await one.apply('leave', uid, body, this.actor(me), ref ?? undefined);
+      settled();
     } catch (err) {
       // no answer in time: One may hold the request all the same. Nothing is concluded: it is asked again under the same name
       // (One answers a repeat with the request it made) until One says what became of it
-      if (err instanceof OneSilent) {
-        this.db.prepare('INSERT INTO one_leave_asks (ref, user_id, body, input, actor, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(ref, me.id, JSON.stringify(body), JSON.stringify({ ...d, kind, to }), this.actor(me), this.now());
+      if (err instanceof OneSilent && ref) {
         this.d.audit(me.id, 'nib.one.leave', me.id, { from: d.from, to, kind, one: null, ref });
         this.oneSyncAt = 0;   // the hub's minute timer asks again at its next turn, not two minutes on
         return { leave: null, done: ['one-sent'] };
       }
+      settled();
       if (err instanceof OneOlder) return this.leave(me, d);
       if (this.oneUnlinked(me, err)) return here('one-unlinked');
       // One's own rule: its words, and nothing made. One not answering, or not taking the hub's token: the person is still away, so it is noted here
-      if (err instanceof Refused && err.status !== 401) throw err;
+      if (err instanceof Refused && !tokenRefused(err)) throw err;
       return here('one-away');
     }
     if (id) this.db.prepare('INSERT INTO one_leave_plans (one_id, user_id, plan, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(one_id) DO UPDATE SET plan = excluded.plan, user_id = excluded.user_id, created_at = excluded.created_at').run(id, me.id, this.planOf(d), this.now());
@@ -884,7 +891,11 @@ export class Nib {
       const b = parse<{ from_date: string; to_date: string }>(a.body, { from_date: '', to_date: '' });
       const days = b.from_date === b.to_date ? `on ${b.from_date}` : `${b.from_date} to ${b.to_date}`;
       const note = a.leave_id ? this.leaveById(a.leave_id) : undefined;
-      if (!me || !uid || b.to_date < this.today() || (a.leave_id && (!note || note.cancelled))) { done(); continue; }
+      // never dropped without a word: the person is told where the request stands (their own cancelling of the note needs none)
+      const stop = (why: string) => { done(); if (me) this.note(me.id, `one-ask-end:${a.ref}`, `Your leave ${days} was sent to Dexterity One, which never confirmed it. ${why} ${note && !note.cancelled ? 'You stay noted away here in Connect only. ' : 'Nothing is noted here. '}Look in Dexterity One to see whether it has the request.`); };
+      if (!me || (a.leave_id && (!note || note.cancelled))) { done(); continue; }
+      if (!uid) { stop('Your link to Dexterity One has ended since, so I cannot ask again.'); continue; }
+      if (b.to_date < this.today()) { stop('The days have passed, so I have stopped asking.'); continue; }
       const input = parse<NibLeaveInput>(a.input, null as unknown as NibLeaveInput);
       const here = () => { try { return this.leave(me, input).leave.id; } catch (err) { this.d.log('warn', 'one ask not noted', { userId: me.id, error: (err as Error).message }); return null; } };
       try {
@@ -895,8 +906,14 @@ export class Nib {
         else { done(); this.note(me.id, `one-ask:${a.ref}`, `Dexterity One has your leave request ${days}. You are marked away when it is approved.`); }
         this.oneChanged();
       } catch (err) {
-        if (err instanceof OneOlder) { if (!note) here(); done(); continue; }
-        if (err instanceof Refused && err.status !== 401 && !this.oneUnlinked(me, err)) {
+        if (err instanceof OneOlder) {
+          const made = note ? note.id : here();
+          done();
+          this.note(me.id, `one-ask-end:${a.ref}`, `Your leave ${days} was sent to Dexterity One, which never confirmed it, and the Dexterity One now answering is older than the bridge. ${made ? 'You are noted away here in Connect only. ' : 'I could not note it here either. '}Apply for it in Dexterity One.`);
+          continue;
+        }
+        // One not taking the hub's token is the link's trouble, not this request's: it waits, and nothing of it is shown to the person
+        if (err instanceof Refused && !tokenRefused(err) && !this.oneUnlinked(me, err)) {
           // One's own rule: nothing is made of it, so a note made here meanwhile comes off too
           if (note) this.cancelLeave(note, me, null);
           done();
@@ -904,10 +921,10 @@ export class Nib {
           this.pushMe([me.id]);
           continue;
         }
-        if (this.now() - a.created_at > 7 * 86400_000) { done(); continue; }
+        if (this.now() - a.created_at > 7 * 86400_000) { stop('A week has passed, so I have stopped asking.'); continue; }
         if (!note && this.now() - a.created_at > 600_000) {
           const leaveId = here();
-          if (!leaveId) { done(); continue; }
+          if (!leaveId) { stop('I could not note you away here either.'); continue; }
           this.db.prepare('UPDATE one_leave_asks SET leave_id = ? WHERE ref = ?').run(leaveId, a.ref);
           this.note(me.id, `one-ask-here:${a.ref}`, `Dexterity One has still not confirmed your leave ${days}, so I noted you away here in Connect only. I keep asking; this note follows One’s answer.`);
           this.pushMe([me.id]);

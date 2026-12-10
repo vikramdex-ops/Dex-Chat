@@ -170,7 +170,9 @@ export class OneOlder extends OneError {}
 /** One did not answer in time: what was sent may have been taken all the same, so nothing is concluded from it. */
 export class OneSilent extends OneError {}
 /** What a Dexterity One offers the hub: `bridge` 0 = day sheets only (older); 3 = the bridge by linked employee number (1 and 2 were never released). `office`: One's own name for itself. */
-export interface OneCaps { bridge: number; office: string | null; permMaxMin: number | null }
+export interface OneCaps { bridge: number; office: string | null; permMaxMin: number | null; /** One answers a repeated request name with the request it made. */ refs: boolean }
+/** One not taking the hub's token (401, or a 403 without words): the link's trouble, never one person's or one request's. */
+export const tokenRefused = (err: unknown): boolean => err instanceof Refused && (err.status === 401 || (err.status === 403 && !err.said));
 /** The least `bridge` this hub works with. */
 export const BRIDGE = 3;
 /** The server at One's address is not the One this hub was linked to. */
@@ -349,12 +351,12 @@ export class OneLink {
         let v: OneCaps;
         try {
           const r = await this.post('/api/connect/hello', {}) as Record<string, unknown>;
-          v = { bridge: Math.max(1, Math.floor(num(r?.bridge) ?? 1)), office: typeof r?.office === 'string' && /^[0-9a-f]{8,64}$/.test(r.office) ? r.office : null, permMaxMin: num(r?.perm_max_min) };
+          v = { bridge: Math.max(1, Math.floor(num(r?.bridge) ?? 1)), office: typeof r?.office === 'string' && /^[0-9a-f]{8,64}$/.test(r.office) ? r.office : null, permMaxMin: num(r?.perm_max_min), refs: r?.refs === true };
         } catch (err) {
           if (!(err instanceof Refused) || (err.status !== 401 && err.status !== 404)) throw err;
           const t = await this.test();
           if (!t.ok) throw err.status === 401 ? err : new OneError(t.error ?? 'Dexterity One could not be asked.');
-          v = { bridge: 0, office: null, permMaxMin: null };
+          v = { bridge: 0, office: null, permMaxMin: null, refs: false };
         }
         // the first One this hub talks to (with the bridge) is its One: links and leave notes are that One's numbers
         if (v.bridge >= BRIDGE && v.office && !this.h.meta('one_office')) this.h.setMeta('one_office', v.office);
@@ -549,9 +551,9 @@ export class OneLink {
             const wait = BACKOFF_MIN[Math.min(tries, BACKOFF_MIN.length) - 1] * 60_000;
             this.h.db.prepare('UPDATE one_queue SET due_at = ?, tries = ?, error = ? WHERE user_id = ? AND date = ?').run(now + wait, tries, msg, r.user_id, r.date);
             // One away, or not taking the hub's token: the rest would fail the same way. The run stops at the first one and
-            // every waiting day backs off together, so a withdrawn token costs one refused call a run, not one for each day
-            this.h.db.prepare('UPDATE one_queue SET due_at = MAX(due_at, ?) WHERE failed = 0').run(now + wait);
-            break;
+            // every waiting day backs off together, so a withdrawn token costs one refused call a run, not one for each day.
+            // One person's refusal in One's words ("not linked from Connect") is theirs alone: the others go on
+            if (!(err instanceof Refused) || tokenRefused(err)) { this.h.db.prepare('UPDATE one_queue SET due_at = MAX(due_at, ?) WHERE failed = 0').run(now + wait); break; }
           }
         }
       }
