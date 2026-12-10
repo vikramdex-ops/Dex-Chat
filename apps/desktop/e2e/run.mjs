@@ -45,7 +45,9 @@ function runOne(name) {
       out.end(() => {
         const text = fs.readFileSync(log, 'utf8');
         const passed = /[A-Z0-9]+ E2E PASSED|SHOTS DONE|nav ok/.test(text);
-        resolve({ name, code, passed: passed && (code === 0 || code === null), lostPort: /EADDRINUSE/.test(text), secs: Math.round((Date.now() - started) / 1000), log });
+        // a script that could not run (what it needs is not set) says SKIPPED: neither a pass nor a failure
+        const skipped = !passed && code === 0 && /[A-Z0-9]+ E2E SKIPPED/.test(text);
+        resolve({ name, code, skipped, passed: passed && (code === 0 || code === null), lostPort: /EADDRINUSE/.test(text), secs: Math.round((Date.now() - started) / 1000), log });
       });
     });
   });
@@ -68,8 +70,9 @@ for (const name of names) {
       if (/^(hub|ud|gw-state)-/.test(d)) { try { fs.rmSync(path.join(HERE, 'out', d), { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); } catch { /* still held */ } }
     }
   }
-  console.log(`${r.passed ? 'PASS' : 'FAIL'}  ${name.padEnd(14)} ${String(r.secs).padStart(4)} s${r.passed ? '' : `   see ${path.relative(process.cwd(), r.log)}`}`);
+  console.log(`${r.passed ? 'PASS' : r.skipped ? 'SKIP' : 'FAIL'}  ${name.padEnd(14)} ${String(r.secs).padStart(4)} s${r.passed ? '' : `   see ${path.relative(process.cwd(), r.log)}`}`);
 }
-const failed = results.filter((r) => !r.passed);
-console.log(`\n${results.length - failed.length} of ${results.length} passed`);
+const failed = results.filter((r) => !r.passed && !r.skipped);
+const skippedN = results.filter((r) => r.skipped).length;
+console.log(`\n${results.length - failed.length - skippedN} of ${results.length} passed${skippedN ? `, ${skippedN} skipped (not tested)` : ''}`);
 process.exit(failed.length ? 1 : 0);

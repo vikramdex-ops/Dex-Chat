@@ -120,7 +120,8 @@ export interface NibQty {
   /** Normalised: "sheets", "isos", "drawings", "GAs", "MTOs", "lines", "spools", "supports", "models", "mark-ups", "hours", "%"; null for a bare count. */
   unit: string | null;
 }
-export type NibSource = 'start' | 'words' | 'offer' | 'slash' | 'wrap' | 'carried' | 'cover' | 'flow' | 'meeting';
+/** 'one': a task from Dexterity One that the person worked on that day (kept in step by the hub; never sent back to One's daily log). */
+export type NibSource = 'start' | 'words' | 'offer' | 'slash' | 'wrap' | 'carried' | 'cover' | 'flow' | 'meeting' | 'one';
 export interface NibItem {
   id: string;
   userId: string;
@@ -145,6 +146,8 @@ export interface NibItem {
   updatedAt: number;
   /** Where it stands in Dexterity One's daily log (Connect feature I2; docs/ONE-DAYLOG.md); absent when never sent. */
   one?: NibOneState | null;
+  /** The task in Dexterity One this item mirrors (source 'one'). */
+  oneTask?: number;
 }
 /**
  * waiting: the hub will send it (One away, or a few seconds' stagger); sent: in One's daily log under a One job;
@@ -155,18 +158,21 @@ export type NibOneState = 'waiting' | 'sent' | 'unassigned' | 'changed' | 'refus
 /** A line of the person's daily log in Dexterity One. */
 export interface NibOneEntry { id: number; job: string | null; task: string | null; description: string | null; planned: number | null; actual: number | null; fromConnect: boolean }
 /** The person's link to One's daily log. linked: the hub is connected to One; on: the person has not turned it off. */
-export interface NibOneLink { linked: boolean; on: boolean }
+/** `bridge`: this One takes leave, permissions and approvals from Connect (false: an older One, day sheets only, or not asked yet). */
+export interface NibOneLink { linked: boolean; on: boolean; bridge?: boolean }
 
 /** A task of the person's in Dexterity One (One owns it: Connect shows it, never edits it). */
 export interface NibOneTask {
   id: number; name: string; job: string | null; status: string; due: string | null; assignedBy: string | null;
   done: boolean; minutesToday: number; runningSince: string | null;
 }
+/** A task of a person's day in One, as the register and a lead's card list it. */
+export interface NibOneOfficeTask { id: number; name: string; job: string | null; done: boolean; minutes: number; running: boolean }
 export interface NibOneRequest { id: number; kind: 'leave' | 'permission'; what: string; from: string; to: string; status: string }
 /** A request of someone else's that One says this person can decide now. */
 export interface NibOneApproval { id: number; kind: 'leave' | 'permission'; who: string; title: string; from: string; to: string; days: number | null; reason: string | null; status: string }
 /** One person's day in One for the register, a lead's card and who's in. */
-export interface NibOnePerson { userId: string; firstIn: string | null; leave: 'day' | 'half' | null; site: boolean; tasksOpen: number; tasksDone: number; minutes: number; running: string | null }
+export interface NibOnePerson { userId: string; firstIn: string | null; leave: 'day' | 'half' | null; site: boolean; tasksOpen: number; tasksDone: number; minutes: number; running: string | null; tasks: NibOneOfficeTask[] }
 /** One's side of a register or lead card as read at `at`; `error` when One was not read in time (then nothing of One's is shown). */
 export type NibOneOffice = { at: number; people: NibOnePerson[]; error?: undefined } | { error: string; at?: undefined; people?: undefined };
 /** What One asks the person to do about today's attendance; null when nothing is open. */
@@ -175,7 +181,12 @@ export type NibOneAsk = { kind: 'late'; minutes: number; at: string | null } | {
 export interface NibOneDay {
   date: string; at: number; working: boolean; holiday: string | null; onLeave: boolean;
   firstIn: string | null; lastOut: string | null; ask: NibOneAsk | null; permsLeft: number | null; leaveTypes: string[];
-  tasks: NibOneTask[]; timer: { taskId: number | null; name: string; job: string | null; since: string } | null;
+  /** `sinceAt`: the moment `since` names, worked out by the hub in the office's own time zone (One sends wall-clock times). */
+  tasks: NibOneTask[]; timer: { taskId: number | null; name: string; job: string | null; since: string; sinceAt: number | null } | null;
+  /** Whether One lets leave and permissions be decided from Connect (a switch in One, off until an administrator there turns it on). */
+  decide: boolean;
+  /** The most minutes a permission covers in One; null when One did not say. */
+  permMaxMin: number | null;
   requests: NibOneRequest[];
   /** Requests waiting for this person to decide (One's own rules say whose turn it is). */
   approvals: NibOneApproval[];
@@ -1159,6 +1170,8 @@ export interface NibItemInput {
   coverFor?: string | null;
 }
 export interface NibLeaveInput {
+  /** Set by an app that knows leave is asked for in One first and can say so (older apps would call a pending request done). */
+  viaOne?: boolean;
   /** The reason One's approvers see (One asks for one for sick leave). Not kept in Connect. */
   reason?: string | null;
   kind: NibLeaveKind;

@@ -2,13 +2,13 @@
 // leave asked from Nib's form, the lead's Approve in the tray, the leave note that follows One's approval, the refusal
 // when an approved leave is cancelled here, who's in from One's attendance and One's tab on the register.
 // Needs a Dexterity One to talk to: DEX_E2E_ONE="<url>|<token>" with people priya@, ravi@ (Priya's lead) and
-// owner@dexterity.example (final approver), Priya late today. Without it the script says so and passes.
+// owner@dexterity.example (final approver), Priya late today. Without it the script prints SKIPPED and tests nothing.
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { startOffice, launch, sleep, OUT } from './harness.mts';
 
 const [oneUrl, oneToken] = (process.env.DEX_E2E_ONE ?? '').split('|');
-if (!oneUrl || !oneToken) { console.log('No DEX_E2E_ONE: skipped.\nNIBONE E2E PASSED'); process.exit(0); }
+if (!oneUrl || !oneToken) { console.log('NIBONE E2E SKIPPED: DEX_E2E_ONE is not set, nothing was tested.'); process.exit(0); }
 const snap = (page: any, name: string) => page.screenshot({ path: path.join(OUT, `nibone-${name}.png`) });
 const day = (n: number) => { const d = new Date(); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const { hub, owner } = await startOffice('nibone');
@@ -29,7 +29,7 @@ try {
   // 1. Priya's tray: One's ask for the late arrival, her tasks and the running timer
   await P.locator('.nib-btn').click();
   await P.locator('.nib-tray .nib-one-box').waitFor({ timeout: 15000 });
-  await P.locator('.nib-one-ask').waitFor({ timeout: 15000 });
+  await P.locator('.nib-one-ask').waitFor({ timeout: 15000 }).catch(async (e: Error) => { console.log('tray without the ask:', (await P.locator('.nib-one-box').textContent()) ?? ''); throw e; });
   console.log('tray:', ((await P.locator('.nib-one-box').textContent()) ?? '').replace(/\s+/g, ' ').slice(0, 400));
   await snap(P, '01-tray');
 
@@ -97,6 +97,11 @@ try {
   await rows.waitFor();
   console.log('register:', ((await rows.textContent()) ?? '').replace(/\s+/g, ' '));
   assert.match((await rows.textContent()) ?? '', /Priya Raman.*done.*open/);
+  // the tasks by name, and the same task already on Priya's day sheet (from One, not typed)
+  assert.match((await rows.textContent()) ?? '', /Check ISO-1001 rev B/);
+  const sheet = (await P.evaluate(() => window.dex.request('nib.me'))).items;
+  console.log('sheet:', JSON.stringify(sheet.map((x: { activity: string; source: string; status: string }) => [x.activity, x.source, x.status])));
+  assert.ok(sheet.some((x: { activity: string; source: string }) => x.source === 'one' && x.activity === 'Check ISO-1001 rev B'));
   await rows.evaluate((el: HTMLElement) => el.scrollIntoView({ block: 'center' }));
   await sleep(300);
   await snap(R, '07-register');

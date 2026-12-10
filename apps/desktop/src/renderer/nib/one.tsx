@@ -14,6 +14,7 @@ let timer: ReturnType<typeof setInterval> | null = null;
 const listeners = new Set<() => void>();
 let readAt = 0;
 let wired = false;
+let soon: ReturnType<typeof setTimeout> | null = null;
 const set = (a: NibOneDayAnswer) => { answer = a; readAt = Date.now(); for (const l of listeners) l(); };
 const away = (e: unknown): NibOneDayAnswer => ({ linked: true, day: null, error: (e as Error).message || 'Dexterity One could not be asked.' });
 export const refreshOneDay = () => window.dex.request('nib.one.day').then(set).catch((e) => set(away(e)));
@@ -27,7 +28,7 @@ export function useOneDay(): NibOneDayAnswer | null {
       timer = setInterval(() => void refreshOneDay(), REFRESH_MS);
       window.addEventListener('focus', onFocus);
     } else if (Date.now() - readAt > 30_000) void refreshOneDay();   // a view opening (the tray) on an older read
-    if (!wired) { wired = true; window.dex.onHubEvent((name) => { if (name === 'nib.one.changed' && users > 0) void refreshOneDay(); }); }
+    if (!wired) { wired = true; window.dex.onHubEvent((name) => { if (name === 'nib.one.changed' && users > 0 && !soon) soon = setTimeout(() => { soon = null; void refreshOneDay(); }, 300 + Math.random() * 4000); }); }   // the whole office hears it at once: not everyone asks One in the same second
     return () => {
       if (--users === 0) { if (timer) clearInterval(timer); timer = null; window.removeEventListener('focus', onFocus); }
     };
@@ -37,9 +38,10 @@ export function useOneDay(): NibOneDayAnswer | null {
 
 const hm = (iso: string | null) => (iso && iso.length >= 16 ? iso.slice(11, 16) : '');
 export const minutesWords = (m: number) => (m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min` : `${m} min`);
-const sinceMin = (iso: string) => Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60_000));
+// One's times are the office's wall clock: the hub (in the office) says what moment that is, so the minutes are right in any time zone
+const sinceMin = (at: number) => Math.max(0, Math.round((Date.now() - at) / 60_000));
 /** One line for the running timer; null when nothing runs. */
-export const timerLine = (d: NibOneDay | null | undefined) => (d?.timer ? `${d.timer.name}${d.timer.job ? ` · ${d.timer.job}` : ''} · running since ${hm(d.timer.since)} (${minutesWords(sinceMin(d.timer.since))})` : null);
+export const timerLine = (d: NibOneDay | null | undefined) => (d?.timer ? `${d.timer.name}${d.timer.job ? ` · ${d.timer.job}` : ''} · running since ${hm(d.timer.since)}${d.timer.sinceAt ? ` (${minutesWords(sinceMin(d.timer.sinceAt))})` : ''}` : null);
 
 const ASK: Record<NibOneAsk['kind'], (a: NibOneAsk) => string> = {
   late: (a) => (a.kind === 'late' ? `You came in ${a.minutes} min late${a.at ? ` (${hm(a.at)})` : ''}. One wants a permission or a leave for it.` : ''),
@@ -54,6 +56,8 @@ export function OneDayBox({ wrap }: { wrap?: boolean }) {
   const toast = useToast();
   const [form, setForm] = useState<'permission' | 'leave' | null>(null);
   const [reason, setReason] = useState('');
+  const [mins, setMins] = useState('');
+  const minsOk = /^\d{1,3}$/.test(mins) && Number(mins) >= 1 && Number(mins) <= (a?.day?.permMaxMin ?? 600);
   const [type, setType] = useState('');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
@@ -90,7 +94,8 @@ export function OneDayBox({ wrap }: { wrap?: boolean }) {
       {!wrap && form === 'permission' && d.ask && (d.ask.kind === 'late' || d.ask.kind === 'early') && (
         <div className="nib-one-form">
           <input className="input" autoFocus maxLength={300} placeholder="Reason" aria-label="Reason for the permission" value={reason} onChange={(e) => setReason(e.target.value)} />
-          <button className="btn primary sm" disabled={busy || !reason.trim()} onClick={() => send(window.dex.request('nib.one.permission', { kind: (d.ask as { kind: 'late' | 'early' }).kind, day: d.date, reason }), 'Asked in Dexterity One')}>Send to One</button>
+          {d.ask.kind === 'early' && <input className="input nib-one-min" type="number" min={1} max={d.permMaxMin ?? 600} step={1} placeholder="Minutes early" aria-label="Minutes early" value={mins} onChange={(e) => setMins(e.target.value)} />}
+          <button className="btn primary sm" disabled={busy || !reason.trim() || (d.ask.kind === 'early' && !minsOk)} onClick={() => send(window.dex.request('nib.one.permission', { kind: (d.ask as { kind: 'late' | 'early' }).kind, day: d.date, reason, ...(d.ask!.kind === 'early' ? { minutes: Number(mins) } : {}) }), 'Asked in Dexterity One')}>Send to One</button>
           <button className="btn ghost sm" onClick={() => setForm(null)}>Cancel</button>
         </div>
       )}
@@ -122,10 +127,12 @@ export function OneDayBox({ wrap }: { wrap?: boolean }) {
               <li key={`${p.kind}${p.id}`}>
                 <span translate="no">{p.who}</span><span className="faint">{` · ${p.title} · ${p.from === p.to ? p.from : `${p.from} to ${p.to}`}${p.days ? ` · ${p.days} day${p.days === 1 ? '' : 's'}` : ''}${p.status === 'Lead approved' ? ' · lead approved' : ''}`}</span>
                 {p.reason && <span className="nib-one-reason" translate="no">{p.reason}</span>}
-                <span className="nib-one-acts">
+                {d.decide ? (
+                  <span className="nib-one-acts">
                   <button className="btn primary sm" disabled={busy} onClick={() => send(window.dex.request('nib.one.decide', { kind: p.kind, id: p.id, action: 'approve' }), `Approved for ${p.who}`)}>Approve</button>
                   <button className="btn ghost sm" disabled={busy} onClick={() => send(window.dex.request('nib.one.decide', { kind: p.kind, id: p.id, action: 'reject' }), `Rejected for ${p.who}`)}>Reject</button>
                 </span>
+                ) : <span className="faint nib-one-reason">Decide it in Dexterity One. Approving from Connect is switched off there.</span>}
               </li>
             ))}
           </ul>
@@ -134,9 +141,9 @@ export function OneDayBox({ wrap }: { wrap?: boolean }) {
       {run && <p className="nib-one-run"><span className="nib-one-dot" aria-hidden="true" />{run}</p>}
       {d.tasks.length > 0 ? (
         <>
-          <span className="faint">{wrap ? `Your tasks in One today: ${done.length} done of ${d.tasks.length}, ${minutesWords(total)} on the timer. They are in One already; add only other work below.` : `${d.tasks.length - done.length} open, ${done.length} done today, ${minutesWords(total)} on the timer.`}</span>
+          <span className="faint">{wrap ? `Tasks you finished or booked time on in One today are on your sheet already (${done.length} done, ${minutesWords(total)} on the timer). Add only other work below. Still open in One:` : `${d.tasks.length - done.length} open, ${done.length} done today, ${minutesWords(total)} on the timer.`}</span>
           <ul className="nib-one-list">
-            {d.tasks.map((t) => (
+            {d.tasks.filter((t) => !wrap || !(t.done || t.minutesToday > 0 || t.runningSince)).map((t) => (
               <li key={t.id}>
                 <span translate="no">{t.name}</span>{t.job && <span className="mono faint" translate="no">{` · ${t.job}`}</span>}
                 <span className="faint">{`${t.assignedBy ? ` · from ${t.assignedBy}` : ''}${t.due && !t.done ? ` · due ${t.due.slice(0, 10)}` : ''}${t.minutesToday ? ` · ${minutesWords(t.minutesToday)}` : ''} · `}</span>

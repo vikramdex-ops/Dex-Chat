@@ -9,7 +9,7 @@ import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { office, me } from './office.ts';
 import { loadOrCreateCertificate } from '../src/tls.ts';
-import { oneDayFrom } from '../src/onelink.ts';
+import { oneDayFrom, officeTime } from '../src/onelink.ts';
 
 const DAY = '2026-12-10';
 const raw = (over: Record<string, unknown> = {}) => ({
@@ -28,7 +28,13 @@ test('One’s day is mapped as sent: the late ask, tasks and timer; nothing One 
   const d = oneDayFrom(raw(), DAY, 5);
   assert.deepEqual(d.ask, { kind: 'late', minutes: 18, at: `${DAY}T09:58:00` });
   assert.deepEqual(d.tasks.map((t) => [t.id, t.job, t.assignedBy, t.done, t.minutesToday, !!t.runningSince]), [[7, 'P-12', 'Ravi', false, 95, true], [8, null, null, true, 40, false]]);
-  assert.deepEqual(d.timer, { taskId: 7, name: 'Check ISO-1001 rev B', job: 'P-12', since: `${DAY}T10:05:00` });
+  // One's times are the office's wall clock: the hub turns them into a moment in its own (the office's) zone, so an app in
+  // another time zone counts the running minutes from the right moment
+  const [y, mo, dd] = DAY.split('-').map(Number);
+  assert.deepEqual(d.timer, { taskId: 7, name: 'Check ISO-1001 rev B', job: 'P-12', since: `${DAY}T10:05:00`, sinceAt: new Date(y, mo - 1, dd, 10, 5, 0).getTime() });
+  assert.equal(officeTime('2026-03-01T23:59'), new Date(2026, 2, 1, 23, 59, 0).getTime());
+  for (const junk of ['yesterday', '', null, 5, '2026-13-45']) assert.equal(officeTime(junk), null);
+  assert.equal(d.decide, false, 'deciding from Connect is off unless One says it is on');
   assert.equal(d.permsLeft, 2);
   assert.equal(d.at, 5);
   // garbage or an empty answer: an empty day, no ask, no tasks
@@ -58,7 +64,8 @@ async function fakeOne() {
   const certDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fake-one-'));
   const cert = loadOrCreateCertificate(certDir, 'one.office.test');
   const seen: Array<{ path: string; body: Record<string, unknown> }> = [];
-  const state: { status: number; day: Record<string, unknown>; refuse: string | null } = { status: 200, day: raw(), refuse: null };
+  // `old`: a One from before the bridge, which knows the day-sheet paths only and answers any other path as it does a stranger
+  const state: { status: number; day: Record<string, unknown>; refuse: string | null; old: boolean } = { status: 200, day: raw(), refuse: null, old: false };
   const srv = https.createServer({ key: cert.key, cert: cert.cert }, (req, res) => {
     let b = '';
     req.on('data', (c) => { b += c; });
@@ -67,13 +74,19 @@ async function fakeOne() {
       seen.push({ path: req.url ?? '', body });
       const send = (st: number, x: unknown) => { res.writeHead(st, { 'content-type': 'application/json' }); res.end(JSON.stringify(x)); };
       if (state.status !== 200) return send(state.status, { error: 'away' });
+      const p = (req.url ?? '').replace('/api/connect/', '');
+      const known = state.old ? ['dlog/read', 'dlog/write'] : ['dlog/read', 'dlog/write', 'hello', 'person/read', 'office/read', 'permission/apply', 'leave/apply'];
+      if (!known.includes(p)) return send(401, { error: 'login required' });
       if (req.headers.authorization !== 'Bearer dxo_testtoken_0123456789abcdef') return send(401, { error: 'the token from Dexterity One is missing or was withdrawn' });
+      if (p === 'hello') return send(200, { bridge: 2, decide: false, perm_max_min: 60 });
+      if (p === 'office/read') return send(200, { day: body.day, working: true, people: [], leaves: [] });
       if (body.email !== 'priya@dexterity.example') return send(404, { error: 'no active person in Dexterity One has that email' });
+      if (p === 'dlog/read') return send(200, { entries: [] });
       if (req.url === '/api/connect/person/read') return send(200, state.day);
       if (state.refuse) return send(400, { error: state.refuse });
       if (req.url === '/api/connect/permission/apply') { state.day = raw({ permissions: [{ id: 3, day: body.day, kind: body.kind, minutes: 18, status: 'Pending' }] }); return send(200, { id: 3, left: 1 }); }
       if (req.url === '/api/connect/leave/apply') { state.day = raw({ leaves: [{ id: 9, type: body.type, half: body.half, from_date: body.from_date, to_date: body.to_date, status: 'Pending' }] }); return send(200, { id: 9 }); }
-      send(404, { error: 'not found' });
+      send(401, { error: 'login required' });
     });
   });
   await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
@@ -131,13 +144,69 @@ test('a permission or leave asked in Nib is made in One as the person; One’s r
     one.state.refuse = null;
     const after = await priya.request('nib.one.permission', { kind: 'late', day: DAY, reason: 'Bus broke down' });
     const sent = one.seen.filter((s) => s.path === '/api/connect/permission/apply').at(-1)!;
-    assert.deepEqual(sent.body, { kind: 'late', day: DAY, reason: 'Bus broke down', email: 'priya@dexterity.example' });
+    // who in Connect asked goes along, for One's audit line
+    assert.deepEqual(sent.body, { kind: 'late', day: DAY, reason: 'Bus broke down', email: 'priya@dexterity.example', actor: 'Priya (dex\\priya)' });
+    // leaving early: One cannot work the minutes out, so they are asked for and sent
+    const before = one.seen.length;
+    await assert.rejects(priya.request('nib.one.permission', { kind: 'early', day: DAY, reason: 'Dentist' }), /how many minutes early/);
+    await assert.rejects(priya.request('nib.one.permission', { kind: 'early', day: DAY, reason: 'Dentist', minutes: 0 }), /how many minutes early/);
+    assert.equal(one.seen.length, before, 'One is not asked without them');
+    await priya.request('nib.one.permission', { kind: 'early', day: DAY, reason: 'Dentist', minutes: 30 });
+    assert.equal(one.seen.findLast((x) => x.path.endsWith('/permission/apply'))!.body.minutes, 30);
     assert.equal(after.day?.ask, null, 'read again after asking, not from the earlier reading');
     assert.equal(after.day?.requests[0]?.status, 'Pending');
 
     await assert.rejects(priya.request('nib.one.leave', { type: 'Casual', from: 'tomorrow', to: DAY }), /kind of leave and its dates/);
     const l = await priya.request('nib.one.leave', { type: 'Casual', from: DAY, to: DAY, reason: 'Family' });
-    assert.deepEqual(one.seen.findLast((x) => x.path.endsWith('/leave/apply'))!.body, { type: 'Casual', from_date: DAY, to_date: DAY, half: '', reason: 'Family', email: 'priya@dexterity.example' });
+    assert.deepEqual(one.seen.findLast((x) => x.path.endsWith('/leave/apply'))!.body, { type: 'Casual', from_date: DAY, to_date: DAY, half: '', reason: 'Family', email: 'priya@dexterity.example', actor: 'Priya (dex\\priya)' });
     assert.deepEqual(l.day?.requests.map((r) => [r.kind, r.what, r.status]), [['leave', 'Casual', 'Pending']]);
+  } finally { one.close(); }
+});
+
+test('a One from before the bridge: Nib says so, asks it for nothing more, and leave is noted in Connect as before', async () => {
+  const o = await office();
+  const { owner, priya, hub } = o;
+  const one = await fakeOne();
+  try {
+    one.state.old = true;
+    await owner.request('admin.one.set', { settings: one.settings });
+    await owner.request('admin.org.setProfile', { userId: me(priya), email: 'priya@dexterity.example' });
+    const a = await priya.request('nib.one.day');
+    assert.equal(a.day, null);
+    assert.match(a.error ?? '', /older than the bridge/);
+    assert.doesNotMatch(a.error ?? '', /token/, 'an older One is not a refused token');
+    await assert.rejects(priya.request('nib.one.permission', { kind: 'late', reason: 'Bus' }), /older than the bridge/);
+    // found out by asking One what it offers and then checking the token on a path every One has
+    assert.deepEqual([...new Set(one.seen.map((s) => s.path.replace('/api/connect/', '')))], ['hello', 'dlog/read']);
+    const asked = one.seen.length;
+    // leave works as it did before the bridge, from an old app (no viaOne) and a new one alike
+    const tomorrow = (() => { const d = new Date(); d.setDate(d.getDate() + 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })();
+    const r = await priya.request('nib.leave', { kind: 'annual', from: tomorrow, to: tomorrow });
+    assert.ok(r.leave, 'noted here');
+    assert.ok(!r.done.includes('one-asked'));
+    assert.equal((await priya.request('nib.me')).one?.bridge, false);
+    const m = await priya.request('nib.leave.cancel', { id: r.leave!.id });
+    assert.equal(m.leave, null);
+    await hub.nib.oneSync(true);
+    assert.equal(one.seen.length, asked, 'within two minutes an older One is not asked again');
+    assert.ok(!one.seen.some((s) => /leave|office|person/.test(s.path)));
+    // One is updated: noticed within two minutes, without anyone pasting settings again
+    one.state.old = false;
+    hub.nib.setClock(Date.now() + 121_000);
+    assert.equal((await priya.request('nib.one.day')).day?.tasks.length, 2);
+  } finally { hub.nib.setClock(null); one.close(); }
+});
+
+test('a withdrawn token is told from an older One', async () => {
+  const o = await office();
+  const { owner, priya } = o;
+  const one = await fakeOne();
+  try {
+    await owner.request('admin.one.set', { settings: one.settings.replace('dxo_testtoken_0123456789abcdef', 'dxo_anothertoken_0123456789abcd') });
+    await owner.request('admin.org.setProfile', { userId: me(priya), email: 'priya@dexterity.example' });
+    const a = await priya.request('nib.one.day');
+    assert.match(a.error ?? '', /refused the token/);
+    one.state.old = true;
+    assert.match((await priya.request('nib.one.day')).error ?? '', /refused the token/);
   } finally { one.close(); }
 });

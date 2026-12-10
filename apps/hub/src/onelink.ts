@@ -59,6 +59,13 @@ const hex = (fp: string): string => fp.replace(/[^0-9a-f]/gi, '').toLowerCase();
 const loopback = (host: string): boolean => host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1';
 const str = (v: unknown, max: number): string | null => (typeof v === 'string' && v.trim() ? v.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max) : null);
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+/** One's wall-clock time ("2026-12-10T11:05:00", no zone) as a moment, in this hub's time zone: the hub sits in the office, as One does. */
+export function officeTime(v: unknown): number | null {
+  const m = typeof v === 'string' ? /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?/.exec(v) : null;
+  if (!m) return null;
+  const t = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6] ?? 0)).getTime();
+  return Number.isFinite(t) ? t : null;
+}
 
 /**
  * One's /api/connect/person/read answer as Nib shows it. Only what One sent is kept: a field One did not send stays
@@ -94,7 +101,8 @@ export function oneDayFrom(raw: unknown, date: string, at: number): NibOneDay {
       id: num(x.id) ?? 0, name: str(x.name, 200) ?? '', job: str(x.job, 60), status: str(x.status, 40) ?? '', due: str(x.due, 30), assignedBy: str(x.assigned_by, 120),
       done: x.done === true, minutesToday: Math.max(0, Math.round(num(x.minutes_today) ?? 0)), runningSince: str(x.running_since, 30),
     })).filter((x) => x.id && x.name),
-    timer: t && str(t.name, 200) && str(t.since, 30) ? { taskId: num(t.task_id), name: str(t.name, 200)!, job: str(t.job, 60), since: str(t.since, 30)! } : null,
+    timer: t && str(t.name, 200) && str(t.since, 30) ? { taskId: num(t.task_id), name: str(t.name, 200)!, job: str(t.job, 60), since: str(t.since, 30)!, sinceAt: officeTime(t.since) } : null,
+    decide: r.decide === true, permMaxMin: num(r.perm_max_min),
     requests,
     approvals: list(r.approvals).slice(0, 60).map((x): NibOneApproval => ({
       id: num(x.id) ?? 0, kind: x.kind === 'permission' ? 'permission' : 'leave', who: str(x.who, 120) ?? '', title: str(x.title, 120) ?? '', from: str(x.from, 10) ?? '', to: str(x.to, 10) ?? '',
@@ -104,14 +112,22 @@ export function oneDayFrom(raw: unknown, date: string, at: number): NibOneDay {
 }
 
 /** One person in One's office read, by the email One knows them by. */
-export interface OneOfficePerson { email: string; firstIn: string | null; leave: 'day' | 'half' | null; site: boolean; tasksOpen: number; tasksDone: number; minutes: number; running: string | null }
+export interface OneOfficeTask { id: number; name: string; job: string | null; done: boolean; minutes: number; running: boolean; assignedBy: string | null }
+export interface OneOfficePerson { email: string; firstIn: string | null; leave: 'day' | 'half' | null; site: boolean; tasksOpen: number; tasksDone: number; minutes: number; running: string | null; tasks: OneOfficeTask[] }
 /** A leave in One that has not ended. `status` is One's word: Pending, Lead approved, Approved or Rejected. */
 export interface OneOfficeLeave { id: number; email: string; type: string; from: string; to: string; half: 'am' | 'pm' | null; status: string }
 export interface OneOffice { date: string; at: number; people: OneOfficePerson[]; leaves: OneOfficeLeave[] }
 const isDay = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
-/** One's /api/connect/office/read answer. A row without what identifies it (an email, a leave's number, dates, status) is dropped, not completed. */
+/**
+ * One's /api/connect/office/read answer. Nib takes leave notes off on the strength of this list, so it is used whole or not at
+ * all: an answer for another day, without its two lists, or with a leave that cannot be read (no number, email, dates or
+ * status) is refused, and then nothing is made or removed. A person's row without an email is only left out.
+ */
 export function oneOfficeFrom(raw: unknown, date: string, at: number): OneOffice {
-  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const bad = () => new OneError('Dexterity One sent an office read that cannot be used. Nothing was changed.');
+  if (!raw || typeof raw !== 'object') throw bad();
+  const r = raw as Record<string, unknown>;
+  if (r.day !== date || !Array.isArray(r.people) || !Array.isArray(r.leaves) || r.leaves.length > 5000) throw bad();
   const list = (v: unknown): Array<Record<string, unknown>> => (Array.isArray(v) ? v : []).filter((x): x is Record<string, unknown> => !!x && typeof x === 'object');
   const email = (v: unknown) => (typeof v === 'string' && v.includes('@') ? v.trim().toLowerCase().slice(0, 200) : '');
   const n0 = (v: unknown) => Math.max(0, Math.round(num(v) ?? 0));
@@ -120,18 +136,28 @@ export function oneOfficeFrom(raw: unknown, date: string, at: number): OneOffice
     people: list(r.people).slice(0, 2000).map((x) => ({
       email: email(x.email), firstIn: str(x.first_in, 30), leave: x.leave === 'day' ? 'day' as const : typeof x.leave === 'string' && x.leave ? 'half' as const : null, site: x.site === true,
       tasksOpen: n0(x.tasks_open), tasksDone: n0(x.tasks_done), minutes: n0(x.minutes), running: str(x.running, 200),
+      tasks: list(x.tasks).slice(0, 30).map((t) => ({ id: num(t.id) ?? 0, name: str(t.name, 200) ?? '', job: str(t.job, 60), done: t.done === true, minutes: n0(t.minutes), running: t.running === true, assignedBy: str(t.assigned_by, 120) })).filter((t) => t.id > 0 && t.name),
     })).filter((x) => x.email),
-    leaves: list(r.leaves).slice(0, 5000).map((x) => ({
+    leaves: leaves(r.leaves as unknown[]),
+  };
+  function leaves(rowsIn: unknown[]): OneOfficeLeave[] {
+    const out = list(rowsIn).map((x) => ({
       id: num(x.id) ?? 0, email: email(x.email), type: str(x.type, 30) ?? '', from: isDay(x.from_date) ? x.from_date : '', to: isDay(x.to_date) ? x.to_date : '',
       half: x.half === 'First half' ? 'am' as const : x.half === 'Second half' ? 'pm' as const : null, status: str(x.status, 30) ?? '',
-    })).filter((x) => x.id > 0 && x.email && x.from && x.to && x.to >= x.from && x.status),
-  };
+    })).filter((x) => x.id > 0 && x.email && x.from && x.to && x.to >= x.from && x.status);
+    if (out.length !== rowsIn.length || new Set(out.map((x) => x.id)).size !== out.length) throw bad();
+    return out;
+  }
 }
 
 export class Refused extends OneError {
   readonly status: number;
   constructor(msg: string, status: number) { super(msg); this.status = status; }
 }
+/** This One has no bridge (or not the part asked for): Nib then works as it does without One. */
+export class OneOlder extends OneError {}
+/** What a Dexterity One offers the hub: `bridge` 0 = day sheets only (older), 1 = a person's day and requests, 2 = approvals and the office read. */
+export interface OneCaps { bridge: number; decide: boolean; permMaxMin: number | null }
 
 export class OneLink {
   private readonly h: OneHost;
@@ -207,6 +233,7 @@ export class OneLink {
       this.h.setMeta('one_fp', fp);
       this.h.setMeta('one_token', this.seal(one.token));
       this.h.setMeta('one_last_test', '');
+      this.capsAt = 0; this.capsValue = null;
       // the audit names the server, never the token
       this.h.audit(me.id, 'one.config', null, { url: u.origin });
     }
@@ -287,9 +314,48 @@ export class OneLink {
     }));
   }
 
+  private capsAt = 0;
+  private capsValue: OneCaps | null = null;
+  private capsAsking: Promise<OneCaps> | null = null;
+  /**
+   * What this One offers, asked from One itself (`/api/connect/hello`), never guessed from how another call failed. A One from
+   * before the bridge has no such path and refuses it like any unknown one; the day-sheet read then tells a withdrawn token
+   * (refused too) from an older One (answers). Kept ten minutes (an older One: two, so an update is noticed soon); a One that
+   * cannot be reached is not remembered at all.
+   */
+  caps(): Promise<OneCaps> {
+    const now = this.h.now();
+    if (this.capsValue && now - this.capsAt < (this.capsValue.bridge ? 600_000 : 120_000) && now >= this.capsAt) return Promise.resolve(this.capsValue);
+    this.capsAsking ??= (async () => {
+      try {
+        let v: OneCaps;
+        try {
+          const r = await this.post('/api/connect/hello', {}) as Record<string, unknown>;
+          v = { bridge: Math.max(1, Math.floor(num(r?.bridge) ?? 1)), decide: r?.decide === true, permMaxMin: num(r?.perm_max_min) };
+        } catch (err) {
+          if (!(err instanceof Refused) || (err.status !== 401 && err.status !== 404)) throw err;
+          const t = await this.test();
+          if (!t.ok) throw err.status === 401 ? err : new OneError(t.error ?? 'Dexterity One could not be asked.');
+          v = { bridge: 0, decide: false, permMaxMin: null };
+        }
+        this.capsValue = v; this.capsAt = this.h.now();
+        return v;
+      } finally { this.capsAsking = null; }
+    })();
+    return this.capsAsking;
+  }
+  /** What was last learnt about this One, if that is still fresh; null when it has to be asked. */
+  capsKnown(): OneCaps | null { const now = this.h.now(); return this.capsValue && now >= this.capsAt && now - this.capsAt < (this.capsValue.bridge ? 600_000 : 120_000) ? this.capsValue : null; }
+  /** Whether this One takes leave and requests from Connect, as last learnt (however long ago); false until it has been asked. */
+  bridgeLast(): boolean { return (this.capsValue?.bridge ?? 0) >= 1; }
+  private async need(level: number): Promise<OneCaps> {
+    const c = await this.caps();
+    if (c.bridge < level) throw new OneOlder(c.bridge ? 'This Dexterity One is older than this part of the bridge. Update Dexterity One.' : 'This Dexterity One is older than the bridge. Update Dexterity One to see your day here.');
+    return c;
+  }
   /**
    * A person's day in One (the bridge), read fresh. Two devices of one person asking within 30 s share one read;
-   * a failed read is never answered from an older one. A One older than the bridge answers 404 for the path.
+   * a failed read is never answered from an older one.
    */
   private dayCache = new Map<string, { at: number; day: NibOneDay }>();
   async person(email: string, date: string): Promise<NibOneDay> {
@@ -298,40 +364,37 @@ export class OneLink {
     const hit = this.dayCache.get(key);
     if (hit && now - hit.at < 30_000) return hit.day;
     this.dayCache.delete(key);
-    let raw: unknown;
-    try { raw = await this.post('/api/connect/person/read', { email, day: date }); } catch (err) {
-      if (err instanceof Refused && err.status === 404 && !/no active person/i.test(err.message)) throw new OneError('This Dexterity One is older than the bridge. Update Dexterity One to see your day here.');
-      throw err;
-    }
-    const day = oneDayFrom(raw, date, now);
+    await this.need(1);
+    const day = oneDayFrom(await this.post('/api/connect/person/read', { email, day: date }), date, now);
     if (this.dayCache.size > 500) this.dayCache.clear();
     this.dayCache.set(key, { at: now, day });
     return day;
   }
 
   /** A leave or permission request, made in One as the person; One's rules decide and its answer is passed on as it is. */
-  async apply(what: 'leave' | 'permission', email: string, body: Record<string, unknown>): Promise<number | null> {
+  async apply(what: 'leave' | 'permission', email: string, body: Record<string, unknown>, actor: string): Promise<number | null> {
+    await this.need(1);
     this.dayCache.clear();
-    const r = await this.post(`/api/connect/${what}/apply`, { ...body, email }) as { id?: unknown };
+    const r = await this.post(`/api/connect/${what}/apply`, { ...body, email, actor }) as { id?: unknown };
     return num(r?.id);
   }
   /** Approve or reject as the person: One's rules say whether it is theirs to decide and what the request becomes. */
-  async decide(what: 'leave' | 'permission', email: string, id: number, action: 'approve' | 'reject', note: string): Promise<void> {
+  async decide(what: 'leave' | 'permission', email: string, id: number, action: 'approve' | 'reject', note: string, actor: string): Promise<void> {
+    await this.need(2);
     this.dayCache.clear();
-    await this.post(`/api/connect/${what}/decide`, { email, id, action, ...(note ? { note } : {}) });
+    await this.post(`/api/connect/${what}/decide`, { email, id, action, actor, ...(note ? { note } : {}) });
   }
   /** Cancel a leave in One as the person (their own, before the final decision; any, for the management). */
-  async cancelLeave(email: string, id: number): Promise<void> {
+  async cancelLeave(email: string, id: number, actor: string): Promise<void> {
+    await this.need(2);
     this.dayCache.clear();
-    await this.post('/api/connect/leave/cancel', { email, id });
+    await this.post('/api/connect/leave/cancel', { email, id, actor });
   }
   /** The whole office's day in One, in one read: attendance, task totals, and every leave that has not ended. Never cached. */
   async office(date: string): Promise<OneOffice> {
+    await this.need(2);
     const at = this.h.now();
-    try { return oneOfficeFrom(await this.post('/api/connect/office/read', { day: date }), date, at); } catch (err) {
-      if (err instanceof Refused && err.status === 404) throw new OneError('This Dexterity One is older than the bridge. Update Dexterity One.');
-      throw err;
-    }
+    return oneOfficeFrom(await this.post('/api/connect/office/read', { day: date }), date, at);
   }
 
   // ------------------------------------------------------------ the queue

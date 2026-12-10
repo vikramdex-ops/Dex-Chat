@@ -25,7 +25,7 @@ export default function LeaveView({ session, users, from: seedFrom }: { session:
   const [handover, setHandover] = useState('');
   const [note, setNote] = useState('');
   const [reason, setReason] = useState('');
-  const viaOne = !!me.one?.linked;
+  const viaOne = !!me.one?.bridge;
   const [plan, setPlan] = useState<NibLeavePlan | null>(null);
   const [leads, setLeads] = useState<string[]>([]);
   const [spaces, setSpaces] = useState<string[]>([]);
@@ -91,7 +91,7 @@ export default function LeaveView({ session, users, from: seedFrom }: { session:
 
   const go = () => {
     setBusy(true);
-    void nibLeave({ kind: when === 'half' ? 'half' : kind, from: span.from, to: span.to, half: when === 'half' ? half : null, coverId: cover, note: note || null, handover: handover || null, reason: reason || null, leadIds: leads, spaceIds: spaces, reminders })
+    void nibLeave({ kind: when === 'half' ? 'half' : kind, from: span.from, to: span.to, half: when === 'half' ? half : null, coverId: cover, note: note || null, handover: handover || null, reason: reason || null, viaOne: true, leadIds: leads, spaceIds: spaces, reminders })
       .then((r) => setDone(r.done)).catch((e: Error) => toast(e.message, true)).finally(() => setBusy(false));
   };
   const back = addDays(span.to, 1);

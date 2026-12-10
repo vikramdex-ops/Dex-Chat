@@ -8,7 +8,7 @@ import { Avatar, Icon, useToast } from '../ui.tsx';
 import { NibTile } from './NibMark.tsx';
 import { DimBar, ItemQty, ProjectTag } from './parts.tsx';
 import { cardFor, forgetCard, nibSelfId, openTray, setCard, useCardVersion, useNib } from './store.ts';
-import { onePersonLine, oneReadLine } from './one.tsx';
+import { minutesWords, onePersonLine, oneReadLine } from './one.tsx';
 import { FIRST_WEEK_DAYS } from '@dex/core/nib';
 import { markWaiting } from '../desk/waiting.ts';
 import { LEAVE_WORD, STATUS_WORD, dayLabel, firstName, qtyWords } from './words.ts';
@@ -161,7 +161,14 @@ function OneOfficeList({ one, users }: { one: NibOneOffice; users: Map<string, P
     <div className="nib-one-box">
       <span className="label">{oneReadLine(one)}</span>
       {one.people && (people.length ? (
-        <ul className="nib-one-list">{people.map((p) => <li key={p.userId}><span translate="no">{users.get(p.userId)!.displayName}</span><span className="faint">{` · ${onePersonLine(p)}`}</span></li>)}</ul>
+        <ul className="nib-one-list">{people.map((p) => <li key={p.userId}>
+          <span translate="no">{users.get(p.userId)!.displayName}</span><span className="faint">{` · ${onePersonLine(p)}`}</span>
+          {p.tasks.length > 0 && (
+            <ul className="nib-one-tasks">{p.tasks.map((t) => (
+              <li key={t.id}><span translate="no">{t.name}</span>{t.job && <span className="mono faint" translate="no">{` · ${t.job}`}</span>}<span className="faint">{t.minutes ? ` · ${minutesWords(t.minutes)}` : ''}{' · '}</span><span className="mono">{t.done ? 'DONE' : t.running ? 'RUNNING' : 'OPEN'}</span></li>
+            ))}</ul>
+          )}
+        </li>)}</ul>
       ) : <span className="faint">Dexterity One has none of these people.</span>)}
     </div>
   );
