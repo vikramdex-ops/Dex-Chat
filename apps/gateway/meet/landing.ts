@@ -4,7 +4,7 @@
 // and time, "Meeting with <office>", and the title and the host's first name when they left that
 // on); with the passcode, the whole title block. Then: a live countdown or "In progress since …",
 // Add to calendar, a device check (camera preview, a mic level, a speaker test, choosing devices),
-// the guest's name, an optional position and Join. Every meeting's page offers two ways in: "Open in
+// the guest's name, an optional position and company, and Join. Every meeting's page offers two ways in: "Open in
 // the app" (dexconnect://) and "Join in this browser" (as a named guest through the lobby, for a
 // colleague with no app installed as much as for someone outside). Waiting states (the room opens
 // at …, the lobby, reconnecting) and a closing page (time spent, the host's follow-up, the next
@@ -15,7 +15,7 @@
 // Every piece of text from the office is put on the page as text, never as HTML.
 import { calendarLinks, meetPageUrl, parseMeetRef, refSegment } from '@dex/core/meetlink';
 import type { MeetPageDetails, MeetPagePublic } from '@dex/core/meetlink';
-import { GUEST_POSITION_MAX, cleanPosition, positionProblem } from '@dex/core/meet-position';
+import { GUEST_COMPANY_MAX, GUEST_POSITION_MAX, cleanPosition, companyProblem, positionProblem } from '@dex/core/meet-position';
 import { buildIcs } from '@dex/core/ics';
 import { clock, dayText, elapsed, h, icon, initials, lengthText, localZone, pad, svg, tintFor, toast, zoneCity, zoneOffset } from './shared.ts';
 import type { EndKind, RoomEvents, RoomStart } from './room.ts';
@@ -34,6 +34,7 @@ const parsed = parseMeetRef(REF);
 const PASS_RE = /^[A-Za-z0-9]{6,10}$/;
 const NAME_KEY = 'dex.guest.name';
 const POSITION_KEY = 'dex.guest.position';
+const COMPANY_KEY = 'dex.guest.company';
 const passKey = (r: string) => `dex.guest.pass.${r}`;
 const store = {
   get(k: string): string { try { return sessionStorage.getItem(k) ?? ''; } catch { return ''; } },
@@ -58,6 +59,7 @@ const S = {
   skew: 0,
   name: store.local(NAME_KEY),
   position: store.local(POSITION_KEY),
+  company: store.local(COMPANY_KEY),
   local: null as MediaStream | null,
   checking: false,
   micOn: true,
@@ -435,6 +437,8 @@ function joinPanel(n: string, f: ReturnType<typeof facts>, canJoin: boolean, why
   // optional, beside the name: shown with it in the meeting and its minutes ("Dana Wright (Piping Lead, guest)")
   const position = h('input', { id: 'join-position', class: 'input', maxlength: String(GUEST_POSITION_MAX), autocomplete: 'organization-title', placeholder: 'For example, Piping Lead', value: S.position, 'aria-describedby': 'position-help' });
   position.addEventListener('input', () => { S.position = position.value; position.removeAttribute('aria-invalid'); });
+  const company = h('input', { id: 'join-company', class: 'input', maxlength: String(GUEST_COMPANY_MAX), autocomplete: 'organization', placeholder: 'For example, Acme Engineering', value: S.company, 'aria-describedby': 'position-help' });
+  company.addEventListener('input', () => { S.company = company.value; company.removeAttribute('aria-invalid'); });
   const label = SPEAKER ? 'Go on stage' : f.state === 'live' ? 'Join the meeting' : 'Ask to join';
   const go = h('button', { class: 'btn primary lg join', type: 'submit', disabled: !canJoin }, icon('door', 18), label);
   const form = h('form', { class: 'panel join', 'aria-labelledby': 'join-h', onsubmit: (e: Event) => {
@@ -444,19 +448,25 @@ function joinPanel(n: string, f: ReturnType<typeof facts>, canJoin: boolean, why
     const pos = SPEAKER ? '' : cleanPosition(position.value);
     const bad = positionProblem(pos);
     if (bad) { S.problem = bad; position.setAttribute('aria-invalid', 'true'); render(); document.getElementById('join-position')?.focus(); return; }
+    const co = SPEAKER ? '' : cleanPosition(company.value);
+    const badCo = companyProblem(co);
+    if (badCo) { S.problem = badCo; company.setAttribute('aria-invalid', 'true'); render(); document.getElementById('join-company')?.focus(); return; }
     S.name = v.slice(0, 60);
     S.position = pos;
+    S.company = co;
     store.local(NAME_KEY, S.name);
     store.local(POSITION_KEY, S.position);
+    store.local(COMPANY_KEY, S.company);
     void join();
   } },
   h('div', { class: 'panel-head' }, h('span', { class: 'label', id: 'join-h' }, `${n} · Your name, then join`)),
   h('div', { class: 'join-row who-row' },
     h('div', { class: 'who-field' }, h('label', { class: 'field-label', for: 'join-name' }, 'Your name'), input),
     SPEAKER ? null : h('div', { class: 'who-field' }, h('label', { class: 'field-label', for: 'join-position' }, 'Position ', h('span', { class: 'faint' }, '(optional)')), position),
+    SPEAKER ? null : h('div', { class: 'who-field' }, h('label', { class: 'field-label', for: 'join-company' }, 'Company ', h('span', { class: 'faint' }, '(optional)')), company),
     go),
   h('p', { id: 'name-help', class: 'faint small' }, why ?? (SPEAKER ? 'Everyone watching sees and hears you until the organiser brings you back to the audience.' : 'Everyone in the meeting sees this name. You wait in the lobby until the host lets you in.')),
-  SPEAKER ? null : h('p', { id: 'position-help', class: 'faint small' }, 'Your position, if you like (for example Piping Lead): it is shown beside your name and in the meeting\'s minutes.'),
+  SPEAKER ? null : h('p', { id: 'position-help', class: 'faint small' }, 'Your position and company, if you like (for example Piping Lead, Acme Engineering): they are shown beside your name and in the meeting\'s minutes.'),
   S.problem ? h('p', { class: 'problem', role: 'alert' }, S.problem) : null,
   );
   return form;
@@ -731,7 +741,7 @@ async function join(): Promise<void> {
     ended: (e) => { REV.awaiting = false; if (e.joinedAt) REV.issued = { at: e.at, spentMs: e.at - e.joinedAt }; S.end = e; S.view = 'end'; room = null; document.getElementById('reconnect')?.remove(); document.body.classList.remove('in-room'); for (const t of S.local?.getTracks() ?? []) t.stop(); S.local = null; S.checking = false; void afterMeeting(); },
     demoted: (to) => { store.del(`dex.webinar.speak.${meetingId}`); store.del(passKey(REF)); location.replace(to); },
   };
-  room = api.start({ mount: root, meetingId, passcode: pass, name: S.name, position: SPEAKER ? '' : S.position, local: S.local, micOn: S.micOn, camOn: S.camOn, speaker: S.devices.out, on: events });
+  room = api.start({ mount: root, meetingId, passcode: pass, name: S.name, position: SPEAKER ? '' : S.position, company: SPEAKER ? '' : S.company, local: S.local, micOn: S.micOn, camOn: S.camOn, speaker: S.devices.out, on: events });
 }
 
 function renderConnecting(again: boolean): void {
@@ -861,6 +871,8 @@ async function refresh(): Promise<void> {
     if (typed !== undefined) S.name = typed;
     const typedPosition = (document.getElementById('join-position') as HTMLInputElement | null)?.value;
     if (typedPosition !== undefined) S.position = typedPosition;
+    const typedCompany = (document.getElementById('join-company') as HTMLInputElement | null)?.value;
+    if (typedCompany !== undefined) S.company = typedCompany;
     const kept = [...document.querySelectorAll<HTMLInputElement>('input[id]')].map((i) => [i.id, i.value] as const);
     const focus = document.activeElement?.id;
     render();

@@ -8126,6 +8126,8 @@
   "{0} file": "{0} ஃபைல்",
   "{0} done": "{0} முடிந்தது",
   "Runs {0}": "{0} அன்று ஓடும்",
+  "A project group for {0}: it is listed under Spaces and under Projects.": "{0} க்கான திட்டக் குழு: இது ஸ்பேஸ்கள், திட்டங்கள் இரண்டிலும் காட்டப்படும்.",
+  "Project group for {0}: it will appear under Spaces › Project groups and in the Projects tab.": "{0} க்கான திட்டக் குழு: இது ஸ்பேஸ்கள் › திட்டக் குழுக்கள் கீழும் திட்டங்கள் தாவலிலும் தோன்றும்.",
   "{0} and {1}": "{0} மற்றும் {1}",
   "{0} away": "{0} விடுப்பில்",
   "{0} free": "{0} காலி",
@@ -8156,5 +8158,18 @@
   "Row {0}": "வரிசை {0}",
   "via {0}": "{0} வழியாக",
   "on {0}": "{0}-இல்",
-  "{0} in": "{0} உள்ளனர்"
+  "{0} in": "{0} உள்ளனர்",
+  "Project group": "திட்டக் குழு",
+  "Webinar backstage": "வெபினார் பின்மேடை",
+  "Groups": "குழுக்கள்",
+  "Project groups": "திட்டக் குழுக்கள்",
+  "Meeting chats": "கூட்ட அரட்டைகள்",
+  "· {0} unread": "· {0} படிக்காதவை",
+  "No project groups yet. Put a job number in a Space’s name, such as P-12513, to make it a project group.": "இன்னும் திட்டக் குழுக்கள் இல்லை. ஒரு ஸ்பேஸைத் திட்டக் குழுவாக்க, அதன் பெயரில் ஜாப் எண்ணைச் சேர்க்கவும், எ.கா. P-12513.",
+  "not in it": "நீங்கள் இதில் இல்லை",
+  "A private group: only people who were added can see it.": "தனிப்பட்ட குழு: சேர்க்கப்பட்டவர்கள் மட்டுமே இதைப் பார்க்க முடியும்.",
+  "An open group: anyone in the office can find and join it.": "திறந்த குழு: அலுவலகத்தில் யார் வேண்டுமானாலும் இதைக் கண்டுபிடித்துச் சேரலாம்.",
+  "A meeting’s chat: what is written in the meeting, its recaps and action points are kept here. Only the people invited can see it.": "கூட்டத்தின் அரட்டை: கூட்டத்தில் எழுதப்பட்டவை, அதன் சுருக்கங்கள், செயல் குறிப்புகள் இங்கே வைக்கப்படும். அழைக்கப்பட்டவர்கள் மட்டுமே இதைப் பார்க்க முடியும்.",
+  "A webinar’s backstage: only its organiser and panelists can see it.": "வெபினாரின் பின்மேடை: அதன் ஏற்பாட்டாளரும் குழு உறுப்பினர்களும் மட்டுமே இதைப் பார்க்க முடியும்.",
+  "Group: it will appear under Spaces › Groups. Put a job number in the name, such as P-12513, to make it a project group.": "குழு: இது ஸ்பேஸ்கள் › குழுக்கள் கீழ் தோன்றும். இதைத் திட்டக் குழுவாக்க, பெயரில் ஜாப் எண்ணைச் சேர்க்கவும், எ.கா. P-12513."
 }

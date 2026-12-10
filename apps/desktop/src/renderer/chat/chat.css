@@ -120,6 +120,30 @@ body.resizing { user-select: none; cursor: col-resize; }
 .avatar.group-tile { box-shadow: 4px -4px 0 -1.5px var(--layer-solid), 4px -4px 0 0 var(--text-3); }
 .avatar.group-tile small { position: absolute; right: 3px; bottom: 3px; font: 700 8.5px/1 var(--font-mono); opacity: .9; }
 .avatar.group-tile.lg small { font-size: 11px; right: 6px; bottom: 5px; }
+/* a project group: the Space's letter tile cut as a drawing sheet, its top-right corner folded over,
+   with a small drawing mark in the bottom corner */
+.avatar.project-tile { border-radius: 3px; padding: 0 calc(var(--size) * .14) calc(var(--size) * .12) 0; clip-path: polygon(0 0, 70% 0, 100% 30%, 100% 100%, 0 100%); }
+.avatar.project-tile::before { content: ''; position: absolute; top: 0; right: 0; width: 30%; height: 30%; background: linear-gradient(225deg, transparent 50%, rgba(255,255,255,.55) 50%); border-bottom-left-radius: 2px; }
+.avatar.project-tile .tile-badge { position: absolute; right: 2px; bottom: 2px; display: grid; place-items: center; width: 42%; height: 42%; border-radius: 2px; background: var(--layer-solid); color: var(--text); }
+.avatar.project-tile .tile-badge svg { width: 80%; height: 80%; }
+/* a meeting's chat: no letter and no colour, an outlined tile holding the camera (a microphone, dashed, for a backstage) */
+.avatar.meet-tile { background: var(--layer-solid); color: var(--text-2); border: 1.5px solid var(--stroke-strong); }
+.avatar.meet-tile.backstage { border-style: dashed; }
+.avatar.meet-tile svg { width: 56%; height: 56%; }
+/* a Space's kind after its name: the job number, or Meeting / Backstage */
+.tag.kind-tag { flex: none; height: 15px; padding: 0 4px; display: inline-flex; align-items: center; font: 600 9.5px/1 var(--font-mono); letter-spacing: .1em; text-transform: uppercase; color: var(--text-2); border: 1px solid var(--stroke-strong); border-radius: 2px; }
+.tag.kind-tag.code { letter-spacing: .04em; text-transform: none; color: var(--accent-ink); }
+.switchboard.folded .sb-row .tag.kind-tag { display: none; }
+/* a kind's heading: folds its rows away; says how many are unread while folded */
+button.sb-kind-title { display: flex; align-items: center; gap: 5px; width: 100%; cursor: pointer; color: inherit; }
+button.sb-kind-title .mono { color: var(--text-3); }
+.sb-kind-chev { flex: none; transition: transform .15s var(--ease); }
+button.sb-kind-title[aria-expanded='false'] .sb-kind-chev { transform: rotate(-90deg); }
+.sb-kind-unread { text-transform: none; letter-spacing: 0; color: var(--accent-ink); }
+.switchboard.folded button.sb-kind-title { display: block; width: auto; cursor: default; }
+/* the kind before a header's subtitle: GROUP, PROJECT GROUP · P12513, MEETING CHAT */
+.kind-chip { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 16px; margin-right: 6px; padding: 0 5px; font: 600 9.5px/1 var(--font-mono); letter-spacing: .1em; text-transform: uppercase; color: var(--text-2); border: 1px solid var(--stroke-strong); border-radius: 2px; vertical-align: 1px; }
+.kind-chip .code { text-transform: none; letter-spacing: .04em; color: var(--accent-ink); }
 
 /* ------------------------------------------------------------------ a Pane */
 .pane-wrap { position: relative; display: flex; min-width: 0; min-height: 0; }

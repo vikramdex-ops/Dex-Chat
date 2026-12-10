@@ -665,7 +665,8 @@ void app.whenReady().then(async () => {
   });
   wireIpc(controller);
   // speech to text on this PC (meeting transcripts, voice notes, dictation)
-  wireSpeech();
+  // a model the hub holds is taken on the office network only: through the internet gateway it would be 1.2 GB over a relay
+  const speech = wireSpeech(() => (controller?.viaGateway ? null : controller?.hubEndpoint() ?? null));
   // what happened on this PC, for "Send diagnostics" (no message content is ever logged)
   appLog.info('main', 'app started', { version, platform: process.platform, packaged: app.isPackaged });
   let lastPhase = '';
@@ -674,6 +675,8 @@ void app.whenReady().then(async () => {
     // removed (or declined) by an administrator: this device's search index goes with it
     if (s.phase === 'rejected' && lastPhase !== 'rejected' && lastHubId) void dropIndexKey(lastHubId).catch(() => {});
     if (s.phase === lastPhase) return;
+    // connected: a minute later (start-up is over by then), take the hub's speech model if this PC does not have it
+    if (s.phase === 'ready') setTimeout(() => void speech.background(), Number(process.env.DEX_SPEECH_FETCH_MS) || 60_000).unref();
     const was = lastPhase;
     lastPhase = s.phase;
     appLog.write(s.phase === 'offline' || s.phase === 'rejected' || s.phase === 'mismatch' ? 'warn' : 'info', 'hub', `connection: ${s.phase}`, { via: s.via ?? '', error: s.error ?? '' });

@@ -7,6 +7,7 @@ import { OfflineBanner } from '../App.tsx';
 import { Avatar, Icon, useToast } from '../ui.tsx';
 import { useChat } from '../chat/store.ts';
 import { ConvTile, convTitle, shortTime } from '../chat/Switchboard.tsx';
+import { kindLabel, kindTag } from '../chat/spaceKind.ts';
 import { plainPreview } from '../chat/format.tsx';
 import { describeWhen, useDesk } from '../desk/store.ts';
 import { DayLogCard } from '../work/WorkUi.tsx';
@@ -103,7 +104,7 @@ export function Home({ state, session, pendingCount, go, open, onPerson }: {
                 <button key={c.id} className="list-row pulse-row" onClick={() => open(c.id, c.kind)}>
                   <ConvTile c={c} users={users} meId={session.me.id} online={online} />
                   <span className="sb-main">
-                    <span className="sb-title"><span className="sb-name" translate="no" title={convTitle(c, users, session.me.id)}>{convTitle(c, users, session.me.id)}</span></span>
+                    <span className="sb-title"><span className="sb-name" translate="no" title={convTitle(c, users, session.me.id)}>{convTitle(c, users, session.me.id)}</span>{kindTag(c) && <span className={`tag kind-tag mono${kindTag(c)!.code ? ' code' : ''}`} translate={kindTag(c)!.code ? 'no' : undefined}>{kindTag(c)!.text}</span>}{kindLabel(c) && <span className="visually-hidden">{', '}{kindLabel(c)}</span>}</span>
                     <span className="sb-preview" translate="no">{last ? `${who}: ${last.body ? plainPreview(last.body, users) : 'Message deleted'}` : ''}</span>
                   </span>
                   <span className="sb-meta">

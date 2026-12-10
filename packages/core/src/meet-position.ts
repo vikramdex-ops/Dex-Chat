@@ -21,6 +21,26 @@ export function positionProblem(position: string): string | null {
   return null;
 }
 
+// A guest's company ("Acme Engineering"): a second optional line, typed and checked like the position.
+// The hub keeps the two as one line ("Piping Lead, Acme Engineering"), which is what everything that
+// shows a guest's position shows.
+export const GUEST_COMPANY_MAX = 60;
+/** The longest line a position and a company make together. */
+export const GUEST_LINE_MAX = GUEST_POSITION_MAX + 2 + GUEST_COMPANY_MAX;
+
+/** Why a company (already cleaned with cleanPosition) cannot be kept, or null when it can ('' is fine: it is optional). */
+export function companyProblem(company: string): string | null {
+  if (!company) return null;
+  if (company.length > GUEST_COMPANY_MAX) return `A company name can be up to ${GUEST_COMPANY_MAX} characters.`;
+  if (!POSITION_RE.test(company) || !/[\p{L}\p{N}]/u.test(company)) return 'A company name is letters, digits, spaces and . , & / \' + # - only, for example Acme Engineering.';
+  return null;
+}
+
+/** A guest's position and company as one line: "Piping Lead, Acme Engineering", either alone, or ''. */
+export function guestLine(position: string, company: string): string {
+  return [position, company].filter(Boolean).join(', ');
+}
+
 /** "Asha Rao (Piping Lead, guest)", or "Asha Rao (guest)" without a position. */
 export function guestLabel(name: string, position?: string | null): string {
   return position ? `${name} (${position}, guest)` : `${name} (guest)`;

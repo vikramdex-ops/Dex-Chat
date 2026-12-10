@@ -19,6 +19,7 @@ import {
 } from './store.ts';
 import type { AnyMessage, PendingMessage } from './store.ts';
 import { ConvTile, HushItems, convTitle } from './Switchboard.tsx';
+import { jobCode, kindLabel, meetingSort, spaceKind } from './spaceKind.ts';
 import { callState, hold, holdable, hubHas, joinRoom, setMinimized, startCall, startShare, useCall } from '../rooms/engine.ts';
 import { ScreenPicker } from '../rooms/RoomUi.tsx';
 import { FormBuilder, FormCard } from './forms.tsx';
@@ -349,6 +350,9 @@ export function Pane({ convId, users, meId, isAdmin, online, live, onBack, sessi
               )}
               {sheetNo && sheetNo.of > 1 && <span className="sheet-no mono">Sheet {sheetNo.n}/{sheetNo.of}</span>}
               {conv.muted && <span className="sheet-no mono hushed">Hushed</span>}
+              {!botHead && kindLabel(conv) && (
+                <span className="kind-chip">{kindLabel(conv)}{spaceKind(conv) === 'project' && <>{' · '}<span className="code" translate="no">{jobCode(conv)}</span></>}</span>
+              )}
               {!botHead && <span className="pane-sub" translate={conv.kind === 'space' && !conv.topic ? undefined : 'no'}>{subtitle}</span>}
             </p>
           </div>
@@ -941,6 +945,20 @@ const STEP = 60;
 /** A block's height before it was ever drawn: what the browser assumes for a run (chat.css). */
 const GUESS: Record<string, number> = { day: 44, tick: 20, notice: 30, run: 72 };
 
+/** Who can see a conversation, said for its kind (a group, a project group, a meeting's chat). */
+function beginningLine(c: Conversation): string[] {
+  if (c.kind !== 'space') return ['Only the people here can see these messages.'];
+  const reach = c.private ? 'A private group: only people who were added can see it.' : 'An open group: anyone in the office can find and join it.';
+  const kind = spaceKind(c);
+  if (kind === 'meeting') {
+    return [meetingSort(c) === 'backstage'
+      ? 'A webinar’s backstage: only its organiser and panelists can see it.'
+      : 'A meeting’s chat: what is written in the meeting, its recaps and action points are kept here. Only the people invited can see it.'];
+  }
+  if (kind === 'project') return [`A project group for ${jobCode(c)}: it is listed under Spaces and under Projects.`, ' ', reach];
+  return [reach];
+}
+
 /** The head of the conversation: a title block, "SHEET 1 · started 12 Mar 2025 by Vikram". */
 function Beginning({ ctx }: { ctx: Ctx }) {
   const c = ctx.conv;
@@ -952,7 +970,7 @@ function Beginning({ ctx }: { ctx: Ctx }) {
         <h3 translate="no">{convTitle(c, ctx.users, ctx.meId)}</h3>
         <div className="tl-start-line mono">Sheet 1 · started {fullDate(c.createdAt)} by {by}</div>
         {c.topic && <p className="muted" translate="no">{c.topic}</p>}
-        <p className="faint" style={{ fontSize: 12.5 }}>{c.kind === 'space' ? (c.private ? 'A private Space: only people who were added can see it.' : 'An open Space: anyone in the office can find and join it.') : 'Only the people here can see these messages.'}</p>
+        <p className="faint" style={{ fontSize: 12.5 }}>{beginningLine(c)}</p>
       </div>
     </div>
   );
@@ -1764,7 +1782,7 @@ function Dock({ convId, parentId, ctx, live, placeholder, direct = false }: { co
               </> : <>
                 <ConvTile c={c.conv} users={ctx.users} meId={ctx.meId} />
                 <span className="hash-name" translate="no">{c.conv.name}</span>
-                <span className="faint mono hash-meta">{c.joined ? 'Space' : 'Open Space · not in it'}</span>
+                <span className="faint mono hash-meta">{kindLabel(c.conv) ?? 'Space'}{!c.joined && ' · '}{!c.joined && 'not in it'}</span>
               </>}
             </li>
           ))}

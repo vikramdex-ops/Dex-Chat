@@ -6,6 +6,7 @@ import type { Conversation, FileInfo, Message, NoticeHit, PublicUser } from '@de
 import { Avatar, Icon, Popover } from '../ui.tsx';
 import { SheetTabs } from './People.tsx';
 import { convTitle } from '../chat/Switchboard.tsx';
+import { kindIcon, kindLabel } from '../chat/spaceKind.ts';
 import { plainPreview } from '../chat/format.tsx';
 import { formatSize } from '../chat/files.tsx';
 import { searchLocal } from '../localsearch/service.ts';
@@ -163,7 +164,7 @@ export function SearchView({ init, users, meId, conversations, onOpen }: {
         <Popover anchor={anchors.in.current} onClose={closeMenu} className="menu pick-menu" align="start">
           <input className="input" autoFocus placeholder="Conversation" value={pick} onChange={(e) => setPick(e.target.value)} />
           {pickConvs.map((c) => (
-            <button key={c.id} role="menuitem" onClick={() => { setConvId(c.id); closeMenu(); }}><Icon name={c.kind === 'space' ? 'grid' : 'chat'} size={15} />{convTitle(c, byId, meId)}</button>
+            <button key={c.id} role="menuitem" onClick={() => { setConvId(c.id); closeMenu(); }}><Icon name={c.kind === 'space' ? kindIcon(c) : 'chat'} size={15} /><span translate="no">{convTitle(c, byId, meId)}</span>{c.kind === 'space' && <span className="menu-note mono">{kindLabel(c)}</span>}</button>
           ))}
         </Popover>
       )}

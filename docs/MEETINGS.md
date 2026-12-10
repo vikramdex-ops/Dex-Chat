@@ -654,6 +654,21 @@ title and no host for such a call.
   minutes, in the decision drafts and the register (so in Office memory, which reads the register).
   Transcript lines keep the plain name, so lines still match their speakers.
 
+**Company.** Beside Position the page has an optional **Company** field (for example *Acme
+Engineering*), also the guest's own claim.
+
+- *Checked like the position* (`companyProblem`, same file): up to 60 characters, the same
+  characters; a company that fails is refused and the guest is not put in the lobby.
+- *One line with the position.* It travels in the join frame as `company`. The hub joins the two
+  with a comma (`guestLine`: *Piping Lead, Acme Engineering*; either alone if only one was typed)
+  and keeps that one line as the guest's position. So everything above that shows or stores a
+  position shows this line (*Asha Rao (Piping Lead, Acme Engineering, guest)*), and there is no
+  separate company column: `meeting_attendance.position` holds up to 122 characters
+  (`GUEST_LINE_MAX`). The two cannot be told apart again once the hub has them.
+- A webinar speaker's page has neither field.
+- Checked by `packages/core/test/meet-position.test.ts`, `apps/hub/test/meet-position.test.ts`
+  and the e2e `guesttile.mts` (the host's lobby row, and the form at phone width).
+
 **Deploying.** The page's changes are part of the gateway and meeting site, which the agent cannot
 deploy: an owner clicks **Update the gateway** in Control room ▸ Outside the office. Until then the
 old page is served (no Position field, the small *Open in Dexterity Connect* line); the hub and

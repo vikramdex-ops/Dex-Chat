@@ -1,7 +1,7 @@
 // A browser guest's position: what may be kept, and how a guest is written with it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { GUEST_POSITION_MAX, cleanPosition, guestLabel, knockWho, labelDecisionPeople, positionProblem } from '../src/index.ts';
+import { GUEST_COMPANY_MAX, GUEST_LINE_MAX, GUEST_POSITION_MAX, cleanPosition, companyProblem, guestLine, guestLabel, knockWho, labelDecisionPeople, positionProblem } from '../src/index.ts';
 import type { GuestUp, MeetingReportPerson, RecapPerson, RoomVisitor } from '../src/index.ts';
 
 test('a position is cleaned, then checked for length and characters', () => {
@@ -54,4 +54,17 @@ test('the protocol carries the position: the join frame, a visitor, a report and
   const rec: Pick<RecapPerson, 'name' | 'guest' | 'position'> = { name: v.name, guest: true, position: null };
   assert.equal(guestLabel(rep.name, rep.position), 'Asha Rao (Piping Lead, guest)');
   assert.equal(guestLabel(rec.name, rec.position), 'Asha Rao (guest)');
+});
+
+test('a company is checked like a position, and the two make one line', () => {
+  assert.equal(companyProblem(''), null);
+  for (const ok of ['Acme Engineering', 'L&T Hydrocarbon', "McDermott Int'l", 'Technip Energies N.V.']) assert.equal(companyProblem(ok), null, ok);
+  assert.match(companyProblem('x'.repeat(GUEST_COMPANY_MAX + 1))!, /up to 60/);
+  for (const bad of ['<b>Acme</b>', 'Acme (India)', 'Acme: piping', '...', 'Acme\nEngineering']) assert.match(companyProblem(bad)!, /company/i, bad);
+  assert.equal(guestLine('Piping Lead', 'Acme Engineering'), 'Piping Lead, Acme Engineering');
+  assert.equal(guestLine('', 'Acme Engineering'), 'Acme Engineering');
+  assert.equal(guestLine('Piping Lead', ''), 'Piping Lead');
+  assert.equal(guestLine('', ''), '');
+  assert.equal(guestLine('p'.repeat(GUEST_POSITION_MAX), 'c'.repeat(GUEST_COMPANY_MAX)).length, GUEST_LINE_MAX);
+  assert.equal(guestLabel('Asha Rao', guestLine('Piping Lead', 'Acme Engineering')), 'Asha Rao (Piping Lead, Acme Engineering, guest)');
 });
