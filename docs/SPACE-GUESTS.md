@@ -127,13 +127,33 @@ conversation an invite covers. Each grant has its own end date and its own invit
 - **Hubs from before this:** on the first start, a guest whose access is running gets a grant for each
   conversation they are in, with the date and inviter they had. A guest whose access had ended was still
   listed in their groups: they are taken out, and each group is told.
+- **Meetings are no side door.** A guest on a Calendar invitation, named as the owner of an action
+  point, or let in from a meeting's lobby joins the conversation behind it only when the person doing
+  it may bring a guest there (the same check as Add people), never once their access has ended, and
+  with an access of its own that ends. Otherwise, and when they join by a meeting's ID with nobody
+  bringing them, they are in the call and not in its Space. Every such path goes through one function
+  (`ensureMember`), which holds the rule.
+- **A new device is never taken for an existing guest.** The account name a computer gives proves
+  nothing. A device the hub has not seen, registering with an invite under a guest's name, becomes a
+  guest of its own with what that invite names. It joins the existing guest's account only on a
+  one-time invite sent to the email address that guest was invited at before. A guest's own device
+  comes back by its key.
+- **A device an administrator removed** does not come back on any invite, and while that guest still
+  has access no fresh device under their name is let in on a code that is still open.
+- **An ending is written whole or not at all** (grants, memberships, devices); if it fails the access
+  stays due and the hub's timer tries again.
+- **The date in the Control room holds everywhere:** a guest in no conversation is signed out when it
+  passes, and a conversation they are put in ends on it.
 
 Known limits:
 
+- An open code with several uses lets in anyone who holds it, as a new guest. Ending one guest does
+  not withdraw it: withdraw the invite as well. (A device giving the ended guest's account name is
+  refused, or kept out of what they were ended from, but a name is easily changed.)
+- A returning guest on a new computer, with an invite that is not a one-time invite to their earlier
+  email address, is a new guest: same name, none of the earlier conversations.
 - A guest who is signed in cannot use a second invite code from the same device: the app signs in
   with the device it has, and the code is never sent. Add them to the other group instead.
-- A meeting's chat a guest was put in by the meeting is not a grant: it stays while they have any
-  access, and goes with the last of it.
 - An app from before this shows the access-ended note as "X removed Ana".
 
 ## Not built
