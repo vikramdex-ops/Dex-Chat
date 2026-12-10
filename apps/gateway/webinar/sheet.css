@@ -42,6 +42,8 @@ button:disabled { cursor: default; opacity: .45; }
   border: 1px solid var(--stroke-strong); border-radius: var(--radius); padding: 10px 12px;
 }
 .input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+/* tick boxes and poll choices in the sheet's ink, not the browser's blue */
+input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); }
 .actions { display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; margin-top: 10px; }
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 0 18px; border-radius: var(--radius); border: 1px solid var(--stroke-strong); background: var(--layer); font-weight: 600; }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }

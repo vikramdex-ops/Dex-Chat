@@ -46,7 +46,7 @@
 .sb-filter { display: flex; gap: 4px; align-items: center; padding: 0 12px 8px; }
 .sb-filter .input { flex: 1; min-width: 0; height: 30px; }
 .sb-only.on { color: var(--accent); background: var(--accent-soft); }
-.sb-list { flex: 1; overflow: auto; padding: 2px 8px 14px; scrollbar-width: thin; }
+.sb-list { flex: 1; overflow: auto; padding: 2px 8px 14px; }
 .sb-empty { display: grid; gap: 12px; justify-items: center; padding: 32px 12px; color: var(--text-3); text-align: center; font-size: 13px; }
 .sb-group { display: grid; }
 .sb-group-title { padding: 12px 10px 4px; text-align: left; border: 0; background: none; font-size: 10px; }
@@ -421,7 +421,7 @@ button.sb-kind-title[aria-expanded='false'] .sb-kind-chev { transform: rotate(-9
   border: 1px solid var(--stroke-strong); box-shadow: 0 6px 22px rgba(19, 43, 46, .10); transition: border-color var(--fast), box-shadow var(--fast);
 }
 .dock:focus-within { border-color: var(--accent); box-shadow: 0 6px 26px rgba(28, 118, 128, .18); }
-.dock textarea { flex: 1; min-width: 0; max-height: 260px; padding: 8px 4px; border: 0; outline: none; resize: none; background: none; font: 14px/1.45 var(--font-body); user-select: text; overflow-wrap: anywhere; scrollbar-width: thin; }
+.dock textarea { flex: 1; min-width: 0; max-height: 260px; padding: 8px 4px; border: 0; outline: none; resize: none; background: none; font: 14px/1.45 var(--font-body); user-select: text; overflow-wrap: anywhere; }
 /* several lines: the pill opens into a drawing-sheet box (squarer corners), its tools and Send kept on the last line */
 .dock { transition: border-color var(--fast), box-shadow var(--fast), border-radius var(--med) var(--ease); }
 .dock.multi { border-radius: 12px; }

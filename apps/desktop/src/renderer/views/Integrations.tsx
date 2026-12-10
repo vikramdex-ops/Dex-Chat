@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { Ops } from '@dex/core';
 import type { AppState } from '../../shared/bridge.ts';
-import { Avatar, Icon, relativeTime, useToast } from '../ui.tsx';
+import { Avatar, Icon, relativeTime, useToast, confirmAction } from '../ui.tsx';
 import { useChat } from '../chat/store.ts';
 
 type Bots = Ops['admin.bots']['res'];
@@ -106,8 +106,8 @@ export function Integrations({ state }: { state: AppState }) {
                 Commands{commands.some((c) => c.botId === b.bot.id) ? ` · ${commands.filter((c) => c.botId === b.bot.id).length}` : ''}
               </button>}
               {b.active && (
-                <button className="btn ghost danger" disabled={!live} onClick={() => {
-                  if (!confirm(`Revoke ${b.bot.displayName}'s token? It stops posting immediately.`)) return;
+                <button className="btn ghost danger" disabled={!live} onClick={async () => {
+                  if (!(await confirmAction({ title: `Revoke ${b.bot.displayName}'s token?`, body: 'It stops posting immediately.', confirm: 'Revoke', danger: true }))) return;
                   void window.dex.request('admin.bots.revoke', { userId: b.bot.id }).then(() => { toast('Revoked'); void load(); }).catch((e: Error) => toast(e.message, true));
                 }}>Revoke</button>
               )}
@@ -210,7 +210,7 @@ function Webhooks({ state, bots }: { state: AppState; bots: Bots }) {
         <div key={h.id} className="org-admin-row">
           <Icon name="open" size={15} />
           <span style={{ flex: 1 }}><b>{names.get(h.botId) ?? 'Integration'}</b> → {h.convName} <span className="faint">· {h.lastUsed ? `last used ${relativeTime(h.lastUsed)}` : 'not used yet'}</span></span>
-          <button className="btn ghost sm" onClick={() => { if (confirm('Stop this webhook? Tools using it will get an error.')) void window.dex.request('admin.hooks.revoke', { id: h.id }).then(load); }}>Stop</button>
+          <button className="btn ghost sm" onClick={() => { void confirmAction({ title: 'Stop this webhook?', body: 'Tools using it will get an error.', confirm: 'Stop', danger: true }).then((ok) => { if (ok) void window.dex.request('admin.hooks.revoke', { id: h.id }).then(load); }); }}>Stop</button>
         </div>
       ))}
     </section>

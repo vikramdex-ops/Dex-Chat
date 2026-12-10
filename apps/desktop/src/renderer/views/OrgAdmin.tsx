@@ -4,7 +4,7 @@
 import { useEffect, useState } from 'react';
 import { parseCsv, rowsFromSheet } from '@dex/core';
 import type { ImportResult, ImportRow, PublicUser } from '@dex/core';
-import { Avatar, Icon, useToast } from '../ui.tsx';
+import { Avatar, Icon, useToast, confirmAction } from '../ui.tsx';
 import { PersonPick } from '../nib/parts.tsx';
 import { useOrg } from '../org/store.ts';
 import { useCal } from '../calendar/store.ts';
@@ -58,7 +58,7 @@ export function OrgAdmin({ users }: { users: PublicUser[] }) {
               </select>
               <span className="faint org-count">{people.filter((u) => u.profile.departmentId === d.id).length}</span>
               <button className="icon-btn danger" aria-label={`Delete ${d.name}`} title="Delete" disabled={busy}
-                onClick={() => { if (confirm(`Delete ${d.name}? People in it will have no department.`)) void act(() => window.dex.request('admin.org.deleteDepartment', { id: d.id }), 'Deleted'); }}><Icon name="trash" size={15} /></button>
+                onClick={() => { void confirmAction({ title: `Delete ${d.name}?`, body: 'People in it will have no department.', confirm: 'Delete', danger: true }).then((ok) => { if (ok) void act(() => window.dex.request('admin.org.deleteDepartment', { id: d.id }), 'Deleted'); }); }}><Icon name="trash" size={15} /></button>
             </div>
           ))}
         </div>
@@ -80,7 +80,7 @@ export function OrgAdmin({ users }: { users: PublicUser[] }) {
               <input className="input venue-seats" type="number" min={1} defaultValue={v.capacity ?? ''} placeholder="Seats" aria-label="Seats"
                 onBlur={(e) => { const c = e.target.value ? Number(e.target.value) : null; if (c !== v.capacity) void act(() => window.dex.request('admin.cal.saveVenue', { id: v.id, name: v.name, capacity: c, note: v.note }), 'Saved'); }} />
               <button className="icon-btn danger" aria-label={`Delete ${v.name}`} disabled={busy}
-                onClick={() => { if (confirm(`Delete ${v.name}? Meetings booked there keep their time but lose the booking.`)) void act(() => window.dex.request('admin.cal.deleteVenue', { id: v.id }), 'Deleted'); }}><Icon name="trash" size={15} /></button>
+                onClick={() => { void confirmAction({ title: `Delete ${v.name}?`, body: 'Meetings booked there keep their time but lose the booking.', confirm: 'Delete', danger: true }).then((ok) => { if (ok) void act(() => window.dex.request('admin.cal.deleteVenue', { id: v.id }), 'Deleted'); }); }}><Icon name="trash" size={15} /></button>
             </div>
           ))}
         </div>

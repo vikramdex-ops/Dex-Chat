@@ -1,0 +1,45 @@
+/* Scroll bars in the app's ink, everywhere at once (desktop and the browser app): a thin rounded thumb on a
+   clear track, quiet at rest, stronger under the pointer and while it is dragged. The bar keeps one width
+   (10px), so nothing moves when the thumb thickens.
+
+   Do not write `scrollbar-width: thin` on a screen: in Chromium that switches the element back to the
+   system's bar and these rules stop applying to it (test/own-tooltip.test.ts checks). `scrollbar-width: none`
+   to hide a bar is fine.
+
+   Only with a mouse: a touch screen keeps its own bars, which lie over the content and take no room.
+   Windows high contrast keeps the system's bars and colours. */
+:root {
+  --scroll-size: 10px;
+  --scroll-thumb: rgba(19, 43, 46, .28);
+  --scroll-thumb-hover: rgba(19, 43, 46, .6);
+  --scroll-thumb-active: rgba(19, 43, 46, .75);
+}
+:root[data-theme='dark'] {
+  --scroll-thumb: rgba(232, 242, 243, .26);
+  --scroll-thumb-hover: rgba(232, 242, 243, .52);
+  --scroll-thumb-active: rgba(232, 242, 243, .68);
+}
+
+@media (hover: hover) and (pointer: fine) and (forced-colors: none) {
+  ::-webkit-scrollbar { width: var(--scroll-size); height: var(--scroll-size); background: transparent; }
+  ::-webkit-scrollbar-track, ::-webkit-scrollbar-track-piece, ::-webkit-scrollbar-corner, ::-webkit-resizer { background: transparent; }
+  ::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+  /* the thumb is drawn inside a clear border: 6px wide at rest, 8px under the pointer */
+  ::-webkit-scrollbar-thumb {
+    min-width: 36px; min-height: 36px;
+    border: 2px solid transparent; border-radius: 999px;
+    background: var(--scroll-thumb) padding-box;
+  }
+  ::-webkit-scrollbar-thumb:hover { border-width: 1px; background: var(--scroll-thumb-hover) padding-box; }
+  ::-webkit-scrollbar-thumb:active { border-width: 1px; background: var(--scroll-thumb-active) padding-box; }
+
+  /* a dialog that grows past the window gets its bar inside its own margin, so its content never jumps sideways */
+  .dialog.wide { scrollbar-gutter: stable; padding-right: 18px; }
+}
+
+/* Firefox and others without ::-webkit-scrollbar: the standard thin bar in the same ink */
+@supports not selector(::-webkit-scrollbar) {
+  @media (forced-colors: none) {
+    * { scrollbar-width: thin; scrollbar-color: var(--scroll-thumb-hover) transparent; }
+  }
+}

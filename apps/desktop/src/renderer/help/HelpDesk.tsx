@@ -138,7 +138,7 @@ function ConnectToPc({ users, meId }: { users: Map<string, PublicUser>; meId: st
   if (!on) return null;
   return (
     <div className="hd-connect" role="group" aria-label="Connect to a PC">
-      <select value={who} onChange={(e) => setWho(e.target.value)} aria-label="Whose PC">
+      <select className="input" value={who} onChange={(e) => setWho(e.target.value)} aria-label="Whose PC">
         <option value="">Connect to someone's PC…</option>
         {people.map((u) => <option key={u.id} value={u.id}>{u.displayName}</option>)}
       </select>

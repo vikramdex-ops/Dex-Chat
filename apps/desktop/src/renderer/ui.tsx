@@ -1,10 +1,14 @@
 // Shared UI building blocks: icons, avatars, controls, toasts and formatting helpers.
 // the base stylesheet comes first: every screen's own styles and drawing.css load after it and win
 import './styles.css';
+import './controls.css';
+import './scrollbars.css';
+import './tooltip.css';
 import { Fragment, createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { ReactNode } from 'react';
 import type { PublicUser } from '@dex/core';
+import { installTooltips } from './tooltip.ts';
 
 const PATHS = {
   home: 'M4 10.5 12 4l8 6.5V19a1 1 0 0 1-1 1h-4.5v-5.5h-5V20H5a1 1 0 0 1-1-1z',
@@ -436,6 +440,8 @@ export function ToastHost({ children }: { children: ReactNode }) {
     window.addEventListener('dex-redraw', on);
     return () => window.removeEventListener('dex-redraw', on);
   }, []);
+  // the app's own tooltip, in place of the system's, for every `title` in this window (tooltip.ts)
+  useEffect(() => installTooltips(), []);
   const timers = useRef(new Map<number, ReturnType<typeof setTimeout>>());
   const drop = useCallback((id: number) => { clearTimeout(timers.current.get(id)); timers.current.delete(id); setToasts((t) => t.filter((x) => x.id !== id)); }, []);
   const later = useCallback((id: number, ms: number) => { clearTimeout(timers.current.get(id)); timers.current.set(id, setTimeout(() => drop(id), ms)); }, [drop]);
@@ -467,6 +473,21 @@ export function ToastHost({ children }: { children: ReactNode }) {
       </div>
     </ToastCtx.Provider>
   );
+}
+
+/**
+ * A richer tooltip than `title` gives, spread onto the control: `<button aria-label="Search" {...tip('Search', { keys: 'Ctrl+K' })} />`.
+ * `keys` is a shortcut shown as key caps, `more` a quieter second line, `side` where it prefers to sit.
+ * The control still needs its own name (visible words or aria-label); the tooltip's words are its description.
+ */
+export function tip(text: string, o: { keys?: string; more?: string; side?: 'top' | 'bottom' | 'left' | 'right' } = {}): Record<string, string> {
+  const description = [text, o.more].filter(Boolean).join('. ');
+  return {
+    'data-tip': text, 'aria-description': description,
+    ...(o.keys ? { 'data-tip-keys': o.keys, 'aria-keyshortcuts': o.keys } : {}),
+    ...(o.more ? { 'data-tip-more': o.more } : {}),
+    ...(o.side ? { 'data-tip-side': o.side } : {}),
+  };
 }
 
 // Asking before something that cannot be taken back lives in confirm.tsx (one dialog for the whole app).

@@ -109,3 +109,17 @@ select.input { appearance: none; padding-right: 32px; background-image: linear-g
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .001s !important; animation-iteration-count: 1 !important; animation-delay: 0s !important; transition-duration: .001s !important; scroll-behavior: auto !important; }
 }
+
+/* Scroll bars in the page's ink, as in the app (apps/desktop/src/renderer/scrollbars.css): a thin rounded thumb on a clear
+   track, stronger under the pointer and while dragged. Mouse only; a touch screen and Windows high contrast keep their own. */
+@media (hover: hover) and (pointer: fine) and (forced-colors: none) {
+  ::-webkit-scrollbar { width: 10px; height: 10px; background: transparent; }
+  ::-webkit-scrollbar-track, ::-webkit-scrollbar-track-piece, ::-webkit-scrollbar-corner, ::-webkit-resizer { background: transparent; }
+  ::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+  ::-webkit-scrollbar-thumb { min-width: 36px; min-height: 36px; border: 2px solid transparent; border-radius: 999px; background: color-mix(in srgb, var(--text) 28%, transparent) padding-box; }
+  ::-webkit-scrollbar-thumb:hover { border-width: 1px; background: color-mix(in srgb, var(--text) 60%, transparent) padding-box; }
+  ::-webkit-scrollbar-thumb:active { border-width: 1px; background: color-mix(in srgb, var(--text) 75%, transparent) padding-box; }
+}
+@supports not selector(::-webkit-scrollbar) {
+  @media (forced-colors: none) { * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--text) 60%, transparent) transparent; } }
+}

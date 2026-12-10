@@ -3,7 +3,7 @@
 // sealed; it is never shown again or sent to anyone's PC. See docs/INTEGRATIONS.md.
 import { useCallback, useEffect, useState } from 'react';
 import type { SheetsAdminView, SheetsFound, SheetsTestResult } from '@dex/core/sheets';
-import { relativeTime, useToast } from '../ui.tsx';
+import { relativeTime, useToast, confirmAction } from '../ui.tsx';
 import './zoho.css';
 
 export function SheetsAdmin({ live }: { live: boolean }) {
@@ -62,7 +62,7 @@ export function SheetsAdmin({ live }: { live: boolean }) {
           <button className="btn primary" disabled={!live || !!busy || !url.trim() || (!v.hasToken && !token.trim())}>Save</button>
           <button type="button" className="btn" disabled={!live || !!busy || (!url.trim() && !v.url)} onClick={check}>{busy === 'test' ? 'Testing…' : 'Test'}</button>
           <button type="button" className="btn ghost" disabled={!live || !!busy} onClick={find}>{busy === 'find' ? 'Looking…' : 'Find on the network'}</button>
-          {v.hasToken && <button type="button" className="btn ghost danger" disabled={!live || !!busy} onClick={() => { if (confirm('Remove the Sheets token? Nib stops answering Sheets questions until a token is saved again.')) void window.dex.request('admin.sheets.set', { token: null }).then(adopt).catch((e: Error) => toast(e.message, true)); }}>Remove token</button>}
+          {v.hasToken && <button type="button" className="btn ghost danger" disabled={!live || !!busy} onClick={() => { void confirmAction({ title: 'Remove the Sheets token?', body: 'Nib stops answering Sheets questions until a token is saved again.', confirm: 'Remove token', danger: true }).then((ok) => { if (ok) void window.dex.request('admin.sheets.set', { token: null }).then(adopt).catch((e: Error) => toast(e.message, true)); }); }}>Remove token</button>}
         </div>
       </form>
       {v.configured && <div className="faint">{v.digestPeople === 1 ? '1 person gets' : `${v.digestPeople} people get`} the morning list of their open Sheets items.</div>}

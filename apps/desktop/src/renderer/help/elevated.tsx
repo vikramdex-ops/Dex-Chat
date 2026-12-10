@@ -7,7 +7,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { ticketRef } from '@dex/core';
 import type { ElevatedSession, MachineFrame, MachineInfo } from '@dex/core';
-import { Icon, relativeTime, useToast } from '../ui.tsx';
+import { Icon, relativeTime, useToast, confirmAction } from '../ui.tsx';
 import { usePolicy } from '../policy.ts';
 import { ControlSurface } from './control.tsx';
 import { ticketById, useHelp } from './store.ts';
@@ -55,9 +55,9 @@ export function OfficePcs() {
     return () => { alive = false; off(); };
   }, [on]);
   if (!on) return null;
-  const connect = (m: MachineInfo) => {
+  const connect = async (m: MachineInfo) => {
     // two PCs with one name: one may be pretending (names are what PCs say about themselves)
-    if (m.sameName && !window.confirm(`Another PC is also called ${m.hostname}. This one is ID ${m.id.slice(1, 9).toUpperCase()}, first seen ${new Date(m.firstSeen).toLocaleDateString()}. Connect only if that is the PC you expect: never type a password into a PC you are not sure of.`)) return;
+    if (m.sameName && !(await confirmAction({ title: `Another PC is also called ${m.hostname}`, body: `This one is ID ${m.id.slice(1, 9).toUpperCase()}, first seen ${new Date(m.firstSeen).toLocaleDateString()}. Connect only if that is the PC you expect: never type a password into a PC you are not sure of.`, confirm: 'Connect', cancel: 'Do not connect' }))) return;
     setBusy(m.id);
     void connectPc(m.id, privacy && privacyOn).catch((e: Error) => toast(e.message, true)).finally(() => setBusy(null));
   };
@@ -77,7 +77,7 @@ export function OfficePcs() {
             <td>{!m.online ? `Offline · seen ${relativeTime(m.lastSeen)}` : m.consoleUser ? `${m.consoleUser}${m.locked ? ' · locked' : ''}` : 'Sign-in screen'}</td>
             <td style={{ textAlign: 'right' }}>
               {m.session ? <span className="mono">IN USE BY IT</span>
-                : <button className="btn sm" disabled={!m.online || !!busy || !!live} title="Connect with administrator rights. The person at the PC sees a banner and can stop it." onClick={() => connect(m)}><Icon name="monitor" size={14} />Connect</button>}
+                : <button className="btn sm" disabled={!m.online || !!busy || !!live} title="Connect with administrator rights. The person at the PC sees a banner and can stop it." onClick={() => void connect(m)}><Icon name="monitor" size={14} />Connect</button>}
             </td>
           </tr>
         ))}

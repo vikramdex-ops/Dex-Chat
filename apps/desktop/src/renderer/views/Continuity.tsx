@@ -4,7 +4,7 @@
 // See docs/BACKUP.md and apps/hub/src/offboard.ts.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { BackupRun, BackupStatus, Departure, MeetingHandover, OffboardPreview, PublicUser, Session } from '@dex/core';
-import { Avatar, Icon, Segmented, relativeTime, useToast } from '../ui.tsx';
+import { Avatar, Icon, Segmented, relativeTime, useToast, confirmAction } from '../ui.tsx';
 import { tr } from '../i18n/index.ts';
 import './continuity.css';
 import './setupcheck.css';
@@ -287,7 +287,7 @@ function LeaversAdmin({ session, live }: { session: Session; live: boolean }) {
   const run = async () => {
     if (!preview || !to) return;
     const taker = byId.get(to)?.displayName ?? 'the colleague';
-    if (!confirm(`Offboard ${preview.user.displayName}? They are signed out on every device at once, and what they look after goes to ${taker}. Their messages stay.`)) return;
+    if (!(await confirmAction({ title: `Offboard ${preview.user.displayName}?`, body: `They are signed out on every device at once, and what they look after goes to ${taker}. Their messages stay.`, confirm: 'Offboard', danger: true }))) return;
     setBusy(true);
     try {
       const d = await window.dex.request('admin.offboard.run', { userId: preview.user.id, toUserId: to, meetings, note: note.trim() || undefined });
@@ -297,7 +297,7 @@ function LeaversAdmin({ session, live }: { session: Session; live: boolean }) {
     } catch (e) { toast((e as Error).message, true); } finally { setBusy(false); }
   };
   const giveBack = async (d: Departure) => {
-    if (!confirm(`Give ${d.user.displayName} access again? Their devices can sign in again. What was handed to ${name(d.toId)} stays with them.`)) return;
+    if (!(await confirmAction({ title: `Give ${d.user.displayName} access again?`, body: `Their devices can sign in again. What was handed to ${name(d.toId)} stays with them.`, confirm: 'Give access again' }))) return;
     try {
       const r = await window.dex.request('admin.offboard.reactivate', { userId: d.user.id });
       toast(r.devices === 1 ? `${r.user.displayName} can sign in again on 1 device` : r.devices ? `${r.user.displayName} can sign in again on ${r.devices} devices` : `${r.user.displayName} can join again from their PC; approve it in Approvals`);
