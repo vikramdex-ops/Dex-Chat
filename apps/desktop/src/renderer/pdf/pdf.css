@@ -27,7 +27,7 @@
 .pdfv-zoom-menu { min-width: 190px; }
 
 .pdfv-body { position: relative; display: flex; min-height: 0; min-width: 0; }
-.pdfv-stage { position: relative; flex: 1; min-width: 0; overflow: auto; outline: none; touch-action: pan-x pan-y; overscroll-behavior: contain; }
+.pdfv-stage { position: relative; flex: 1; min-width: 0; overflow: auto; /* the bar's room is kept: fit width does not change when the bar comes and goes */ scrollbar-gutter: stable; outline: none; touch-action: pan-x pan-y; overscroll-behavior: contain; }
 .pdfv-stage:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
 .pdfv.tool-hand .pdfv-stage { cursor: grab; }
 .pdfv.dragging .pdfv-stage { cursor: grabbing; }

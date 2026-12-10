@@ -247,3 +247,19 @@ test('the pool of PDFium workers is small: each holds a copy of the file', async
   assert.equal(poolSize(400_000, 2), 1, 'a two-core PC keeps one core for the window');
   assert.equal(poolSize(400_000, 1), 1);
 });
+
+test('a fitted page leaves a pixel of room at 125%, 150% and 175%; the scroll bar keeps its room', async () => {
+  const { readFileSync } = await import('node:fs');
+  for (const ratio of [1.25, 1.5, 1.75]) {
+    // the view in CSS pixels on a scaled display: fractions of a pixel
+    const w = 1707 / ratio, h = 933 / ratio;
+    for (const page of [A4, A0, { w: 1684, h: 1191 }]) {
+      const p = fitPageZoom(page, 0, w, h);
+      assert.ok(page.w * PDF_TO_CSS * p <= w - 32 - 0.99 && page.h * PDF_TO_CSS * p <= h - 32 - 0.99, `fit page at ${ratio}`);
+      assert.ok(page.w * PDF_TO_CSS * fitWidthZoom(page, 0, w) <= w - 32 - 0.99, `fit width at ${ratio}`);
+    }
+  }
+  // fit width must not change when the upright scroll bar comes and goes, or the two chase each other
+  const css = readFileSync(new URL('../src/renderer/pdf/pdf.css', import.meta.url), 'utf8');
+  assert.match(css.match(/\.pdfv-stage \{[^}]*\}/)![0], /scrollbar-gutter:\s*stable/);
+});

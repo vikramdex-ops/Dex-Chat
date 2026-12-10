@@ -11,12 +11,14 @@ export interface RasterTask { promise: Promise<ImageBitmap>; cancel(): void }
 export class NeedsPdfjs extends Error {}
 /** A worker that has not opened the file in this long is given up. */
 const START_MS = 20_000;
+/** A drawing a worker has not finished in this long: the worker is taken for hung and the pool is closed. */
+const DRAW_MS = 30_000;
 
 /** How many workers draw a file of this size: each keeps a copy of it. */
 export const poolSize = (bytes: number, cores = 4): number => Math.max(1, Math.min(bytes > 150e6 ? 1 : 2, cores - 1));
 
 interface Unit { worker: Worker; busy: boolean; pages: number[] }
-interface Waiting { job: RasterJob; resolve: (b: ImageBitmap) => void; reject: (e: Error) => void; cancelled: boolean }
+interface Waiting { job: RasterJob; resolve: (b: ImageBitmap) => void; reject: (e: Error) => void; cancelled: boolean; late?: ReturnType<typeof setTimeout> }
 
 export class Raster {
   private readonly units: Unit[] = [];
@@ -38,6 +40,7 @@ export class Raster {
       const p = this.pending.get(r.id);
       this.pending.delete(r.id);
       u.busy = false;
+      clearTimeout(p?.late);
       if (r.t === 'drawn') { if (!p || p.cancelled || this.dead) r.bitmap.close(); else p.resolve(r.bitmap); } else if (p && !p.cancelled) p.reject(r.pdfjs ? new NeedsPdfjs(r.message) : new Error(r.message));
       this.pump();
     };
@@ -102,6 +105,8 @@ export class Raster {
       unit.pages = [w.job.page, ...unit.pages.filter((p) => p !== w.job.page)].slice(0, 3);
       const id = ++this.seq;
       this.pending.set(id, w);
+      // a worker that hangs says nothing: its drawing is refused, and the pool closed (PDF.js draws from then on)
+      w.late = setTimeout(() => { if (this.pending.get(id) !== w) return; this.pending.delete(id); if (!w.cancelled) w.reject(new Error('PDFium did not finish the drawing')); this.destroy(); }, DRAW_MS);
       const { prio: _prio, ...job } = w.job;
       unit.worker.postMessage({ t: 'draw', id, ...job } satisfies RasterRequest);
     }

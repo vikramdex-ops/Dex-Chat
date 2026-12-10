@@ -419,10 +419,14 @@ export class PdfEngine {
       if (job.cancelled || job.preempted || this.dead) throw e;
       // a page with a form field, a bare mark-up or a font the file does not carry: PDF.js draws that page
       if (e instanceof NeedsPdfjs) { this.pdfjsPages.add(what.page); console.info(`PDFT ${e.message}: drawn by PDF.js`); return false; }
-      // PDFium failed on a page it had opened: PDF.js draws this file from here on
       console.warn(`PDFT PDFium gave up on page ${what.page + 1}: ${(e as Error).message}`);
-      this.raster?.destroy();
-      this.raster = null;
+      // the pool is closed (a worker died or hung): PDF.js draws this file from here on
+      if (raster.closed) this.raster = null;
+      // one drawing failed (not enough memory for a large region, say): PDF.js draws this page, all of
+      // it, so that one sheet is never part one engine's work and part the other's
+      this.pdfjsPages.add(what.page);
+      for (const d of [...this.drawn.values()]) if (d.page === what.page) this.drop(d.key);
+      queueMicrotask(() => { if (!this.dead && this.last) this.update(this.last); });
       return false;
     }
     if (job.cancelled || this.dead) { bitmap.close(); throw new Error('cancelled'); }
