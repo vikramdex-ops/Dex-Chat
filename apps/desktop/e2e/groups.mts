@@ -317,8 +317,10 @@ try {
   for (let i = 0; i < 4 && await p.locator('.dialog').count(); i++) await p.keyboard.press('Escape');
   const spaceA: any = await req('conv.create', { kind: 'space', name: 'Walk A', private: true, members: [] });
   const spaceB: any = await req('conv.create', { kind: 'space', name: 'Walk B', private: true, members: [] });
+  // one computer for both invites: an invite used from a computer the hub has not seen makes a new guest, by design
+  const danaDevice = createIdentity();
   const dana = (code: string) => {
-    const c = new HubClient({ identity: createIdentity(), account: { username: 'dana', domain: 'CLIENTCO', displayName: 'Dana Client', hostname: 'DANA-LAPTOP' } });
+    const c = new HubClient({ identity: danaDevice, account: { username: 'dana', domain: 'CLIENTCO', displayName: 'Dana Client', hostname: 'DANA-LAPTOP' } });
     c.setInvite(code);
     c.connect({ host: '127.0.0.1', port: hub.port, fp: hub.fingerprint }); // the walk's own hub, by address: never a discovered one
     return c;
@@ -353,7 +355,7 @@ try {
   await p.keyboard.press('Escape');
   step(`plain member's "..." menu in a group she does not run: ${plain.join(' | ')} (no Invite a guest; the hub refuses it too)`);
 
-  console.log('PASSED groups');
+  console.log('GROUPS E2E PASSED'); // the words run.mjs looks for
 } catch (e) {
   failed = true;
   console.error('FAILED groups:', (e as Error).stack ?? e);

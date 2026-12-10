@@ -195,18 +195,23 @@ try {
   });
 
   // ------------------------------------------------ 5. a Space: its settings (People panel) and the automation rule editor
-  await step('Space settings', async () => {
+  // a group's settings live in Group details (the "..." menu) since group management: one-of-two choices, no tick boxes
+  await step('Group details', async () => {
     await page.getByRole('button', { name: /^Spaces/ }).first().click();
     await page.locator('.sb-row', { hasText: 'Design' }).click();
-    await page.locator('.pane-tab', { hasText: 'People' }).click();
-    await page.locator('.space-settings').waitFor({ timeout: 8000 });
-    await audit('Space settings');
-    const box = page.locator('.space-settings input[type=checkbox]').first();
-    const was = await box.isChecked();
-    await box.focus(); await page.keyboard.press('Space');
-    await sleep(600);
-    check(await page.locator('.space-settings input[type=checkbox]').first().isChecked() !== was, 'Space settings: a tick box still ticks from the keyboard');
-    await tickInk('Space settings');
+    await page.getByRole('button', { name: 'More for this conversation' }).click();
+    await page.getByRole('menuitem', { name: 'Group details…' }).click();
+    const post = page.getByRole('group', { name: 'Who can post' });
+    await post.waitFor({ timeout: 8000 });
+    await audit('Group details');
+    const other = post.locator('button[aria-pressed="false"]').first();
+    const words = (await other.innerText()).trim();
+    await other.focus(); await page.keyboard.press('Enter');
+    await page.getByRole('group', { name: 'Who can post' }).locator('button[aria-pressed="true"]', { hasText: words }).waitFor({ timeout: 8000 });
+    check(true, `Group details: "${words}" is chosen from the keyboard`);
+    await tickInk('Group details');
+    await page.getByRole('dialog').last().getByRole('button', { name: 'Close' }).first().click();
+    await sleep(300);
   });
   await step('Automation rule editor', async () => {
     await page.getByRole('button', { name: 'More for this conversation' }).click();
