@@ -168,6 +168,8 @@ export class Messaging {
   readonly viewExtras: Array<(r: MsgRow, viewer: string | null) => Partial<Message>> = [];
   /** Other parts of the hub forget their data about a message removed for good (retention). */
   readonly purgeExtras: Array<(messageId: string) => void> = [];
+  /** Other parts of the hub end what led into a Space when it is deleted (its guest invites). */
+  readonly deletedExtras: Array<(convId: string, by: string) => void> = [];
 
   /** People among these with no end-to-end encryption key on any approved device (set by the hub). */
   keyless: (userIds: string[]) => string[] = () => [];
@@ -1074,6 +1076,7 @@ export class Messaging {
           this.db.exec('COMMIT');
         } catch (err) { this.db.exec('ROLLBACK'); throw err; }
         this.deliver(rows.map((r) => r.user_id), 'conv.removed', () => ({ convId: c.id }));
+        for (const f of this.deletedExtras) f(c.id, me.id);
         this.audit(me.id, 'conv.delete', c.id, { name: c.name, members: rows.length });
         return { ok: true } satisfies Ops['conv.delete']['res'];
       }

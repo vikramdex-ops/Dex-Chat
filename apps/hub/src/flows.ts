@@ -72,7 +72,7 @@ CREATE TABLE IF NOT EXISTS flow_tags (
 
 interface FlowRow { id: string; conv_id: string | null; owner_id: string; name: string; enabled: number; version: number; graph: string; created_at: number; updated_at: number; updated_by: string }
 interface RunRow { id: string; flow_id: string; at: number; outcome: FlowResult; error: string | null; event: string; message_id: string | null; conv_id: string | null; steps: string }
-interface ConvInfo { id: string; kind: 'space' | 'direct'; name: string | null; created_by: string; archived: number }
+interface ConvInfo { id: string; kind: 'space' | 'direct'; name: string | null; created_by: string; archived: number; deleted_at: number | null }
 
 /** Everything an event offers the rule: who, where, which message and files, and the variables so far. */
 interface Ctx {
@@ -232,7 +232,7 @@ export class Flows {
 
   // ------------------------------------------------------------ lookups
   private conv(id: string): ConvInfo | null {
-    return (this.db.prepare('SELECT id, kind, name, created_by, archived FROM conversations WHERE id = ?').get(id) as ConvInfo | undefined) ?? null;
+    return (this.db.prepare('SELECT id, kind, name, created_by, archived, deleted_at FROM conversations WHERE id = ?').get(id) as ConvInfo | undefined) ?? null;
   }
 
   private convName(c: ConvInfo): string { return c.kind === 'space' ? c.name ?? 'Space' : 'a Direct conversation'; }
@@ -338,7 +338,8 @@ export class Flows {
       const actorId = e.kind === 'message.new' ? e.authorId : e.userId;
       if (actorId === this.botId || actorId === this.d.system.id) return;
       const conv = this.conv(e.convId);
-      if (!conv) return;
+      // a deleted Space's rules stay as they are and do not run; restoring it brings them back, on or off as they were
+      if (!conv || conv.deleted_at) return;
       const kinds = e.kind === 'message.new' ? ['file.added', 'message.matched', 'message.mentioned'] : [e.kind];
       // office-wide rules watch Spaces only: Direct conversations are private
       const rows = this.db.prepare(`SELECT * FROM flows WHERE enabled = 1 AND (conv_id = ? ${conv.kind === 'space' ? 'OR conv_id IS NULL' : ''})`).all(conv.id) as unknown as FlowRow[];
@@ -641,6 +642,7 @@ export class Flows {
         const target = this.conv(a.convId ?? ctx.conv.id);
         if (!target) throw new FlowError('The conversation to post in no longer exists.');
         if (target.kind !== 'space') throw new FlowError('Automations post only in Spaces.');
+        if (target.deleted_at) throw new FlowError(`${target.name ?? 'That Space'} was deleted.`);
         if (target.archived) throw new FlowError(`${target.name ?? 'That Space'} is archived.`);
         if (!this.isMember(target.id, r.owner_id)) throw new FlowError(`The rule's owner is not in ${target.name ?? 'that Space'} any more.`);
         const body = text(a.text);

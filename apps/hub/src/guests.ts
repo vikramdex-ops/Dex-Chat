@@ -65,6 +65,11 @@ export class Guests {
     // invites made from a Space (docs/SPACE-GUESTS.md)
     const cols = new Set((this.db.prepare('PRAGMA table_info(guest_invites)').all() as Array<{ name: string }>).map((c) => c.name));
     for (const col of ['created_in_space', 'guest_name', 'company', 'email', 'kind', 'direct_with']) if (!cols.has(col)) this.db.exec(`ALTER TABLE guest_invites ADD COLUMN ${col} TEXT`);
+    // a deleted Space's invites that nobody has used yet are ended (withdrawn, not erased); restoring the Space does not reopen them
+    messaging.deletedExtras.push((convId, by) => {
+      const ended = this.db.prepare('UPDATE guest_invites SET revoked = 1 WHERE created_in_space = ? AND revoked = 0 AND uses < max_uses').run(convId).changes;
+      if (ended) this.store.audit(by, 'guest.inviteRevoked', null, { space: convId, ended: Number(ended), reason: 'space deleted' });
+    });
   }
 
   private view(r: InviteRow): GuestInvite {
@@ -94,7 +99,15 @@ export class Guests {
     if (r.revoked) return { error: 'That invite was withdrawn.' };
     if (r.expires_at < Date.now()) return { error: 'That invite has expired. Ask for a new one.' };
     if (r.uses >= r.max_uses) return { error: 'That invite has already been used.' };
+    // an invite leads into its Spaces: when every one of them has been deleted there is nowhere for it to lead
+    const spaces = this.ids(r.space_ids);
+    if (spaces.length && spaces.every((id) => this.spaceGone(id))) return { error: 'That invite was for a group that has been deleted. Ask for a new one.' };
     return { invite: this.view(r) };
+  }
+
+  private spaceGone(convId: string): boolean {
+    const c = this.db.prepare('SELECT deleted_at FROM conversations WHERE id = ?').get(convId) as { deleted_at: number | null } | undefined;
+    return !c || c.deleted_at !== null;
   }
 
   /** Called when a new guest registers with a valid invite. */
