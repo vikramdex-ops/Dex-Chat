@@ -98,7 +98,9 @@ test('pages stack under one another, centred, and only those near the view are d
 
 test('fit width, fit page and zoom steps stay within 25-800%', () => {
   const w = fitWidthZoom(A4, 0, 1280);
-  assert.ok(Math.abs(A4.w * PDF_TO_CSS * w - (1280 - 32)) < 0.01);
+  // a pixel less than the room: a page that fills it exactly overflows by a fraction on a 150% display
+  assert.ok(Math.abs(A4.w * PDF_TO_CSS * w - (1280 - 32 - 1)) < 0.01);
+  assert.ok(A0.h * PDF_TO_CSS * fitPageZoom(A0, 0, 1280, 700) <= 700 - 32 - 0.99, 'a fitted page never needs a scroll bar');
   const p = fitPageZoom(A0, 0, 1280, 700);
   assert.ok(A0.h * PDF_TO_CSS * p <= 700 - 32 + 0.01 && A0.w * PDF_TO_CSS * p <= 1280 - 32 + 0.01);
   assert.ok(p < ZOOM_MIN, 'fit page goes below 25% when the sheet needs it');

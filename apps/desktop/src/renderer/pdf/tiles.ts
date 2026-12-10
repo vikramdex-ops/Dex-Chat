@@ -36,16 +36,23 @@ export function rotatedSize(s: Size, rotation: number): Size {
   return normRotation(rotation) % 180 === 0 ? { w: s.w, h: s.h } : { w: s.h, h: s.w };
 }
 
+/**
+ * A fitted page is this much smaller than the room it has. On a scaled display (150%) sizes land on
+ * fractions of a pixel: a page that fills its room exactly comes out a fraction too big, a scroll bar
+ * appears, the room shrinks, the fit is worked out again, the bar goes, and so on without end.
+ */
+const FIT_SLACK = 1;
+
 /** The zoom at which the page fills the width of the view (less the margins). */
 export function fitWidthZoom(page: Size, rotation: number, viewW: number, pad = PAGE_PAD): number {
   const r = rotatedSize(page, rotation);
-  return clampZoom(Math.max(1, viewW - 2 * pad) / (r.w * PDF_TO_CSS), FIT_MIN);
+  return clampZoom(Math.max(1, viewW - 2 * pad - FIT_SLACK) / (r.w * PDF_TO_CSS), FIT_MIN);
 }
 
 /** The zoom at which the whole page is in view. */
 export function fitPageZoom(page: Size, rotation: number, viewW: number, viewH: number, pad = PAGE_PAD): number {
   const r = rotatedSize(page, rotation);
-  return clampZoom(Math.min(Math.max(1, viewW - 2 * pad) / (r.w * PDF_TO_CSS), Math.max(1, viewH - 2 * pad) / (r.h * PDF_TO_CSS)), FIT_MIN);
+  return clampZoom(Math.min(Math.max(1, viewW - 2 * pad - FIT_SLACK) / (r.w * PDF_TO_CSS), Math.max(1, viewH - 2 * pad - FIT_SLACK) / (r.h * PDF_TO_CSS)), FIT_MIN);
 }
 
 /** The smallest zoom allowed: 25%, or less when that is what it takes to see the whole page. */

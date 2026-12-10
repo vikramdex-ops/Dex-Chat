@@ -1,12 +1,12 @@
 {"name":"source","file":"real file: Piping GAD, 61 pages, 62 MB","build":"this branch"}
 {"name":"card","picture":false,"sizeMB":62}
-{"name":"memory: before opening","appMB":511}
-{"name":"open: click to the pixels of page 1","firstCaptureMs":1435,"anyInkMs":1435,"pixelsMs":1435,"sharpMs":1675,"blankCaptures":1,"captures":10,"endInk":0.0596}
-{"name":"hard: thumbnail jump to an unseen page (5)","firstCaptureMs":61,"anyInkMs":61,"pixelsMs":1154,"sharpMs":1154,"blankCaptures":16,"captures":27,"endInk":0.1973}
-{"name":"hard: End, to the last page","firstCaptureMs":102,"anyInkMs":1599,"pixelsMs":1599,"sharpMs":1599,"blankCaptures":22,"captures":31,"endInk":0.1251}
-{"name":"hard: Next page 5 times in 5 frames","firstCaptureMs":228,"anyInkMs":1640,"pixelsMs":1640,"sharpMs":1640,"blankCaptures":16,"captures":24,"endInk":0.187}
-{"name":"hard: 200%, thumbnail jump (4)","firstCaptureMs":180,"anyInkMs":180,"pixelsMs":180,"sharpMs":2733,"blankCaptures":0,"captures":31,"endInk":0.0851}
-{"name":"hard: 200%, fling through the file (60 frames)","firstCaptureMs":93,"anyInkMs":93,"pixelsMs":93,"sharpMs":2816,"blankCaptures":18,"captures":30,"endInk":0.1196}
-{"name":"memory: open, after the hard cases","appMB":1775}
+{"name":"memory: before opening","appMB":523}
+{"name":"open: click to the pixels of page 1","firstCaptureMs":1801,"anyInkMs":1801,"pixelsMs":1801,"sharpMs":2284,"blankCaptures":3,"captures":13,"endInk":0.0614}
+{"name":"hard: thumbnail jump to an unseen page (5)","firstCaptureMs":62,"anyInkMs":62,"pixelsMs":2118,"sharpMs":2118,"blankCaptures":29,"captures":39,"endInk":0.1982}
+{"name":"hard: End, to the last page","firstCaptureMs":108,"anyInkMs":1927,"pixelsMs":1927,"sharpMs":1876,"blankCaptures":28,"captures":38,"endInk":0.1283}
+{"name":"hard: Next page 5 times in 5 frames","firstCaptureMs":163,"anyInkMs":1469,"pixelsMs":1469,"sharpMs":1469,"blankCaptures":23,"captures":33,"endInk":0.1885}
+{"name":"hard: 200%, thumbnail jump (4)","firstCaptureMs":131,"anyInkMs":131,"pixelsMs":131,"sharpMs":2324,"blankCaptures":0,"captures":36,"endInk":0.0851}
+{"name":"hard: 200%, fling through the file (60 frames)","firstCaptureMs":81,"anyInkMs":81,"pixelsMs":81,"sharpMs":3130,"blankCaptures":30,"captures":41,"endInk":0.1196}
+{"name":"memory: open, after the hard cases","appMB":1617}
 {"name":"label","text":"SEARCHABLE TEXT","pages":61,"errors":[]}
 PDFPERF E2E PASSED

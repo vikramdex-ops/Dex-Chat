@@ -23,7 +23,7 @@ const file = process.env.PDFPERF_FILE ?? path.join(OUT, 'Generated test sheet A2
 console.log(JSON.stringify({ name: 'source', file: process.env.PDFPERF_FILE ? `real file: ${process.env.PDFPERF_LABEL ?? `(unnamed, ${Math.round(fs.statSync(file).size / 1e6)} MB)`}` : 'GENERATED test sheet (not a real drawing)', build: process.env.DEX_DESKTOP ? 'other build (DEX_DESKTOP)' : 'this branch' }));
 if (!process.env.PDFPERF_FILE) fs.writeFileSync(file, a2Isometrics(6, Number(process.env.PDFPERF_TEXTS ?? 1400)));
 const errors: string[] = [];
-page.on('pageerror', (e: Error) => errors.push(e.message));
+page.on('pageerror', (e: Error) => { errors.push(e.message); if (process.env.PDFPERF_LOG) console.log('STACK', (e.stack ?? '').split(String.fromCharCode(10)).slice(0, 14).join(' | ')); });
 page.on('console', (m: any) => { if (m.type() === 'error') errors.push(m.text()); if (process.env.PDFPERF_LOG && m.text().startsWith('PDFT')) console.log('[console]', m.type(), m.text().slice(0, 300)); });
 
 /**
@@ -155,6 +155,28 @@ try {
   await sleep(1500);
 
   await memory('before opening');
+  if (process.env.PDFPERF_ALIGN) {
+    // The words a reader selects lie on the words drawn: on a file with one line of text, the box of
+    // its text-layer run is where the ink is, and the bands above and below it are empty. PDFPERF_ZOOM
+    // gives the window the pixel ratio of a scaled Windows display (1.5 for 150%).
+    const zoom = Number(process.env.PDFPERF_ZOOM ?? 1);
+    await app.evaluate(({ BrowserWindow }: any, z: number) => BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(z), zoom);
+    await page.locator('.pdf-chip').first().click();
+    await page.waitForFunction(() => (document.querySelector('.pdfv-page .pdfv-layer') as HTMLElement | null)?.dataset.sharp === '1', null, { timeout: 60000 });
+    await page.evaluate(click('Select text'));
+    await page.waitForSelector('.pdfv .textLayer span', { state: 'attached', timeout: 30000 });
+    await sleep(800);
+    const box = await page.evaluate(() => { const r = [...document.querySelectorAll('.pdfv .textLayer span')].find((x) => (x.textContent ?? '').trim().length > 5)!.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height, ratio: devicePixelRatio }; });
+    // capturePage takes the window's own points: the page's CSS pixels times the zoom
+    const at = (dy: number) => ink({ x: Math.round(box.x * zoom), y: Math.round((box.y + dy * box.height) * zoom), width: Math.round(box.width * zoom), height: Math.round(box.height * zoom) });
+    const on = await at(0), above = await at(-1.6), below = await at(1.6);
+    const right = await ink({ x: Math.round((box.x + box.width + 4) * zoom), y: Math.round(box.y * zoom), width: Math.round(40 * zoom), height: Math.round(box.height * zoom) });
+    console.log(JSON.stringify({ name: 'text layer on the picture', pixelRatio: box.ratio, inkInTheBox: +on.toFixed(3), above: +above.toFixed(3), below: +below.toFixed(3), rightOfIt: +right.toFixed(3) }));
+    assert.ok(on > 0.05 && above < 0.01 && below < 0.01 && right < 0.05, 'the selectable words lie on the drawn words');
+    console.log('PDFPERF E2E PASSED');
+    await app.close();
+    process.exit(0);
+  }
   if (process.env.PDFPERF_HARD_ONLY) {
     // open and the hard cases, from the screen alone: the same on any build
     await pixels('open: click to the pixels of page 1', `[...document.querySelectorAll('.pdf-chip button')].find((b) => b.textContent.trim() === 'View').click();`, 1);
