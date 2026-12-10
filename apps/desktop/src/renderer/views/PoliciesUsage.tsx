@@ -120,8 +120,8 @@ export function PoliciesAdmin() {
       <section className="card">
         <div className="eyebrow">Guests</div>
         <div className="setting" style={{ marginTop: 6 }}>
-          <div className="txt"><div>Group owners, admins and chosen people may invite guests</div><div className="faint">When on, office administrators, group owners and admins, and people marked 'May invite guests' can invite outside people. Other staff cannot. Off: only office administrators invite guests. Every invite shows under Guests with who made it, and you can withdraw it. Turning it off leaves invites already made as they are.</div></div>
-          <Toggle label="Group owners, admins and chosen people may invite guests" checked={p.spaceGuestInvites === true} onChange={(v) => save({ spaceGuestInvites: v })} />
+          <div className="txt"><div>Guests may be invited outside the Control room</div><div className="faint">When on, office administrators, group owners and admins, and people marked 'May invite guests' can invite outside people. Other staff cannot. Off: only office administrators invite guests. Every invite shows under Guests with who made it, and you can withdraw it. Turning it off leaves invites already made as they are.</div></div>
+          <Toggle label="Guests may be invited outside the Control room" checked={p.spaceGuestInvites === true} onChange={(v) => save({ spaceGuestInvites: v })} />
         </div>
       </section>
       <section className="card">

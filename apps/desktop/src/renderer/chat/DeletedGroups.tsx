@@ -28,7 +28,7 @@ function notice(m: Message, who: (id: string) => string): string {
     case 'joined': return `${a} joined`;
     case 'left': return `${a} left`;
     case 'added': return `${a} added ${list}`;
-    case 'removed': return `${a} removed ${list}`;
+    case 'removed': return s.why === 'guestExpired' ? `${s.name ?? list}’s guest access ended: its time was up` : s.why === 'guestEnded' ? `${a} ended ${s.name ?? list}’s guest access` : `${a} removed ${list}`;
     case 'archived': return `${a} archived this group`;
     case 'restored': return `${a} restored this group`;
     case 'renamed': return `${a} renamed the group to “${s.name ?? ''}”`;

@@ -45,7 +45,7 @@ import { Dialog } from '../ui.tsx';
 import { formatTime, timeOpts, useTimeFormat } from '../time.ts';
 import { AutoMarks, KeepMenu, MsgFlags, PIN_FOR, StartSpaceDialog, StickerSheet, namedPeople, openWithQuote, pinEnd, runAction, useActions } from './wire.tsx';
 import { useMsgLayout } from './prefs.ts';
-import { GuestBadge, offersGuestInvite } from './SpaceGuests.tsx';
+import { GuestBadge, offersGuestInvite, useInviteRights } from './SpaceGuests.tsx';
 import { GroupDetailsDialog, RoleChip } from './GroupDetails.tsx';
 import { LinkCards } from './linkcards.tsx';
 import { DecisionBuilder, DecisionCard } from './decisions.tsx';
@@ -178,6 +178,7 @@ export function Pane({ convId, users, meId, isAdmin, online, live, onBack, sessi
   /** "Sheet 2 of 3" when Panes lie side by side. */
   sheetNo?: { n: number; of: number };
 }) {
+  useInviteRights();
   const conv = useChat((s) => s.conversations.get(convId));
   const [side, setSide] = useState<Side>(null);
   const [viewer, setViewer] = useState<{ file: FileInfo; all: FileInfo[] } | null>(null);
@@ -2000,6 +2001,7 @@ function PinsPanel({ ctx, onClose, onJump }: { ctx: Ctx; onClose: () => void; on
 
 function MembersPanel({ ctx, onClose }: { ctx: Ctx; onClose: () => void }) {
   const toast = useToast();
+  useInviteRights();
   const [adding, setAdding] = useState(false);
   const c = ctx.conv;
   const members = c.members.map((id) => ctx.users.get(id)).filter(Boolean) as PublicUser[];
@@ -2111,7 +2113,9 @@ function Notice({ m, users, meId }: { m: Message; users: Map<string, PublicUser>
   const outside = s.users.length > 0 && s.users.every((id) => users.get(id)?.role === 'guest');
   const text = s.kind === 'joined' ? `${actor} joined` : s.kind === 'left' ? `${actor} left`
     : s.kind === 'added' ? (outside ? `${actor} invited ${list(s.users)} as a guest from outside the office` : `${actor} added ${list(s.users)}`)
-      : s.kind === 'removed' ? `${actor} removed ${list(s.users)}`
+      : s.kind === 'removed' ? (s.why === 'guestExpired' ? `${s.name ?? list(s.users)}’s guest access to this conversation ended: its time was up`
+        : s.why === 'guestEnded' ? (s.users[0] === m.authorId ? `${s.name ?? list(s.users)}’s guest access to this conversation ended` : `${actor} ended ${s.name ?? list(s.users)}’s guest access to this conversation`)
+          : `${actor} removed ${list(s.users)}`)
         : s.kind === 'promoted' ? `${actor} made ${list(s.users)} ${one ? 'an admin' : 'admins'}`
           : s.kind === 'demoted' ? (itIsMe ? `${actor} made you a member again: you are no longer an admin` : `${actor} made ${list(s.users)} ${one ? 'a member' : 'members'} again: no longer ${one ? 'an admin' : 'admins'}`)
             : s.kind === 'owner' ? `${list(s.users)} ${itIsMe ? 'are' : 'is'} now the owner of this group`

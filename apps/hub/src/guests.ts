@@ -1,6 +1,11 @@
 // Guests: people from outside the company (consultants, client engineers) who join with an
 // invite code. They are approved at once, see only the Spaces the invite names and the people
 // in their conversations, and lose access automatically when their time is up.
+//
+// Access is held per conversation, as grants (guest_grants): each invite gives one grant for every
+// Space or Direct conversation it covers, with its own end date and its own inviter. Ending a grant
+// (by a person, or when its time is up) takes the guest out of that conversation and leaves the
+// others alone; when the last one ends the guest is out of everything and signed out.
 import crypto from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { ulid } from '@dex/core';
@@ -35,7 +40,25 @@ CREATE TABLE IF NOT EXISTS guest_access (
   until INTEGER,
   invite_id TEXT
 );
+CREATE TABLE IF NOT EXISTS guest_grants (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  conv_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  invite_id TEXT,
+  invited_by TEXT,
+  until INTEGER,
+  created_at INTEGER NOT NULL,
+  ended_at INTEGER,
+  ended_by TEXT
+);
+CREATE INDEX IF NOT EXISTS guest_grants_user ON guest_grants (user_id, ended_at);
+CREATE INDEX IF NOT EXISTS guest_grants_due ON guest_grants (ended_at, until);
 `;
+
+/** One guest's access to one conversation. Live while ended_at is null. */
+interface GrantRow { id: string; user_id: string; conv_id: string; kind: 'space' | 'direct'; invite_id: string | null; invited_by: string | null; until: number | null; created_at: number; ended_at: number | null; ended_by: string | null }
+type EndWhy = 'ended' | 'expired';
 
 interface InviteRow { id: string; code_hash: string; hint: string; space_ids: string; access_days: number; expires_at: number; uses: number; max_uses: number; note: string | null; created_by: string; created_at: number; revoked: number; email?: string | null; kind?: string | null; direct_with?: string | null; created_in_space: string | null; guest_name: string | null; company: string | null }
 
@@ -59,8 +82,17 @@ export class Guests {
   private readonly db: DatabaseSync;
   private readonly store: Store;
   private readonly messaging: Messaging;
-  /** Disconnect and forget a user's devices (expiry or ending access). */
-  private readonly cutOff: (userId: string) => void;
+  /** Disconnect a guest whose access is over, and stop notifications to the devices they had. */
+  private readonly cutOff: (userId: string, deviceIds: string[]) => void;
+  /** Set by the hub: the office's master switch for guest invites outside the Control room (Control room ▸ Policies ▸ Guests). */
+  invitesAllowed: () => boolean = () => false;
+  /**
+   * THE DEXTERITY ONE HOOK. Who may invite guests by their role in Dexterity One: Area lead, Team lead,
+   * Project Engineer, Management. Nothing sets it yet: the One link (onelink.ts) carries no role today. When it
+   * does, the hub sets this to answer true for a person whose One role is one of those four; until then an
+   * administrator ticks "May invite guests" for them (Control room ▸ People & roles).
+   */
+  inviterFromOne: ((userId: string) => boolean) | null = null;
 
   constructor(store: Store, messaging: Messaging, cutOff: Guests['cutOff']) {
     this.store = store;
@@ -71,11 +103,193 @@ export class Guests {
     // invites made from a Space (docs/SPACE-GUESTS.md)
     const cols = new Set((this.db.prepare('PRAGMA table_info(guest_invites)').all() as Array<{ name: string }>).map((c) => c.name));
     for (const col of ['created_in_space', 'guest_name', 'company', 'email', 'kind', 'direct_with']) if (!cols.has(col)) this.db.exec(`ALTER TABLE guest_invites ADD COLUMN ${col} TEXT`);
-    // a deleted Space's invites that nobody has used yet are ended (withdrawn, not erased); restoring the Space does not reopen them
-    messaging.deletedExtras.push((convId, by) => {
-      const ended = this.db.prepare('UPDATE guest_invites SET revoked = 1 WHERE created_in_space = ? AND revoked = 0 AND uses < max_uses').run(convId).changes;
-      if (ended) this.store.audit(by, 'guest.inviteRevoked', null, { space: convId, ended: Number(ended), reason: 'space deleted' });
-    });
+    this.migrateGrants();
+    // someone from the office putting a guest into a conversation needs what inviting one needs, and it is a grant
+    messaging.guestEntry = {
+      error: (convId, by) => this.entryError(convId, by),
+      done: (convId, kind, guestIds, by) => { for (const g of guestIds) this.entered(g, convId, kind, by.id); },
+    };
+    messaging.guestAllowed = (convId, userId) => this.allowedBack(convId, userId);
+    messaging.onDeleted.push((convId) => this.withdrawFor(convId));
+  }
+
+  /**
+   * Once per hub: guests from before access was held per conversation. One whose access is running gets a
+   * grant for every conversation they are in, with the end date and inviter they had. One whose access had
+   * ended or run out (no end date left, no device) was still listed in their conversations: they are taken out.
+   */
+  private migrateGrants(): void {
+    this.db.exec('CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+    if (this.db.prepare("SELECT 1 FROM meta WHERE key = 'guest_grants_migrated'").get()) return;
+    const rows = this.db.prepare(`SELECT a.user_id, a.until, a.invite_id FROM guest_access a JOIN users u ON u.id = a.user_id WHERE u.role = 'guest'`).all() as Array<{ user_id: string; until: number | null; invite_id: string | null }>;
+    const approved = new Set(this.store.devices().filter((d) => d.status === 'approved').map((d) => d.userId));
+    for (const r of rows) {
+      if (this.db.prepare('SELECT 1 FROM guest_grants WHERE user_id = ?').get(r.user_id)) continue;
+      if (r.until !== null) {
+        const by = r.invite_id ? this.row(r.invite_id)?.created_by ?? null : null;
+        for (const c of this.convsOf(r.user_id)) this.grant(r.user_id, c.id, c.kind, r.invite_id, by, r.until);
+      } else if (!approved.has(r.user_id)) {
+        for (const c of this.convsOf(r.user_id)) this.messaging.dropGuest(c.id, r.user_id, r.user_id, 'ended');
+        this.store.audit(null, 'guest.removedAfterEnd', r.user_id, null);
+      }
+    }
+    this.db.prepare("INSERT INTO meta (key, value) VALUES ('guest_grants_migrated', '1') ON CONFLICT(key) DO NOTHING").run();
+  }
+
+  // ------------------------------------------------------------ grants
+  /** The conversations someone is in (not the Office space, not deleted ones). */
+  private convsOf(userId: string): Array<{ id: string; kind: 'space' | 'direct' }> {
+    return this.db.prepare(`SELECT c.id, c.kind FROM conv_members m JOIN conversations c ON c.id = m.conv_id WHERE m.user_id = ? AND c.everyone = 0`).all(userId) as Array<{ id: string; kind: 'space' | 'direct' }>;
+  }
+
+  private live(userId: string): GrantRow[] {
+    return this.db.prepare('SELECT * FROM guest_grants WHERE user_id = ? AND ended_at IS NULL ORDER BY created_at').all(userId) as unknown as GrantRow[];
+  }
+
+  private hadGrants(userId: string): boolean {
+    return !!this.db.prepare('SELECT 1 FROM guest_grants WHERE user_id = ?').get(userId);
+  }
+
+  private grant(userId: string, convId: string, kind: 'space' | 'direct', inviteId: string | null, invitedBy: string | null, until: number | null): void {
+    this.db.prepare('INSERT INTO guest_grants (id, user_id, conv_id, kind, invite_id, invited_by, until, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(ulid(), userId, convId, kind, inviteId, invitedBy, until, Date.now());
+  }
+
+  /** The latest of some end dates; null (no end date) when any has none. */
+  private latest(rows: Array<{ until: number | null }>): number | null {
+    return rows.some((r) => r.until === null) ? null : Math.max(...rows.map((r) => r.until as number));
+  }
+
+  /** guest_access keeps one line per guest for the Control room's list: how long their longest access runs. */
+  private syncAccess(userId: string): void {
+    const rows = this.live(userId);
+    if (!rows.length && !this.db.prepare('SELECT 1 FROM guest_access WHERE user_id = ?').get(userId)) return;
+    const newest = rows[rows.length - 1];
+    this.db.prepare('INSERT INTO guest_access (user_id, until, invite_id) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET until = excluded.until, invite_id = COALESCE(excluded.invite_id, guest_access.invite_id)')
+      .run(userId, rows.length ? this.latest(rows) : null, newest?.invite_id ?? null);
+  }
+
+  private mayManageGrant(me: PublicUser, g: GrantRow): boolean {
+    if (me.role === 'owner' || me.role === 'admin') return true;
+    if (me.role === 'guest' || me.role === 'bot') return false;
+    if (g.invited_by === me.id) return true;
+    if (g.kind !== 'space') return false;
+    try { return this.messaging.moderates(g.conv_id, me); } catch { return false; }
+  }
+
+  /**
+   * "May invite guests", the person's own standing whatever the conversation: an administrator of the office;
+   * someone an administrator ticked (management, leads, project engineers); the head of a department or team
+   * in the Directory; and, once Dexterity One says so, its leads, project engineers and management.
+   */
+  holdsInviteRight(me: PublicUser): boolean {
+    if (me.role === 'guest' || me.role === 'bot') return false;
+    if (me.role === 'owner' || me.role === 'admin') return true;
+    if (!this.invitesAllowed()) return false;
+    if (me.guestInviter === true || this.inviterFromOne?.(me.id) === true) return true;
+    try { return !!this.db.prepare('SELECT 1 FROM departments WHERE head_id = ?').get(me.id); } catch { return false; }
+  }
+
+  /** Owner or admin of at least one group (they may invite to a one-to-one as well as to their groups). */
+  private runsAGroup(userId: string): boolean {
+    return !!this.db.prepare(`SELECT 1 FROM conv_members m JOIN conversations c ON c.id = m.conv_id
+      WHERE m.user_id = ? AND c.kind = 'space' AND c.everyone = 0 AND c.deleted_at IS NULL AND (c.created_by = m.user_id OR m.moderator = 1)`).get(userId);
+  }
+
+  /**
+   * Who may invite a guest (owner's ruling, 10 December 2026): administrators of the office; a group's owner
+   * and admins, to that group and to a one-to-one; and people who hold "May invite guests". Nobody else, and
+   * nobody but administrators while the office's switch is off. `to`: a Space's id, or 'direct'.
+   */
+  mayInvite(me: PublicUser, to: string): boolean {
+    if (me.role === 'guest' || me.role === 'bot') return false;
+    if (me.role === 'owner' || me.role === 'admin') return true;
+    if (!this.invitesAllowed()) return false;
+    if (this.holdsInviteRight(me)) return true;
+    if (to === 'direct') return this.runsAGroup(me.id);
+    try { return this.messaging.moderates(to, me); } catch { return false; }
+  }
+
+  private refusal(): string {
+    return this.invitesAllowed()
+      ? 'Guests are invited by the owner and admins of a group, team leads, project engineers, management and administrators. Ask one of them.'
+      : 'Ask an administrator to invite the guest: the office has turned off guest invites outside the Control room.';
+  }
+
+  /** May this person bring a guest into a Space (convId null: one they are making now, which they will own)? The reason when not. */
+  private entryError(convId: string | null, by: PublicUser): string | null {
+    if (by.role === 'guest' || by.role === 'bot') return 'Only people in the office can add guests.';
+    if (by.role === 'owner' || by.role === 'admin') return null;
+    if (convId ? this.mayInvite(by, convId) : this.invitesAllowed()) return null;
+    return this.refusal();
+  }
+
+  /** Someone from the office put a guest into a conversation: a grant of its own, running as long as the guest's access does now. */
+  private entered(userId: string, convId: string, kind: 'space' | 'direct', by: string): void {
+    const rows = this.live(userId);
+    this.grant(userId, convId, kind, null, by, rows.length ? this.latest(rows) : this.until(userId));
+    this.syncAccess(userId);
+    this.store.audit(by, 'guest.added', userId, { convId, kind });
+  }
+
+  /** Restoring a deleted Space: is this guest still to be in it? Not when their access to it has ended or run out since. */
+  private allowedBack(convId: string, userId: string): boolean {
+    if (this.live(userId).some((g) => g.conv_id === convId)) return true;
+    return !this.hadGrants(userId) && this.store.devices().some((d) => d.userId === userId && d.status === 'approved');
+  }
+
+  /**
+   * End some of a guest's grants. They leave each conversation that no other grant of theirs still covers, and
+   * the Direct conversations they started with people they now share nothing with. When no grant is left they
+   * are out of everything and signed out.
+   */
+  private endGrants(userId: string, rows: GrantRow[], actor: string | null, why: EndWhy): void {
+    const now = Date.now();
+    for (const g of rows) this.db.prepare('UPDATE guest_grants SET ended_at = ?, ended_by = ? WHERE id = ? AND ended_at IS NULL').run(now, actor, g.id);
+    const left = this.live(userId);
+    if (!left.length) { this.endAll(userId, actor, why, rows[0]?.invited_by ?? null); return; }
+    const covered = new Set(left.map((g) => g.conv_id));
+    for (const g of rows) {
+      if (covered.has(g.conv_id)) continue;
+      covered.add(g.conv_id); // once per conversation
+      this.messaging.dropGuest(g.conv_id, userId, actor ?? g.invited_by ?? userId, why);
+    }
+    const live = new Set(left.map((g) => g.conv_id));
+    // a Direct the guest started stands on the conversations they share with those people
+    const shared = new Set((this.db.prepare(`SELECT DISTINCT b.user_id FROM conv_members a JOIN conv_members b ON b.conv_id = a.conv_id JOIN conversations c ON c.id = a.conv_id
+      WHERE a.user_id = ? AND b.user_id != ? AND (c.kind = 'space' OR a.conv_id IN (SELECT conv_id FROM guest_grants WHERE user_id = ? AND ended_at IS NULL))`).all(userId, userId, userId) as Array<{ user_id: string }>).map((r) => r.user_id));
+    for (const c of this.convsOf(userId)) {
+      if (c.kind !== 'direct' || live.has(c.id)) continue;
+      const others = this.messaging.members(c.id).filter((u) => u !== userId);
+      if (!others.length || others.some((u) => !shared.has(u))) this.messaging.dropGuest(c.id, userId, actor ?? userId, why);
+    }
+    this.syncAccess(userId);
+    this.store.audit(actor, why === 'expired' ? 'guest.accessExpired' : 'guest.accessEnded', userId, { conversations: [...new Set(rows.map((g) => g.conv_id))] });
+  }
+
+  /** A guest's access is over altogether: out of every conversation, devices signed out, notifications stopped. */
+  private endAll(userId: string, actor: string | null, why: EndWhy, inviter: string | null = null): void {
+    this.db.prepare('UPDATE guest_grants SET ended_at = ?, ended_by = ? WHERE user_id = ? AND ended_at IS NULL').run(Date.now(), actor, userId);
+    for (const c of this.convsOf(userId)) this.messaging.dropGuest(c.id, userId, actor ?? inviter ?? userId, why);
+    this.db.prepare('UPDATE guest_access SET until = NULL WHERE user_id = ?').run(userId);
+    const devices = this.store.devices().filter((x) => x.userId === userId && x.status === 'approved');
+    for (const d of devices) this.store.setDeviceStatus(d.id, 'revoked', actor);
+    this.store.audit(actor, why === 'expired' ? 'guest.expired' : 'guest.ended', userId, null);
+    this.cutOff(userId, this.store.devices().filter((x) => x.userId === userId).map((x) => x.id));
+  }
+
+  /** A Space was deleted: its open invites are withdrawn for good (restoring the Space does not bring them back). */
+  private withdrawFor(convId: string): void {
+    const rows = this.db.prepare('SELECT * FROM guest_invites WHERE revoked = 0').all() as unknown as InviteRow[];
+    for (const r of rows) {
+      const spaces = this.ids(r.space_ids);
+      if (!spaces.includes(convId) || !this.open(r)) continue;
+      const rest = spaces.filter((s) => s !== convId);
+      // an invite to several Spaces keeps the others
+      if (rest.length) this.db.prepare('UPDATE guest_invites SET space_ids = ? WHERE id = ?').run(JSON.stringify(rest), r.id);
+      else this.db.prepare('UPDATE guest_invites SET revoked = 1 WHERE id = ?').run(r.id);
+      this.store.audit(null, 'guest.inviteRevoked', r.id, { because: 'space deleted', convId });
+    }
   }
 
   private view(r: InviteRow): GuestInvite {
@@ -107,31 +321,34 @@ export class Guests {
     if (r.revoked) return { error: 'That invite was withdrawn.' };
     if (r.expires_at < Date.now()) return { error: 'That invite has expired. Ask for a new one.' };
     if (r.uses >= r.max_uses) return { error: 'That invite has already been used.' };
-    // an invite leads into its Spaces: when every one of them has been deleted there is nowhere for it to lead
-    const spaces = this.ids(r.space_ids);
-    if (spaces.length && spaces.every((id) => this.spaceGone(id))) return { error: 'That invite was for a group that has been deleted. Ask for a new one.' };
     return { invite: this.view(r) };
   }
 
-  private spaceGone(convId: string): boolean {
-    const c = this.db.prepare('SELECT deleted_at FROM conversations WHERE id = ?').get(convId) as { deleted_at: number | null } | undefined;
-    return !c || c.deleted_at !== null;
-  }
-
-  /** Called when a new guest registers with a valid invite. */
+  /**
+   * Called when a guest registers with a valid invite (a new guest, or one who was here before). The invite
+   * gives what it names and nothing else: a grant for each of its Spaces, or for a Direct conversation with
+   * each of the people it names, each ending when this invite's days are up. Access they hold from other
+   * invites is left as it is.
+   */
   admit(userId: string, invite: GuestInvite): void {
     this.db.prepare('UPDATE guest_invites SET uses = uses + 1 WHERE id = ?').run(invite.id);
     const until = Date.now() + invite.accessDays * DAY;
-    this.db.prepare('INSERT INTO guest_access (user_id, until, invite_id) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET until = excluded.until, invite_id = excluded.invite_id').run(userId, until, invite.id);
     for (const sid of invite.spaceIds) {
-      // a Space is told who invited them; anything else is joined quietly, as before
-      try { this.messaging.admitGuest(sid, userId, invite.createdBy); this.messaging.ensureMember(sid, userId); } catch { /* Space was deleted */ }
+      // a Space is told who invited them
+      try { this.messaging.admitGuest(sid, userId, invite.createdBy); } catch { /* not possible now */ }
+      if (this.messaging.isMember(sid, userId)) this.grant(userId, sid, 'space', invite.id, invite.createdBy, until); // not a deleted Space
     }
     // a one-to-one invite: a Direct conversation with each of the people it names who are still here
     const staff = new Set(this.store.activeUsers().filter((u) => u.role !== 'guest' && u.role !== 'bot').map((u) => u.id));
     for (const uid of invite.directWith ?? []) {
-      if (staff.has(uid)) try { this.messaging.ensureDirect(userId, uid); } catch { /* not possible now */ }
+      if (!staff.has(uid)) continue;
+      try {
+        const id = this.messaging.ensureDirect(userId, uid);
+        this.messaging.ensureMember(id, userId); // back in, when an earlier access to it had ended
+        this.grant(userId, id, 'direct', invite.id, invite.createdBy, until);
+      } catch { /* not possible now */ }
     }
+    this.syncAccess(userId);
     // the badge people see beside the guest's name: GUEST or CLIENT, and their company
     if (invite.kind || invite.company) this.store.setGuestDetails(userId, invite.kind === 'client' ? 'client' : 'guest', invite.company ?? null);
     this.store.audit(null, 'guest.joined', userId, { invite: invite.hint, until });
@@ -149,19 +366,17 @@ export class Guests {
     return all.filter((u) => ids.has(u.id));
   }
 
-  /** End access for guests whose time is up. */
+  /** Called on the hub's timer (every few seconds): each access whose time is up ends now, whether or not the guest is signed in. */
   tick(now = Date.now()): void {
-    const due = this.db.prepare('SELECT user_id FROM guest_access WHERE until IS NOT NULL AND until < ?').all(now) as Array<{ user_id: string }>;
-    for (const g of due) {
-      this.db.prepare('UPDATE guest_access SET until = NULL WHERE user_id = ?').run(g.user_id);
-      this.end(g.user_id, null, 'guest.expired');
-    }
+    const due = this.db.prepare('SELECT * FROM guest_grants WHERE ended_at IS NULL AND until IS NOT NULL AND until < ? ORDER BY user_id').all(now) as unknown as GrantRow[];
+    const byUser = new Map<string, GrantRow[]>();
+    for (const g of due) byUser.set(g.user_id, [...(byUser.get(g.user_id) ?? []), g]);
+    for (const [userId, rows] of byUser) this.endGrants(userId, rows, null, 'expired');
   }
 
-  private end(userId: string, actor: string | null, action: string): void {
-    for (const d of this.store.devices().filter((x) => x.userId === userId && x.status === 'approved')) this.store.setDeviceStatus(d.id, 'revoked', actor);
-    this.store.audit(actor, action, userId, null);
-    this.cutOff(userId);
+  /** A device of this guest may come back in with a new invite: one signed out when their access ended (not one an administrator declined). */
+  mayReturn(userId: string): boolean {
+    return this.store.userById(userId)?.role === 'guest' && !this.store.devices().some((d) => d.userId === userId && d.status === 'approved');
   }
 
   /**
@@ -169,16 +384,13 @@ export class Guests {
    * the Space's creator and moderators may when the office allows it (Control room ▸ Policies ▸
    * Guests). One guest, for 7, 30 or 90 days; the code can be used for two weeks.
    */
-  inviteToSpace(me: PublicUser, d: Record<string, unknown>, allowed: boolean): Ops['guests.inviteToSpace']['res'] {
+  inviteToSpace(me: PublicUser, d: Record<string, unknown>): Ops['guests.inviteToSpace']['res'] {
     if (me.role === 'guest' || me.role === 'bot') throw new GuestError('Only people in the office can invite guests.');
     const convId = typeof d.convId === 'string' ? d.convId : '';
     const c = this.messaging.memberConv(convId, me.id) as { id: string; kind: string; everyone: number; archived: number };
     if (c.kind !== 'space' || c.everyone) throw new GuestError('Guests can be invited to Spaces other than Office.');
     if (c.archived) throw new GuestError('This Space is archived. Restore it before inviting anyone.');
-    const admin = me.role === 'owner' || me.role === 'admin';
-    if (!admin && !(allowed && this.messaging.moderates(convId, me))) {
-      throw new GuestError(allowed ? 'Only the person who created this Space, its moderators or an administrator can invite guests to it.' : 'Ask an administrator to invite guests: the office has turned off guest invites from Spaces.');
-    }
+    if (!this.mayInvite(me, convId)) throw new GuestError(this.refusal());
     return this.make(me, d, { spaceIds: [convId], space: convId, directWith: null });
   }
 
@@ -214,10 +426,10 @@ export class Guests {
    * chooses anyone; others (when the office allows guest invites outside the Control room) must be
    * one of the people chosen. The guest sees only those people.
    */
-  inviteDirect(me: PublicUser, d: Record<string, unknown>, allowed: boolean): Ops['guests.inviteDirect']['res'] {
+  inviteDirect(me: PublicUser, d: Record<string, unknown>): Ops['guests.inviteDirect']['res'] {
     if (me.role === 'guest' || me.role === 'bot') throw new GuestError('Only people in the office can invite guests.');
     const admin = me.role === 'owner' || me.role === 'admin';
-    if (!admin && !allowed) throw new GuestError('Ask an administrator to invite guests: the office has turned off guest invites from Spaces.');
+    if (!this.mayInvite(me, 'direct')) throw new GuestError(this.refusal());
     if (!Array.isArray(d.userIds)) throw new GuestError('Choose who the guest will talk to.');
     const staff = new Map(this.store.activeUsers().filter((u) => u.role !== 'guest' && u.role !== 'bot').map((u) => [u.id, u] as const));
     const ids = [...new Set(d.userIds.filter((x): x is string => typeof x === 'string'))];
@@ -236,26 +448,31 @@ export class Guests {
     try { return this.messaging.moderates(r.created_in_space, me); } catch { return false; }
   }
 
-  private roster(me: PublicUser, invites: InviteRow[], guestIds: string[], canInvite: boolean): GuestRoster {
-    const access = (id: string) => this.db.prepare('SELECT until, invite_id FROM guest_access WHERE user_id = ?').get(id) as { until: number | null; invite_id: string | null } | undefined;
+  /** Each guest with the access that puts them here: `pick` chooses which of their grants count (this Space's, or my one-to-ones). */
+  private roster(me: PublicUser, invites: InviteRow[], guestIds: string[], canInvite: boolean, pick: (g: GrantRow) => boolean): GuestRoster {
+    const admin = me.role === 'owner' || me.role === 'admin';
     return {
       invites: invites.filter((r) => this.open(r)).map((r) => this.view(r)),
       guests: guestIds.map((userId) => {
-        const a = access(userId);
-        const inv = a?.invite_id ? this.row(a.invite_id) : undefined;
-        return { userId, until: a?.until ?? null, invitedBy: inv?.created_by ?? null, inviteId: inv?.id ?? null, canEnd: this.mayManage(me, inv) };
+        const rows = this.live(userId).filter(pick);
+        // a guest from before invites (made one by an administrator) has no grant: an administrator ends their access
+        if (!rows.length) return { userId, until: this.until(userId), invitedBy: null, inviteId: null, canEnd: admin && !this.hadGrants(userId) };
+        const until = this.latest(rows);
+        const shown = rows.find((g) => g.until === until) ?? rows[0];
+        return { userId, until, invitedBy: shown.invited_by, inviteId: shown.invite_id, canEnd: rows.some((g) => this.mayManageGrant(me, g)) };
       }),
       canInvite,
     };
   }
 
-  /** The ops anyone in the office may call (each checks who is asking). `allowed`: the office lets Space admins invite guests. */
-  staffOp(op: string, me: PublicUser, d: Record<string, unknown>, allowed: boolean): unknown {
+  /** The ops anyone in the office may call (each checks who is asking). */
+  staffOp(op: string, me: PublicUser, d: Record<string, unknown>): unknown {
     if (me.role === 'guest' || me.role === 'bot') throw new GuestError('Only people in the office can do that.');
     const admin = me.role === 'owner' || me.role === 'admin';
     switch (op) {
-      case 'guests.inviteToSpace': return this.inviteToSpace(me, d, allowed);
-      case 'guests.inviteDirect': return this.inviteDirect(me, d, allowed);
+      case 'guests.inviteToSpace': return this.inviteToSpace(me, d);
+      case 'guests.inviteDirect': return this.inviteDirect(me, d);
+      case 'guests.can': return { direct: this.mayInvite(me, 'direct'), anySpace: this.holdsInviteRight(me) } satisfies Ops['guests.can']['res'];
 
       case 'guests.forConv': {
         const convId = typeof d.convId === 'string' ? d.convId : '';
@@ -263,16 +480,16 @@ export class Guests {
         const people = new Map(this.store.activeUsers().map((u) => [u.id, u] as const));
         const guests = this.messaging.members(convId).filter((u) => people.get(u)?.role === 'guest');
         const invites = c.kind === 'space' ? this.db.prepare('SELECT * FROM guest_invites WHERE created_in_space = ? ORDER BY created_at DESC LIMIT 100').all(convId) as unknown as InviteRow[] : [];
-        const canInvite = c.kind === 'space' && !c.everyone && !c.archived && (admin || (allowed && this.messaging.moderates(convId, me)));
-        return this.roster(me, invites, guests, canInvite) satisfies Ops['guests.forConv']['res'];
+        const canInvite = c.kind === 'space' && !c.everyone && !c.archived && this.mayInvite(me, convId);
+        return this.roster(me, invites, guests, canInvite, (g) => g.conv_id === convId) satisfies Ops['guests.forConv']['res'];
       }
 
       case 'guests.mine': {
         const invites = this.db.prepare('SELECT * FROM guest_invites WHERE created_by = ? AND direct_with IS NOT NULL ORDER BY created_at DESC LIMIT 100').all(me.id) as unknown as InviteRow[];
         const active = new Set(this.store.activeUsers().filter((u) => u.role === 'guest').map((u) => u.id));
-        const guests = (this.db.prepare(`SELECT a.user_id FROM guest_access a JOIN guest_invites i ON i.id = a.invite_id WHERE i.created_by = ? AND i.direct_with IS NOT NULL`).all(me.id) as Array<{ user_id: string }>)
+        const guests = (this.db.prepare(`SELECT DISTINCT user_id FROM guest_grants WHERE invited_by = ? AND kind = 'direct' AND ended_at IS NULL`).all(me.id) as Array<{ user_id: string }>)
           .map((r) => r.user_id).filter((u) => active.has(u));
-        return this.roster(me, invites, guests, admin || allowed) satisfies Ops['guests.mine']['res'];
+        return this.roster(me, invites, guests, this.mayInvite(me, 'direct'), (g) => g.kind === 'direct' && g.invited_by === me.id) satisfies Ops['guests.mine']['res'];
       }
 
       case 'guests.revokeInvite': {
@@ -284,11 +501,18 @@ export class Guests {
       }
 
       case 'guests.end': {
+        // one access ends, not the guest: the one to this conversation (convId), or my one-to-ones with them (direct).
+        // An app from before this sends neither: every access the caller may end, ends.
         const u = typeof d.userId === 'string' ? this.store.userById(d.userId) : null;
-        const a = u ? this.db.prepare('SELECT invite_id FROM guest_access WHERE user_id = ?').get(u.id) as { invite_id: string | null } | undefined : undefined;
-        if (!u || u.role !== 'guest' || !this.mayManage(me, a?.invite_id ? this.row(a.invite_id) : undefined)) throw new GuestError('Guest not found.');
-        this.db.prepare('UPDATE guest_access SET until = NULL WHERE user_id = ?').run(u.id);
-        this.end(u.id, me.id, 'guest.ended');
+        if (!u || u.role !== 'guest') throw new GuestError('Guest not found.');
+        let rows = this.live(u.id);
+        if (typeof d.convId === 'string') rows = rows.filter((g) => g.conv_id === d.convId);
+        else if (d.direct === true) rows = rows.filter((g) => g.kind === 'direct' && (admin || g.invited_by === me.id));
+        rows = rows.filter((g) => this.mayManageGrant(me, g));
+        if (!rows.length) {
+          if (!admin || this.hadGrants(u.id)) throw new GuestError('Guest not found.');
+          this.endAll(u.id, me.id, 'ended'); // a guest with no invite behind them: all of it, by an administrator
+        } else this.endGrants(u.id, rows, me.id, 'ended');
         return { ok: true } satisfies Ops['guests.end']['res'];
       }
     }
@@ -342,17 +566,27 @@ export class Guests {
         if (!u || u.role !== 'guest') throw new GuestError('Guest not found.');
         const days = typeof d.days === 'number' && Number.isInteger(d.days) && d.days >= 1 && d.days <= 365 ? d.days : 0;
         if (!days) throw new GuestError('Extend by 1 to 365 days.');
-        const until = Math.max(Date.now(), this.until(u.id) ?? Date.now()) + days * DAY;
-        this.db.prepare('INSERT INTO guest_access (user_id, until) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET until = excluded.until').run(u.id, until);
+        // every access they hold now runs that much longer; one that has ended is not brought back
+        const now = Date.now();
+        const rows = this.live(u.id);
+        if (!rows.length && this.hadGrants(u.id)) throw new GuestError('This guest’s access has ended. Send them a new invite.');
+        if (!rows.length) for (const c of this.convsOf(u.id)) this.grant(u.id, c.id, c.kind, null, me.id, Math.max(now, this.until(u.id) ?? now) + days * DAY);
+        for (const g of rows) if (g.until !== null) this.db.prepare('UPDATE guest_grants SET until = ? WHERE id = ?').run(Math.max(now, g.until) + days * DAY, g.id);
+        this.syncAccess(u.id);
+        let until = this.until(u.id);
+        if (!this.live(u.id).length) {
+          // in no conversation at all: the date is kept for when they are put in one
+          until = Math.max(now, until ?? now) + days * DAY;
+          this.db.prepare('INSERT INTO guest_access (user_id, until) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET until = excluded.until').run(u.id, until);
+        }
         this.store.audit(me.id, 'guest.extended', u.id, { days });
-        return { until };
+        return { until: until ?? now + days * DAY };
       }
 
       case 'admin.guests.end': {
         const u = typeof d.userId === 'string' ? this.store.userById(d.userId) : null;
         if (!u || u.role !== 'guest') throw new GuestError('Guest not found.');
-        this.db.prepare('UPDATE guest_access SET until = NULL WHERE user_id = ?').run(u.id);
-        this.end(u.id, me.id, 'guest.ended');
+        this.endAll(u.id, me.id, 'ended'); // from the Control room: all of the guest's access
         return { ok: true };
       }
     }

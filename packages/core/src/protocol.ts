@@ -73,6 +73,8 @@ export interface PublicUser {
   guestKind?: GuestKind | null;
   /** A guest's company, from their invite. */
   company?: string | null;
+  /** An administrator ticked "May invite guests" for this person (management, a lead, a project engineer). Missing when not. */
+  guestInviter?: boolean;
 }
 
 /** How a person from outside is badged: GUEST or CLIENT. */
@@ -455,7 +457,7 @@ export interface Message {
   /** A side-track reply also shown in the conversation: the message it answers. */
   inReplyTo?: { messageId: string; authorId: string } | null;
   /** A notice rather than something someone wrote: people joining, leaving, a rename. */
-  system?: { kind: 'joined' | 'left' | 'added' | 'removed' | 'renamed' | 'away' | 'promoted' | 'demoted' | 'owner' | 'archived' | 'restored' | 'opened' | 'closed' | 'described' | 'deleted' | 'undeleted'; users: string[]; name?: string; until?: number } | null;
+  system?: { kind: 'joined' | 'left' | 'added' | 'removed' | 'renamed' | 'away' | 'promoted' | 'demoted' | 'owner' | 'archived' | 'restored' | 'opened' | 'closed' | 'described' | 'deleted' | 'undeleted'; users: string[]; name?: string; until?: number; /** with 'removed': a guest's access to the conversation ended (by a person) or ran out; `name` is the guest's name */ why?: 'guestEnded' | 'guestExpired' } | null;
   poll: PollView | null;
   form: FormView | null;
   /** An integration's interactive card (a step of a flow, Pick up where you left off…). */
@@ -1007,8 +1009,12 @@ export interface Ops extends FlowOps, BotOps, MessageKindOps, NibOps {
   'guests.mine': { req: void; res: GuestRoster };
   /** Withdraw an invite: its maker, the Space's owner or admins, or an administrator. */
   'guests.revokeInvite': { req: { id: string }; res: { ok: true } };
+  /** What I may do about guests: invite one to a one-to-one; invite one to any Space I am in (not only those I own or run). */
+  'guests.can': { req: void; res: { direct: boolean; anySpace: boolean } };
+  /** Tick or clear "May invite guests" for someone from the office (administrators). */
+  'admin.setGuestInviter': { req: { userId: string; on: boolean }; res: PublicUser };
   /** End a guest's access now: whoever invited them, the owner or admins of the Space they were invited to, or an administrator. */
-  'guests.end': { req: { userId: string }; res: { ok: true } };
+  'guests.end': { req: { userId: string; /** end their access to this conversation only */ convId?: string; /** end the one-to-ones I invited them to */ direct?: boolean }; res: { ok: true } };
   'admin.guests.list': { req: void; res: Array<{ user: PublicUser; until: number | null }> };
   'admin.guests.extend': { req: { userId: string; days: number }; res: { until: number } };
   'admin.guests.end': { req: { userId: string }; res: { ok: true } };

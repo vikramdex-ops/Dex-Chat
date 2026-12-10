@@ -29,10 +29,10 @@ test('an invite to a deleted Space is refused and ended; restoring the Space doe
   await until(ana, (s) => s.kind === 'rejected');
   assert.equal(hub.store.activeUsers().some((u) => u.role === 'guest'), false);
 
-  // an invite not made from the Space (an administrator's) is refused while its only Space is deleted
+  // an invite not made from the Space (an administrator's) ends with its only Space too
   await owner.request('conv.delete', { convId: other.id });
   const gone = hub.guests.check(two.code);
-  assert.match('error' in gone ? gone.error : '', /group that has been deleted/);
+  assert.match('error' in gone ? gone.error : '', /withdrawn/);
 
   await priya.request('conv.restore', { convId: sp.id });
   const back = hub.guests.check(inv.code);
