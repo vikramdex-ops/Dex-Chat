@@ -1,0 +1,44 @@
+/* The app's one tooltip (tooltip.ts): a small ink tag, the brand ink on light and a raised layer on dark,
+   so it reads as a note about a control and never as a menu. Fixed and above everything (dialogs, menus,
+   the lightbox, the scanner), so nothing clips it; it takes no part in layout and no pointer. */
+.dex-tip {
+  --tip-bg: #132b2e;
+  --tip-text: #f6fafa;
+  --tip-stroke: transparent;
+  --tip-cap: rgba(246, 250, 250, .16);
+  position: fixed; left: 0; top: 0; z-index: 1000;
+  display: grid; gap: 2px;
+  width: max-content; max-width: min(280px, calc(100vw - 16px));
+  padding: 5px 9px;
+  border: 1px solid var(--tip-stroke); border-radius: 6px;
+  background: var(--tip-bg); color: var(--tip-text);
+  box-shadow: 0 4px 14px rgba(8, 20, 22, .2), 0 1px 2px rgba(8, 20, 22, .16);
+  font: 500 12px/1.4 var(--font-body); letter-spacing: .005em; text-align: left;
+  pointer-events: none; user-select: none;
+  visibility: hidden; opacity: 0;
+}
+:root[data-theme='dark'] .dex-tip {
+  --tip-bg: #2a4144;
+  --tip-text: #e8f2f3;
+  --tip-stroke: rgba(232, 242, 243, .16);
+  --tip-cap: rgba(232, 242, 243, .14);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .45), 0 1px 2px rgba(0, 0, 0, .3);
+}
+.dex-tip.on { visibility: visible; opacity: 1; }
+.dex-tip-row { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.dex-tip-text { min-width: 0; white-space: pre-line; overflow-wrap: anywhere; }
+.dex-tip-keys { display: inline-flex; gap: 3px; flex: none; margin-left: auto; }
+.dex-tip kbd { padding: 0 5px; border-radius: 4px; background: var(--tip-cap); font: 500 10.5px/1.6 var(--font-mono); }
+.dex-tip-more { font-weight: 400; opacity: .78; overflow-wrap: anywhere; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .dex-tip.on:not(.instant) { animation: dex-tip-in 120ms var(--ease); }
+  .dex-tip.on:not(.instant)[data-side='bottom'] { animation-name: dex-tip-in-down; }
+}
+@keyframes dex-tip-in { from { opacity: 0; transform: translateY(3px); } }
+@keyframes dex-tip-in-down { from { opacity: 0; transform: translateY(-3px); } }
+
+@media (forced-colors: active) {
+  .dex-tip { background: Canvas; color: CanvasText; border-color: CanvasText; box-shadow: none; }
+  .dex-tip kbd { background: none; border: 1px solid CanvasText; }
+}

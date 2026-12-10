@@ -21,7 +21,7 @@
 .nb-sec-label { margin-bottom: 10px; }
 
 /* the In force shelf: pinned sheet stacks */
-.nb-shelf { display: flex; gap: 22px; overflow-x: auto; padding: 10px 6px 16px; scroll-snap-type: x proximity; scrollbar-width: thin; }
+.nb-shelf { display: flex; gap: 22px; overflow-x: auto; padding: 10px 6px 16px; scroll-snap-type: x proximity; }
 .nb-stack-wrap { flex: none; scroll-snap-align: start; }
 .nb-stack { position: relative; display: block; width: 214px; height: 150px; padding: 0; border: 0; background: none; text-align: left; cursor: pointer; color: var(--text); }
 .nb-stack-sheet, .nb-stack-top { position: absolute; inset: 0; border: 1px solid var(--stroke-strong); border-radius: 3px; background: var(--layer-solid); }

@@ -27,7 +27,7 @@
 .pdfv-zoom-menu { min-width: 190px; }
 
 .pdfv-body { position: relative; display: flex; min-height: 0; min-width: 0; }
-.pdfv-stage { position: relative; flex: 1; min-width: 0; overflow: auto; outline: none; touch-action: pan-x pan-y; overscroll-behavior: contain; }
+.pdfv-stage { position: relative; flex: 1; min-width: 0; overflow: auto; /* the bar's room is kept: fit width does not change when the bar comes and goes */ scrollbar-gutter: stable; outline: none; touch-action: pan-x pan-y; overscroll-behavior: contain; }
 .pdfv-stage:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
 .pdfv.tool-hand .pdfv-stage { cursor: grab; }
 .pdfv.dragging .pdfv-stage { cursor: grabbing; }
@@ -35,6 +35,11 @@
 .pdfv-page { position: absolute; overflow: hidden; background: #fff; box-shadow: 0 0 0 1px var(--pdfv-paper-edge), 0 6px 20px rgba(8, 22, 24, .14); contain: strict; }
 .pdfv-layer { position: absolute; inset: 0; }
 .pdfv-layer canvas { display: block; }
+.pdfv-preview { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 0; user-select: none; pointer-events: none; }
+/* a sheet not drawn yet: a quiet mark in the middle, not a bare white page */
+.pdfv-layer:empty::after { content: ''; position: absolute; left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px; border: 2px solid rgba(19, 43, 46, .14); border-top-color: #1c7680; border-radius: 50%; animation: pdfv-spin .8s linear infinite; }
+@keyframes pdfv-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .pdfv-layer:empty::after { animation: none; } }
 .pdfv-raw { position: absolute; left: 0; top: 0; transform-origin: 0 0; z-index: 3; }
 .pdfv-hit { position: absolute; z-index: 2; border-radius: 2px; background: rgba(42, 140, 152, .28); pointer-events: none; }
 .pdfv-hit.on { background: rgba(42, 140, 152, .5); box-shadow: 0 0 0 2px #1c7680; }
@@ -48,11 +53,24 @@
 .pdfv-thumb.on .mono { color: var(--accent-ink); font-weight: 700; }
 .pdfv-thumb-img { display: block; width: 104px; overflow: hidden; background: #fff; box-shadow: 0 0 0 1px var(--pdfv-paper-edge); }
 .pdfv-thumb.on .pdfv-thumb-img { box-shadow: 0 0 0 2px var(--accent); }
-.pdfv-thumb-img img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.pdfv-thumb-img img { display: block; width: 100%; height: 100%; }
 
 /* find */
 .pdfv-find { position: absolute; top: 12px; right: 18px; z-index: 6; display: flex; align-items: center; gap: 4px; padding: 6px 6px 6px 10px; border: 1px solid var(--stroke-strong); border-radius: 8px; background: var(--layer-solid); box-shadow: 0 10px 28px rgba(8, 22, 24, .2); color: var(--text-2); }
 .pdfv-find .input { width: 220px; height: 28px; }
+.pdfv-kind { display: inline-flex; align-items: center; gap: 4px; margin-left: 8px; padding: 1px 6px; border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); border-radius: 3px; background: var(--accent-soft); color: var(--accent-ink); font: inherit; letter-spacing: inherit; text-transform: inherit; vertical-align: 1px; }
+button.pdfv-kind { cursor: pointer; }
+button.pdfv-kind:hover { border-color: var(--accent); }
+.pdfv-kind.scan { border-color: var(--stroke-strong); background: var(--subtle); color: var(--text-2); }
+.pdfv-find-none { padding: 0 8px 0 2px; font-size: 12.5px; color: var(--text-2); }
+.pdfv-count.none { color: var(--danger); }
+.pdfv-count-word { margin-left: 8px; color: var(--text-3); font-size: 11px; white-space: nowrap; }
+.pdfv-count-page { padding: 1px 6px; border-radius: 3px; background: var(--accent-soft); color: var(--accent-ink); font-size: 11px; white-space: nowrap; }
+.pdfv-thumb-img { position: relative; }
+.pdfv-thumb-hits { position: absolute; left: 0; right: 0; bottom: 0; display: flex; align-items: center; justify-content: center; gap: 3px; padding: 1px 0; background: rgba(28, 118, 128, .92); color: #fff; font-size: 9.5px; font-weight: 600; line-height: 13px; letter-spacing: 0; }
+.pdfv-hit.on { animation: pdfv-found .45s ease-out; }
+@keyframes pdfv-found { from { box-shadow: 0 0 0 10px rgba(28, 118, 128, 0); background: rgba(42, 140, 152, .85); } }
+@media (prefers-reduced-motion: reduce) { .pdfv-hit.on { animation: none; } }
 .pdfv-count { min-width: 76px; font-size: 11px; text-align: right; color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .pdfv-find .icon-btn { color: var(--text-2); border-radius: 4px; }
 

@@ -164,7 +164,7 @@ test('a person turns the link off: nothing goes to One; what is already in One s
     assert.deepEqual([t.linked, t.on, t.error, t.entries.map((e) => [e.task, e.job, e.fromConnect])], [true, true, null, [['GA review', 'P-12', false]]]);
 
     const off = await priya.request('nib.one.link', { on: false });
-    assert.deepEqual(off.one, { linked: true, on: false });
+    assert.deepEqual(off.one, { linked: true, on: false, bridge: false, mine: false });
     const m = await priya.request('nib.start', { givers: [me(ravi)], items: [{ giverId: me(ravi), project: 'P-12', activity: 'Spools' }] });
     const w = await priya.request('nib.wrap', { items: [{ id: m.items[0].id, status: 'done' }] });
     assert.equal(w.items[0].one, undefined);

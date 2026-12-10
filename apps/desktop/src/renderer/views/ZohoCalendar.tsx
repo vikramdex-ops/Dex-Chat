@@ -6,7 +6,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { PublicUser, Session } from '@dex/core';
 import { ZOHO_DCS } from '@dex/core/zoho';
 import type { ZohoAdminView, ZohoDc, ZohoStatus } from '@dex/core/zoho';
-import { Avatar, Icon, Toggle, relativeTime, useToast } from '../ui.tsx';
+import { Avatar, Icon, Toggle, relativeTime, useToast, confirmAction } from '../ui.tsx';
 import './zoho.css';
 
 /** One person's Zoho status, kept fresh by the hub's zoho.status event. */
@@ -120,7 +120,7 @@ export function ZohoCalendarSettings({ session, live }: { session: Session; live
         <div className="txt">
           <div className="faint">Meetings you organise or said Going to are copied, with their meeting link but never the passcode. Change them here: an edit made in Zoho is put back. Zoho events are read every ten minutes and shown only to you; colleagues see only that you are busy.</div>
         </div>
-        <button className="btn ghost danger" disabled={!live || working} onClick={() => { if (confirm('Disconnect Zoho Calendar? Copies of your upcoming meetings are removed from Zoho, and Zoho events stop showing here.')) void act(() => window.dex.request('zoho.disconnect'), 'Zoho Calendar disconnected'); }}>Disconnect</button>
+        <button className="btn ghost danger" disabled={!live || working} onClick={() => { void confirmAction({ title: 'Disconnect Zoho Calendar?', body: 'Copies of your upcoming meetings are removed from Zoho, and Zoho events stop showing here.', confirm: 'Disconnect', danger: true }).then((ok) => { if (ok) void act(() => window.dex.request('zoho.disconnect'), 'Zoho Calendar disconnected'); }); }}>Disconnect</button>
       </div>
     </div>
   );
@@ -218,7 +218,7 @@ export function ZohoAdmin({ users, live }: { users: PublicUser[]; live: boolean 
         </div>
         <div className="row-actions">
           <button className="btn primary" disabled={!live || saving || !form.clientId.trim() || (!v.hasSecret && !form.secret.trim())}>{v.configured ? 'Save' : 'Save and invite everyone'}</button>
-          {v.hasSecret && <button type="button" className="btn ghost danger" disabled={!live || saving} onClick={() => { if (confirm('Remove the client secret? Syncing stops for everyone until a secret is saved again.')) void window.dex.request('admin.zoho.set', { clientSecret: null }).then(adopt).catch((e: Error) => toast(e.message, true)); }}>Remove secret</button>}
+          {v.hasSecret && <button type="button" className="btn ghost danger" disabled={!live || saving} onClick={() => { void confirmAction({ title: 'Remove the client secret?', body: 'Syncing stops for everyone until a secret is saved again.', confirm: 'Remove secret', danger: true }).then((ok) => { if (ok) void window.dex.request('admin.zoho.set', { clientSecret: null }).then(adopt).catch((e: Error) => toast(e.message, true)); }); }}>Remove secret</button>}
         </div>
       </form>
 

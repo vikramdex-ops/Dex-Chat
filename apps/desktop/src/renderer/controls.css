@@ -1,0 +1,28 @@
+/* Tick boxes, one-of-many dots, sliders and progress bars in the app's own ink, everywhere at once (desktop
+   and the browser app), instead of the browser's blue ones. The box is the one a chosen message already
+   shows (.selectable-msg). A screen's own size or margin for its inputs still wins. An on/off setting that
+   takes effect at once is a Toggle / ToggleRow (ui.tsx), not a tick box. */
+input[type='checkbox'], input[type='radio'] {
+  appearance: none; -webkit-appearance: none;
+  width: 16px; height: 16px; flex: none; vertical-align: -3px;
+  border: 1.5px solid var(--text-3); border-radius: 5px;
+  background: var(--layer-solid) center / 12px no-repeat;
+  cursor: pointer;
+  transition: border-color var(--fast), background-color var(--fast);
+}
+input[type='radio'] { border-radius: 50%; }
+input[type='checkbox']:hover:not(:disabled), input[type='radio']:hover:not(:disabled) { border-color: var(--accent); }
+input[type='checkbox']:checked {
+  border-color: var(--accent);
+  background-color: var(--accent);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+:root[data-theme='dark'] input[type='checkbox']:checked {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='%230b1a1c' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+input[type='radio']:checked { border-color: var(--accent); background-image: radial-gradient(circle, var(--accent) 0 4px, transparent 4.5px); background-size: 100% 100%; }
+input[type='checkbox']:disabled, input[type='radio']:disabled { opacity: .5; cursor: default; }
+input[type='range'], progress, meter { accent-color: var(--accent); }
+@media (forced-colors: active) {
+  input[type='checkbox'], input[type='radio'] { appearance: auto; -webkit-appearance: auto; }
+}

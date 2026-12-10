@@ -607,7 +607,7 @@ select.input { padding-right: 6px; }
 .prefs { display: grid; grid-template-columns: 188px minmax(0, 1fr); gap: 28px; align-items: start; }
 .prefs-index {
   position: sticky; top: 0; display: grid; gap: 10px; align-content: start;
-  max-height: calc(100vh - var(--wco-top) - 60px); overflow: auto; scrollbar-width: thin;
+  max-height: calc(100vh - var(--wco-top) - 60px); overflow: auto;
 }
 .prefs-index h1 { margin: 0; font-size: 22px; line-height: 30px; }
 .prefs-find { position: relative; }
@@ -1014,7 +1014,7 @@ select.input { appearance: auto; }
 .dock-hint:has(.sched-note) { opacity: 1; }
 /* menus and pickers float above everything, anchored to the button that opened them */
 .popover { position: fixed; z-index: 40; animation: drop 140ms var(--ease); }
-.popover.menu { position: fixed; right: auto; max-height: calc(100vh - 16px); overflow-y: auto; scrollbar-width: thin; }
+.popover.menu { position: fixed; right: auto; max-height: calc(100vh - 16px); overflow-y: auto; }
 .popover.emoji-pop { position: fixed; top: auto; right: auto; }
 
 /* ------------------------------------------------------------------ Directory & organisation */
