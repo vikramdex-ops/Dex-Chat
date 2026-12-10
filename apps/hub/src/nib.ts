@@ -188,6 +188,9 @@ export class Nib {
     if (!has('nib_items', 'one_entry_id')) this.db.exec('ALTER TABLE nib_items ADD COLUMN one_entry_id INTEGER');
     if (!has('nib_items', 'one_task_id')) this.db.exec('ALTER TABLE nib_items ADD COLUMN one_task_id INTEGER');
     if (!has('nib_prefs', 'one_off')) this.db.exec('ALTER TABLE nib_prefs ADD COLUMN one_off INTEGER NOT NULL DEFAULT 0');
+    // requests waiting for One's word: permissions as well as leave (`what`), and a note the person cancelled meanwhile (`cancelled`)
+    if (!has('one_leave_asks', 'what')) this.db.exec(`ALTER TABLE one_leave_asks ADD COLUMN what TEXT NOT NULL DEFAULT 'leave'`);
+    if (!has('one_leave_asks', 'cancelled')) this.db.exec('ALTER TABLE one_leave_asks ADD COLUMN cancelled INTEGER NOT NULL DEFAULT 0');
     // Nib's identity is made the first time anyone uses Nib (an office that never opens the app has none)
     this.nibId = d.store.userByAccount(NIB_ACCOUNT)?.id ?? null;
     d.messaging.viewExtras.push((r) => this.view(r));
@@ -777,10 +780,13 @@ export class Nib {
     const uid = await this.oneMine(me);
     const s = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
     const dateOk = (v: unknown): v is string => typeof v === 'string' && isDate(v);
+    const what = op === 'nib.one.leave' ? 'leave' as const : 'permission' as const;
+    let sent: { id: number | null; ref: string | null; pending: boolean };
+    let body: Record<string, unknown>;
     try {
       if (op === 'nib.one.leave') {
         if (!dateOk(d.from) || !dateOk(d.to) || !s(d.type, 30)) throw new OneError('Give the kind of leave and its dates.');
-        await one.apply('leave', uid, { type: s(d.type, 30), from_date: d.from, to_date: d.to, half: s(d.half, 20), reason: s(d.reason, 500) }, this.actor(me));
+        body = { type: s(d.type, 30), from_date: d.from, to_date: d.to, half: s(d.half, 20), reason: s(d.reason, 500) };
       } else {
         if (d.kind !== 'late' && d.kind !== 'early') throw new OneError('Late arrival or early leaving.');
         if (!s(d.reason, 300)) throw new OneError('Give a reason.');
@@ -793,13 +799,22 @@ export class Nib {
         if (given !== null && !(typeof given === 'number' && Number.isInteger(given) && given >= 1 && given <= cap)) throw new OneError(`A permission covers 1 to ${cap} minutes.`);
         // One works out the minutes of a late arrival from the punch when there is one; for leaving early the person says them
         if (d.kind === 'early' && given === null) throw new OneError('Say how many minutes early you are leaving.');
-        await one.apply('permission', uid, { kind: d.kind, day, reason: s(d.reason, 300), ...(given !== null ? { minutes: given } : {}) }, this.actor(me));
+        body = { kind: d.kind, day, reason: s(d.reason, 300), ...(given !== null ? { minutes: given } : {}) };
       }
+      if (this.oneAskOut(me.id, what, body)) throw new OneError(`A ${what} request of yours for ${what === 'leave' ? 'those days' : 'that day'} is still being confirmed with Dexterity One.`);
+      sent = await this.oneAskFirst(me, uid, what, body, null);
     } catch (err) {
       if (this.oneUnlinked(me, err)) throw new OneError(Nib.NOT_LINKED);
       throw err instanceof OneError ? err : new OneError('Dexterity One could not be asked.');
     }
-    this.d.audit(me.id, op, me.id, { kind: op === 'nib.one.leave' ? d.type : d.kind });
+    this.d.audit(me.id, op, me.id, { kind: op === 'nib.one.leave' ? d.type : d.kind, ...(sent.pending ? { one: null, ref: sent.ref } : {}) });
+    if (sent.pending) {
+      // no word from One: it may hold the request all the same. Said as it is (the form shows it, and Nib keeps the line), and
+      // asked again under the same name until One says what became of it
+      const text = `Dexterity One has not answered yet. Your ${Nib.askName(what, body)} request was sent and is being confirmed: I ask again under the same name and tell you here what became of it. Do not send it again.`;
+      this.note(me.id, `one-ask-sent:${sent.ref}`, text);
+      throw new OneError(text);
+    }
     if (op === 'nib.one.leave') await this.oneSync(true);
     this.oneChanged();
     return this.oneDay(me);
@@ -839,100 +854,196 @@ export class Nib {
     if (to < d.from) throw new NibError('The last day comes after the first.');
     if (d.from < today) throw new NibError('Leave starts today or later.');
     if (this.db.prepare('SELECT 1 FROM nib_leave WHERE user_id = ? AND cancelled = 0 AND from_date <= ? AND to_date >= ?').get(me.id, to, d.from)) throw new NibError('You already have leave on those days. Cancel it first to change it.');
-    if ((this.db.prepare('SELECT body FROM one_leave_asks WHERE user_id = ?').all(me.id) as Array<{ body: string }>).some((a) => { const b = parse<{ from_date?: string; to_date?: string }>(a.body, {}); return (b.from_date ?? '') <= to && (b.to_date ?? '') >= d.from; })) throw new NibError('A leave request of yours for those days is still being confirmed with Dexterity One.');
-    let id: number | null;
     const body = {
       type: kind === 'sick' ? 'Sick' : kind === 'comp' ? 'Comp-off' : 'Casual', from_date: d.from, to_date: to,
       half: kind === 'half' ? (d.half === 'pm' ? 'Second half' : 'First half') : '', reason: line(d.reason, 500) || '',
     };
-    // a One that answers a repeated request name with the request it made (`refs`) can be asked again safely; one that does
-    // not would refuse the repeat as an overlap, so with it a late answer is handled as before (noted here)
-    const ref = one.capsKnown()?.refs ? `nib-${ulid()}` : null;
-    // written before it is sent: a hub that stops while One is thinking still asks again and reports, and a second press
-    // meanwhile finds this one and is refused above instead of becoming a second request
-    if (ref) this.db.prepare('INSERT INTO one_leave_asks (ref, user_id, body, input, actor, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(ref, me.id, JSON.stringify(body), JSON.stringify({ ...d, kind, to }), this.actor(me), this.now());
-    const settled = () => { if (ref) this.db.prepare('DELETE FROM one_leave_asks WHERE ref = ?').run(ref); };
-    // while this first call is out, `oneAsks` leaves the request alone: it is never sent a second time before the first has returned
-    if (ref) this.oneAsking.add(ref);
-    try {
-      id = await one.apply('leave', uid, body, this.actor(me), ref ?? undefined);
-      settled();
-    } catch (err) {
-      if (ref) this.oneAsking.delete(ref);
-      // no answer in time: One may hold the request all the same. Nothing is concluded: it is asked again under the same name
-      // (One answers a repeat with the request it made) until One says what became of it
-      if (err instanceof OneSilent && ref) {
-        this.d.audit(me.id, 'nib.one.leave', me.id, { from: d.from, to, kind, one: null, ref });
-        this.oneSyncAt = 0;   // the hub's minute timer asks again at its next turn, not two minutes on
-        return { leave: null, done: ['one-sent'] };
-      }
-      settled();
+    if (this.oneAskOut(me.id, 'leave', body)) throw new NibError('A leave request of yours for those days is still being confirmed with Dexterity One.');
+    let sent: { id: number | null; ref: string | null; pending: boolean };
+    try { sent = await this.oneAskFirst(me, uid, 'leave', body, { ...d, kind, to }); } catch (err) {
       if (err instanceof OneOlder) return this.leave(me, d);
       if (this.oneUnlinked(me, err)) return here('one-unlinked');
-      // One's own rule: its words, and nothing made. One not answering, or not taking the hub's token: the person is still away, so it is noted here
+      // One's own rule: its words, and nothing made. One not reached, or not taking the hub's token: the person is still away, so it is noted here
       if (err instanceof Refused && !tokenRefused(err)) throw err;
       return here('one-away');
     }
-    if (ref) this.oneAsking.delete(ref);
+    if (sent.pending) {
+      this.d.audit(me.id, 'nib.one.leave', me.id, { from: d.from, to, kind, one: null, ref: sent.ref });
+      return { leave: null, done: ['one-sent'] };
+    }
+    const id = sent.id;
     if (id) this.db.prepare('INSERT INTO one_leave_plans (one_id, user_id, plan, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(one_id) DO UPDATE SET plan = excluded.plan, user_id = excluded.user_id, created_at = excluded.created_at').run(id, me.id, this.planOf(d), this.now());
     this.d.audit(me.id, 'nib.one.leave', me.id, { from: d.from, to, kind, one: id });
     await this.oneSync(true);
     this.oneChanged();
     return { leave: null, done: ['one-asked'] };
   }
+
+  // ------------------------------------------------------------ Dexterity One: a request is never made twice
+  /** What a request is called to the person who made it: "leave on 2026-12-14", "leave 2026-12-14 to 2026-12-16", "permission (late arrival) for 2026-12-10". */
+  private static askName(what: 'leave' | 'permission', b: Record<string, unknown>): string {
+    if (what === 'permission') return `permission (${b.kind === 'early' ? 'leaving early' : 'late arrival'}) for ${String(b.day ?? '')}`;
+    return b.from_date === b.to_date ? `leave on ${String(b.from_date ?? '')}` : `leave ${String(b.from_date ?? '')} to ${String(b.to_date ?? '')}`;
+  }
+  /** A request of this person for the same days (leave) or the same day and kind (permission) is still waiting for One's word. */
+  private oneAskOut(userId: string, what: 'leave' | 'permission', body: Record<string, unknown>): boolean {
+    return (this.db.prepare('SELECT body FROM one_leave_asks WHERE user_id = ? AND what = ?').all(userId, what) as Array<{ body: string }>).some((a) => {
+      const b = parse<Record<string, unknown>>(a.body, {});
+      return what === 'permission' ? b.day === body.day && b.kind === body.kind : String(b.from_date ?? '') <= String(body.to_date) && String(b.to_date ?? '') >= String(body.from_date);
+    });
+  }
   /**
-   * Leave requests One did not answer in time: each is asked again under its own name until One says what became of it.
-   * One has it -> it goes on as any request asked from here. One refuses it by its rules -> the person is told in One's words and
-   * nothing stays noted. Still no word after ten minutes -> the person is noted away here in Connect only, and that note follows
-   * One's answer when it comes (see `oneLeaves`). Given up after a week.
+   * A leave or permission request, asked of One the first time. With a One that answers a repeated request name with the request
+   * it made (`refs`), the request gets a name and is on record before it is sent: a hub that stops while One is thinking still
+   * asks again and reports, and a second press meanwhile finds this one instead of becoming a second request. No word from One
+   * (no answer in time, or the connection lost after the request went out): `pending`, the record stays, and `oneAsks` asks again
+   * under the same name. Anything else One says is thrown, and the record is gone. `input`: what the person chose in Nib's leave
+   * form (kept for the note made when One approves); null for a request that has no note in Connect.
+   * A One without `refs` would refuse the repeat as an overlap: it is asked once and nothing is kept, as before.
+   */
+  private async oneAskFirst(me: PublicUser, uid: number, what: 'leave' | 'permission', body: Record<string, unknown>, input: NibLeaveInput | null): Promise<{ id: number | null; ref: string | null; pending: boolean }> {
+    const one = this.d.one!;
+    const ref = one.capsKnown()?.refs ? `nib-${ulid()}` : null;
+    if (!ref) return { id: await one.apply(what, uid, body, this.actor(me)), ref: null, pending: false };
+    this.db.prepare('INSERT INTO one_leave_asks (ref, user_id, body, input, actor, created_at, what) VALUES (?, ?, ?, ?, ?, ?, ?)').run(ref, me.id, JSON.stringify(body), JSON.stringify(input), this.actor(me), this.now(), what);
+    // while this first call is out, `oneAsks` leaves the request alone: it is never sent a second time before the first has returned
+    this.oneAsking.add(ref);
+    try {
+      const id = await one.apply(what, uid, body, this.actor(me), ref);
+      this.db.prepare('DELETE FROM one_leave_asks WHERE ref = ?').run(ref);
+      return { id, ref, pending: false };
+    } catch (err) {
+      if (err instanceof OneSilent) {
+        this.oneSyncAt = 0;   // the hub's minute timer asks again at its next turn, not two minutes on
+        return { id: null, ref, pending: true };
+      }
+      this.db.prepare('DELETE FROM one_leave_asks WHERE ref = ?').run(ref);
+      throw err;
+    } finally { this.oneAsking.delete(ref); }
+  }
+  /**
+   * Whether One lists this very request for the person: its number; 0 when One was read and does not list it; null when One
+   * could not be read. Asked when One refuses a repeated request name, before anything is concluded from the refusal.
+   */
+  private async oneHas(uid: number, what: 'leave' | 'permission', b: Record<string, unknown>): Promise<number | null> {
+    try {
+      const day = await this.d.one!.person(uid, this.today());
+      const hit = day.requests.find((r) => r.kind === what && r.status !== 'Rejected' && (what === 'permission'
+        ? r.from === b.day && r.what.startsWith(b.kind === 'early' ? 'Early' : 'Late')
+        : r.from === b.from_date && r.to === b.to_date));
+      return hit?.id ?? 0;
+    } catch { return null; }
+  }
+  /**
+   * The person cancelled the Connect note of a request while One had not confirmed it, and One turns out to hold the request:
+   * it is cancelled there too, as the person themselves, and they are told. One will not let it be cancelled (decided already):
+   * told plainly, the request stands in One. One away: kept, and tried again at the next read.
+   */
+  private async oneAskCancel(a: { ref: string; actor: string; created_at: number }, me: PublicUser, uid: number, id: number, name: string): Promise<void> {
+    const done = () => this.db.prepare('DELETE FROM one_leave_asks WHERE ref = ?').run(a.ref);
+    try {
+      await this.d.one!.cancelLeave(uid, id, a.actor);
+      done();
+      this.note(me.id, `one-ask-cancelled:${a.ref}`, `Dexterity One had taken your ${name} request after all. You cancelled it here meanwhile, so I have cancelled it in Dexterity One too.`);
+    } catch (err) {
+      if (err instanceof OneOlder || (err instanceof Refused && err.status === 404)) { done(); return; }   // not there any more
+      if ((err instanceof Refused && !tokenRefused(err)) || this.now() - a.created_at > 7 * 86400_000) {
+        done();
+        this.note(me.id, `one-ask-cancel-no:${a.ref}`, `Dexterity One has your ${name} request, although you cancelled it here, and I could not cancel it there${err instanceof Refused ? `: ${err.message}` : '.'} It stands in Dexterity One: cancel it there, or ask whoever approves it. If it is approved, you are marked away.`);
+        return;
+      }
+      this.db.prepare('UPDATE one_leave_asks SET one_id = ?, cancelled = 1 WHERE ref = ?').run(id, a.ref);
+    }
+    this.oneChanged();
+  }
+  /**
+   * Requests One gave no word on (leave and permissions): each is asked again under its own name until One says what became of
+   * it. One has it -> it goes on as any request asked from here. One refuses the repeat -> One is asked whether it lists the
+   * request before anything is concluded: listed, it is taken as made; an overlap or a 409 without the request listed is not a
+   * "no" to the request (the repeat may be colliding with the request itself), so the person is told to check in One and nothing
+   * noted here is taken off; only One's own rule with no such request listed is told as a refusal. A leave asked in Nib's leave
+   * form and still without word after ten minutes -> the person is noted away here in Connect only, and that note follows One's
+   * answer when it comes (see `oneLeaves`); cancelled by the person meanwhile -> cancelled in One too once One answers. Given up
+   * after a week, with a word.
    */
   private oneAsking = new Set<string>();
   private async oneAsks(): Promise<void> {
     const one = this.d.one!;
-    for (const a of this.db.prepare('SELECT ref, user_id, body, input, actor, created_at, leave_id FROM one_leave_asks WHERE one_id IS NULL ORDER BY created_at').all() as Array<{ ref: string; user_id: string; body: string; input: string; actor: string; created_at: number; leave_id: string | null }>) {
+    type Row = { ref: string; user_id: string; body: string; input: string; actor: string; created_at: number; one_id: number | null; leave_id: string | null; what: string; cancelled: number };
+    // cancelled here, known to One, and One could not be asked to cancel it yet
+    for (const a of this.db.prepare('SELECT * FROM one_leave_asks WHERE one_id IS NOT NULL AND cancelled = 1 ORDER BY created_at').all() as unknown as Row[]) {
+      const me = this.d.store.userById(a.user_id);
+      const uid = me ? this.oneId(me) : null;
+      if (!me || !uid) { this.db.prepare('DELETE FROM one_leave_asks WHERE ref = ?').run(a.ref); continue; }
+      await this.oneAskCancel(a, me, uid, a.one_id!, Nib.askName('leave', parse<Record<string, unknown>>(a.body, {})));
+    }
+    for (const a of this.db.prepare('SELECT * FROM one_leave_asks WHERE one_id IS NULL ORDER BY created_at').all() as unknown as Row[]) {
       if (this.oneAsking.has(a.ref)) continue;
       const done = () => this.db.prepare('DELETE FROM one_leave_asks WHERE ref = ?').run(a.ref);
       const me = this.d.store.userById(a.user_id);
-      const uid = me ? this.oneId(me) : null;
-      const b = parse<{ from_date: string; to_date: string }>(a.body, { from_date: '', to_date: '' });
-      const days = b.from_date === b.to_date ? `on ${b.from_date}` : `${b.from_date} to ${b.to_date}`;
+      if (!me) { done(); continue; }
+      const uid = this.oneId(me);
+      const what = a.what === 'permission' ? 'permission' as const : 'leave' as const;
+      const b = parse<Record<string, unknown>>(a.body, {});
+      const name = Nib.askName(what, b);
+      // what the person chose in Nib's leave form; null for a request that never has a note in Connect (a permission, a leave asked on One's own form)
+      const input = parse<NibLeaveInput | null>(a.input, null);
       const note = a.leave_id ? this.leaveById(a.leave_id) : undefined;
-      // never dropped without a word: the person is told where the request stands (their own cancelling of the note needs none)
-      const stop = (why: string) => { done(); if (me) this.note(me.id, `one-ask-end:${a.ref}`, `Your leave ${days} was sent to Dexterity One, which never confirmed it. ${why} ${note && !note.cancelled ? 'You stay noted away here in Connect only. ' : 'Nothing is noted here. '}Look in Dexterity One to see whether it has the request.`); };
-      if (!me || (a.leave_id && (!note || note.cancelled))) { done(); continue; }
+      const noted = !!note && !note.cancelled;
+      // the note made here meanwhile was cancelled: by the person (recorded by `leaveCancelAsk`), or any other way. The request
+      // itself may still be in One, so it is not forgotten: asked on, and cancelled there when One turns out to hold it
+      const cancelled = !!a.cancelled || (!!a.leave_id && !noted);
+      // never dropped without a word: the person is told where the request stands
+      const stop = (why: string) => { done(); this.note(me.id, `one-ask-end:${a.ref}`, `Your ${name} was sent to Dexterity One, which never confirmed it. ${why} ${noted ? 'You stay noted away here in Connect only. ' : 'Nothing is noted here. '}Look in Dexterity One to see whether it has the request.`); };
       if (!uid) { stop('Your link to Dexterity One has ended since, so I cannot ask again.'); continue; }
-      if (b.to_date < this.today()) { stop('The days have passed, so I have stopped asking.'); continue; }
-      const input = parse<NibLeaveInput>(a.input, null as unknown as NibLeaveInput);
-      const here = () => { try { return this.leave(me, input).leave.id; } catch (err) { this.d.log('warn', 'one ask not noted', { userId: me.id, error: (err as Error).message }); return null; } };
-      try {
-        const id = await one.apply('leave', uid, parse<Record<string, unknown>>(a.body, {}), a.actor, a.ref);
-        if (!id) continue;
-        this.db.prepare('INSERT INTO one_leave_plans (one_id, user_id, plan, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(one_id) DO UPDATE SET plan = excluded.plan, user_id = excluded.user_id, created_at = excluded.created_at').run(id, me.id, this.planOf(input), this.now());
-        if (note) this.db.prepare('UPDATE one_leave_asks SET one_id = ? WHERE ref = ?').run(id, a.ref);
-        else { done(); this.note(me.id, `one-ask:${a.ref}`, `Dexterity One has your leave request ${days}. You are marked away when it is approved.`); }
+      if (input && String(b.to_date ?? '') < this.today()) { stop('The days have passed, so I have stopped asking.'); continue; }
+      const here = () => { try { return this.leave(me, input!).leave.id; } catch (err) { this.d.log('warn', 'one ask not noted', { userId: me.id, error: (err as Error).message }); return null; } };
+      /** One holds the request, under this number. */
+      const got = async (id: number) => {
+        if (cancelled) { await this.oneAskCancel(a, me, uid, id, name); return; }
+        if (input) this.db.prepare('INSERT INTO one_leave_plans (one_id, user_id, plan, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(one_id) DO UPDATE SET plan = excluded.plan, user_id = excluded.user_id, created_at = excluded.created_at').run(id, me.id, this.planOf(input), this.now());
+        if (noted) this.db.prepare('UPDATE one_leave_asks SET one_id = ? WHERE ref = ?').run(id, a.ref);
+        else { done(); this.note(me.id, `one-ask:${a.ref}`, `Dexterity One has your ${name} request. ${what === 'leave' ? 'You are marked away when it is approved.' : 'It waits for approval there.'}`); }
         this.oneChanged();
+      };
+      try {
+        const id = await one.apply(what, uid, b, a.actor, a.ref);
+        if (id) await got(id);
       } catch (err) {
         if (err instanceof OneOlder) {
-          const made = note ? note.id : here();
+          const made = noted ? note!.id : input && !cancelled ? here() : null;
           done();
-          this.note(me.id, `one-ask-end:${a.ref}`, `Your leave ${days} was sent to Dexterity One, which never confirmed it, and the Dexterity One now answering is older than the bridge. ${made ? 'You are noted away here in Connect only. ' : 'I could not note it here either. '}Apply for it in Dexterity One.`);
+          this.note(me.id, `one-ask-end:${a.ref}`, `Your ${name} was sent to Dexterity One, which never confirmed it, and the Dexterity One now answering is older than the bridge. ${made ? 'You are noted away here in Connect only. ' : input && !cancelled ? 'I could not note it here either. ' : 'Nothing is noted here. '}Apply for it in Dexterity One.`);
           continue;
         }
         // One not taking the hub's token is the link's trouble, not this request's: it waits, and nothing of it is shown to the person
         if (err instanceof Refused && !tokenRefused(err) && !this.oneUnlinked(me, err)) {
-          // One's own rule: nothing is made of it, so a note made here meanwhile comes off too
-          if (note) this.cancelLeave(note, me, null);
-          done();
-          this.note(me.id, `one-ask-no:${a.ref}`, `Your leave ${days} was not taken by Dexterity One: ${err.message}${note ? ' The note I made here in Connect is taken off.' : ''}`);
-          this.pushMe([me.id]);
-          continue;
+          // this was a repeat: One may be refusing it because of the very request it made the first time. One is asked what it lists
+          const has = await this.oneHas(uid, what, b);
+          if (has) { await got(has); continue; }
+          const clash = err.status === 409 || /already|overlap/i.test(err.said ?? '');
+          if (clash && has === 0) {
+            done();
+            this.note(me.id, `one-ask-end:${a.ref}`, `When I asked Dexterity One again about your ${name}, it answered: ${err.message} It does not list the request under your name, so I cannot tell what became of it. ${noted ? 'You stay noted away here in Connect only. ' : 'Nothing is noted here. '}Check in Dexterity One.`);
+            this.pushMe([me.id]);
+            continue;
+          }
+          if (!clash) {
+            // One's own rule, and no such request in One: nothing is made of it, so a note made here meanwhile comes off too
+            if (noted) this.cancelLeave(note!, me, null);
+            done();
+            if (!cancelled) this.note(me.id, `one-ask-no:${a.ref}`, `Your ${name} was not taken by Dexterity One: ${err.message}${noted ? ' The note I made here in Connect is taken off.' : ''}`);
+            this.pushMe([me.id]);
+            continue;
+          }
+          // a clash, and One could not be read: unresolved, it waits like any request without word
         }
         if (this.now() - a.created_at > 7 * 86400_000) { stop('A week has passed, so I have stopped asking.'); continue; }
-        if (!note && this.now() - a.created_at > 600_000) {
+        if (input && !cancelled && !a.leave_id && this.now() - a.created_at > 600_000) {
           const leaveId = here();
           if (!leaveId) { stop('I could not note you away here either.'); continue; }
           this.db.prepare('UPDATE one_leave_asks SET leave_id = ? WHERE ref = ?').run(leaveId, a.ref);
-          this.note(me.id, `one-ask-here:${a.ref}`, `Dexterity One has still not confirmed your leave ${days}, so I noted you away here in Connect only. I keep asking; this note follows One’s answer.`);
+          this.note(me.id, `one-ask-here:${a.ref}`, `Dexterity One has still not confirmed your ${name}, so I noted you away here in Connect only. I keep asking; this note follows One’s answer.`);
           this.pushMe([me.id]);
         }
       }
@@ -945,13 +1056,22 @@ export class Nib {
     if (!r || r.user_id !== me.id || r.cancelled) throw new NibError('That leave was not found.');
     const link = this.db.prepare('SELECT one_id FROM one_leaves WHERE leave_id = ?').get(r.id) as { one_id: number } | undefined;
     const uid = this.oneId(me);
-    if (link && uid) {
-      try { await this.d.one!.cancelLeave(uid, link.one_id, this.actor(me)); } catch (err) {
+    // a note made here while One had not confirmed the request: One's number for it, once One has answered
+    const ask = this.db.prepare('SELECT ref, one_id, body FROM one_leave_asks WHERE leave_id = ? AND user_id = ?').get(r.id, me.id) as { ref: string; one_id: number | null; body: string } | undefined;
+    const oneNo = link?.one_id ?? ask?.one_id ?? null;
+    if (oneNo && uid) {
+      try { await this.d.one!.cancelLeave(uid, oneNo, this.actor(me)); } catch (err) {
         // already gone in One (or a One put back to before the bridge): the note goes too. Anything else: One still has the leave, so the note stays
         if (!(err instanceof OneOlder) && !(err instanceof Refused && err.status === 404)) throw err instanceof OneError ? err : new OneError('Dexterity One could not be asked.');
       }
     }
     if (link) this.db.prepare('DELETE FROM one_leaves WHERE leave_id = ?').run(r.id);
+    if (ask?.one_id) this.db.prepare('DELETE FROM one_leave_asks WHERE ref = ?').run(ask.ref);
+    else if (ask) {
+      // One has not said whether it took the request: the cancellation is kept with it, and done in One when One answers (`oneAsks`)
+      this.db.prepare('UPDATE one_leave_asks SET cancelled = 1 WHERE ref = ?').run(ask.ref);
+      this.note(me.id, `one-ask-cancel:${ask.ref}`, `Your ${Nib.askName('leave', parse<Record<string, unknown>>(ask.body, {}))} is cancelled here in Connect. Dexterity One has still not said whether it took the request: I keep asking, and if it did, I cancel it there too and tell you.`);
+    }
     this.cancelLeave(r, me, me.id);
     this.pushMe([me.id]);   // as every day-sheet change does: the person's other devices follow
     return this.me(me);
@@ -1068,8 +1188,18 @@ export class Nib {
         for (const p of office.people) { const u = users.get(p.uid)?.user; if (u) people.set(u.id, p); }
         this.oneOffice = { date: office.date, at: office.at, people };
         this.oneOfficeError = null;
+        if (this.oneState('token-told')) this.setOneState('token-told', null);   // One takes the token again: a later refusal is news
       } catch (err) {
         this.oneOfficeError = err instanceof OneError ? err.message : 'Dexterity One could not be read.';
+        // One refuses the hub's token (really refuses it: an older One is told apart in `caps`): nothing of the bridge works
+        // until an administrator pastes new settings, so they are told, once per refusal, not every two minutes
+        if (tokenRefused(err) && !this.oneState('token-told')) {
+          const at = this.now();
+          this.setOneState('token-told', String(at));
+          this.d.log('warn', 'one: token refused');
+          for (const a of this.d.store.activeUsers()) if (a.role === 'owner' || a.role === 'admin') this.note(a.id, `one-token:${at}`, 'Dexterity One no longer takes this office’s token, so nothing is read from it or sent to it: leave, attendance, tasks and day sheets wait. Make a new token in Dexterity One (Settings ▸ Integrations ▸ Dexterity Connect) and paste its settings in the Control room (Dexterity One). I say this once.');
+          this.d.oneAdminChanged?.();
+        }
         if (!(err instanceof OneError)) this.d.log('error', 'one sync failed', { error: (err as Error).message });
       }
     })();
@@ -1159,7 +1289,7 @@ export class Nib {
     }
     // a note made here while One had not confirmed the request, now that One has it: rejected or taken off in One -> the note
     // comes off; approved for other days -> the note gives way to One's days (made below from what the person chose)
-    for (const a of this.db.prepare('SELECT ref, user_id, one_id, leave_id FROM one_leave_asks WHERE one_id IS NOT NULL').all() as Array<{ ref: string; user_id: string; one_id: number; leave_id: string }>) {
+    for (const a of this.db.prepare('SELECT ref, user_id, one_id, leave_id FROM one_leave_asks WHERE one_id IS NOT NULL AND cancelled = 0').all() as Array<{ ref: string; user_id: string; one_id: number; leave_id: string }>) {
       const l = feed.get(a.one_id);
       const note = this.leaveById(a.leave_id);
       const owner = this.d.store.userById(a.user_id);

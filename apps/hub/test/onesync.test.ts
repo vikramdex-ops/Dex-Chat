@@ -40,6 +40,8 @@ async function fakeOne() {
   const people: Record<string, Record<string, unknown>> = {};
   // `old`: a One from before the bridge. `office`: a broken office answer. `id`: One's own name for itself
   const state = { status: 200, calls: [] as string[], bodies: [] as Array<{ path: string; body: Record<string, unknown> }>, old: false, id: 'a1b2c3d4e5f60718', punched: true, swallow: false, applyNo: '', slow: 0, norefs: false, bare: false, notLinked: 0,
+    // `drop`: a request is made and the connection is cut before the answer. `refTaken`: a repeated request name is answered 409
+    drop: false, refTaken: false,
     office: null as null | 'noleaves' | 'wrongday' | 'badrow' | 'empty' | 'nopeople' | 'badgone' | 'otherone' | 'nogone' };
   let next = 100;
   const lead = (email: string) => email === EMAIL.ravi;
@@ -118,6 +120,7 @@ async function fakeOne() {
       }
       if (p === 'leave/apply') {
         const ref = String(body.ref ?? '');
+        if (ref && state.refTaken) return send(409, { error: 'that request name was used by someone else' });
         if (ref && refs.has(ref)) return send(200, { id: refs.get(ref) });
         if (state.applyNo) return send(400, { error: state.applyNo });
         if (body.type === 'Sick' && !body.reason) return send(400, { error: 'a reason is required for sick leave' });
@@ -125,17 +128,24 @@ async function fakeOne() {
         const l: Leave = { id: next++, email, type: String(body.type), from_date: String(body.from_date), to_date: String(body.to_date), half: String(body.half ?? ''), status: 'Pending', reason: String(body.reason ?? '') };
         leaves.push(l);
         if (ref) refs.set(ref, l.id);
+        if (state.drop) { req.socket.destroy(); return; }   // made, and the connection is lost before the answer
         if (state.swallow) return;   // made, and the answer never comes
         if (state.slow) { setTimeout(() => send(200, { id: l.id }), state.slow); return; }
         return send(200, { id: l.id });
       }
       if (p === 'permission/apply') {
+        // as One does with `refs`: a repeated request name is answered with the request it made
+        const ref = String(body.ref ?? '');
+        if (ref && refs.has(ref)) return send(200, { id: refs.get(ref) });
+        if (state.applyNo) return send(400, { error: state.applyNo });
         if (perms.some((x) => x.email === email && x.day === body.day && x.kind === body.kind && x.status !== 'Rejected')) return send(400, { error: 'you already asked for this' });
         // as One does: a late arrival's minutes come from the punch when there is one, otherwise from what was sent; 1 to 60 or refused
         const mins = body.kind === 'late' && state.punched ? 18 : Number(body.minutes ?? 0);
         if (!(mins >= 1 && mins <= 60)) return send(400, { error: 'a permission covers 1 to 60 minutes' + (mins > 60 ? ': this day is counted as loss of pay' : '') });
         const x: Perm = { id: next++, email, day: String(body.day), kind: String(body.kind), minutes: mins, status: 'Pending' };
         perms.push(x);
+        if (ref) refs.set(ref, x.id);
+        if (state.swallow) return;   // made, and the answer never comes
         return send(200, { id: x.id, left: 2 });
       }
       if (p === 'leave/cancel') {
@@ -1237,4 +1247,197 @@ test('the office is read while a leave request is still out: it is not sent a se
     assert.equal((hub.store.db.prepare('SELECT count(*) AS n FROM one_leave_asks').get() as { n: number }).n, 0);
     assert.equal(lines(me(priya)).length, before, 'her answer is the form itself: no stray line from Nib');
   } finally { one.close(); }
+});
+
+// ------------------------------------------------------------ requests are never made twice (B1-B5)
+const askRows = (hub: { store: { db: { prepare(q: string): { all(): unknown[] } } } }) => (hub.store.db.prepare('SELECT what, one_id, leave_id, cancelled FROM one_leave_asks ORDER BY created_at').all() as Array<{ what: string; one_id: number | null; leave_id: string | null; cancelled: number }>).map((r) => ({ ...r }));
+
+test('a permission, or a leave asked on One’s own form, that One takes but answers too late: said to be pending, a second press refused, asked again under the same name, never two in One', async () => {
+  const { hub, priya, one, lines } = await setup();
+  try {
+    one.state.swallow = true;
+    await assert.rejects(priya.request('nib.one.permission', { kind: 'early', reason: 'Doctor', minutes: 30 }), /has not answered yet\. Your permission \(leaving early\) for .* was sent and is being confirmed/);
+    assert.equal(one.perms.length, 1, 'One did make the request');
+    assert.deepEqual(askRows(hub), [{ what: 'permission', one_id: null, leave_id: null, cancelled: 0 }], 'on record, under its name');
+    assert.equal(typeof one.state.bodies.findLast((b) => b.path === 'permission/apply')!.body.ref, 'string', 'the request carries a name');
+    assert.ok(lines(me(priya)).some((x) => x.startsWith('one-ask-sent:')), 'and Nib keeps the word that it is pending');
+    one.state.swallow = false;
+    // the manual retry: refused here, so it cannot become a second request; another kind that day is its own request
+    await assert.rejects(priya.request('nib.one.permission', { kind: 'early', reason: 'Doctor', minutes: 30 }), /still being confirmed with Dexterity One/);
+    assert.equal(one.state.bodies.filter((b) => b.path === 'permission/apply').length, 1);
+    await hub.nib.oneSync(true);
+    assert.equal(one.perms.length, 1, 'asked again under the same name: still one permission in One');
+    const sent = one.state.bodies.filter((b) => b.path === 'permission/apply').map((b) => b.body.ref);
+    assert.equal(sent.length, 2);
+    assert.equal(sent[0], sent[1], 'the repeat goes under the same name');
+    assert.deepEqual(askRows(hub), []);
+    assert.ok(lines(me(priya)).some((x) => x.startsWith('one-ask:')), 'she is told One has it');
+    assert.equal(hub.store.db.prepare('SELECT COUNT(*) AS n FROM nib_leave').get()!.n, 0, 'a permission never makes a leave note');
+
+    // the same for a leave asked on One's own form (One's type, any dates One allows): no note in Connect, whatever the wait
+    one.state.swallow = true;
+    await assert.rejects(priya.request('nib.one.leave', { type: 'Casual', from: plus(2), to: plus(2), reason: 'Family' }), /has not answered yet\. Your leave on .* was sent and is being confirmed/);
+    assert.equal(one.leaves.length, 1);
+    assert.deepEqual(askRows(hub), [{ what: 'leave', one_id: null, leave_id: null, cancelled: 0 }]);
+    await assert.rejects(priya.request('nib.one.leave', { type: 'Casual', from: plus(2), to: plus(3) }), /still being confirmed with Dexterity One/);
+    await assert.rejects(priya.request('nib.leave', { viaOne: true, kind: 'annual', from: plus(2), to: plus(2) }), /still being confirmed with Dexterity One/);
+    one.state.swallow = false; one.state.status = 503;
+    hub.nib.setClock(Date.now() + 11 * 60_000);
+    await hub.nib.oneSync(true);
+    assert.equal(hub.store.db.prepare('SELECT COUNT(*) AS n FROM nib_leave').get()!.n, 0, 'no Connect note is made for it after ten minutes');
+    assert.equal(askRows(hub).length, 1, 'it keeps waiting');
+    one.state.status = 200;
+    hub.nib.setClock(Date.now() + 14 * 60_000);
+    await hub.nib.oneSync(true);
+    assert.equal(one.leaves.length, 1, 'still one leave in One');
+    assert.deepEqual(askRows(hub), []);
+  } finally { hub.nib.setClock(null); one.close(); }
+});
+
+test('a permission that One refuses on the repeat by its own rule is told in One’s words; a One without request names is asked once and nothing waits', async () => {
+  const { hub, priya, one, lines } = await setup();
+  try {
+    one.state.swallow = true;
+    await assert.rejects(priya.request('nib.one.permission', { kind: 'early', reason: 'Doctor', minutes: 30 }), /has not answered yet/);
+    one.state.swallow = false; one.perms.length = 0; one.refs.clear();
+    one.state.applyNo = 'no permissions left this month';
+    await hub.nib.oneSync(true);
+    assert.deepEqual(askRows(hub), []);
+    assert.ok(lines(me(priya)).some((x) => x.startsWith('one-ask-no:')), 'told it was not taken');
+    const said = hub.store.db.prepare(`SELECT m.body FROM nib_posts p JOIN messages m ON m.id = p.message_id WHERE p.kind = 'line' AND p.ref LIKE 'one-ask-no:%'`).get() as { body: string } | undefined;
+    if (said) assert.match(said.body, /permission \(leaving early\).*no permissions left this month/);
+    // an older One (no `refs`): one call, no name, nothing kept; the timeout is shown as what it is
+    one.state.applyNo = ''; one.state.norefs = true;
+    hub.nib.setClock(Date.now() + 11 * 60_000);   // what One offers is asked afresh
+    one.state.swallow = true;
+    await assert.rejects(priya.request('nib.one.permission', { kind: 'early', reason: 'Doctor', minutes: 30, day: plus(1) }), /did not answer in time/);
+    assert.deepEqual(askRows(hub), []);
+    assert.ok(!('ref' in one.state.bodies.findLast((b) => b.path === 'permission/apply')!.body), 'no request name is sent to a One that would not know it');
+  } finally { hub.nib.setClock(null); one.close(); }
+});
+
+test('the connection is lost after One took the leave request: nothing is concluded, the request is kept and asked again under the same name', async () => {
+  const { hub, priya, one, live, lines } = await setup();
+  try {
+    one.state.drop = true;
+    const r = await priya.request('nib.leave', { viaOne: true, kind: 'annual', from: plus(3), to: plus(3) });
+    assert.deepEqual([r.leave, r.done], [null, ['one-sent']], 'not "noted in Connect only": One may hold it');
+    assert.equal(one.leaves.length, 1, 'One did make the request');
+    assert.equal(live(me(priya)).length, 0);
+    assert.deepEqual(askRows(hub), [{ what: 'leave', one_id: null, leave_id: null, cancelled: 0 }]);
+    one.state.drop = false;
+    await hub.nib.oneSync(true);
+    assert.equal(one.leaves.length, 1, 'the same request, not a second one');
+    assert.deepEqual(askRows(hub), []);
+    assert.ok(lines(me(priya)).some((x) => x.startsWith('one-ask:')));
+    one.leaves[0].status = 'Approved';
+    await hub.nib.oneSync(true);
+    assert.deepEqual(live(me(priya)).map((n) => n.from_date), [plus(3)], 'one note, when One approves');
+  } finally { one.close(); }
+});
+
+test('an overlap or a 409 on asking again is not a "no": One is asked what it lists, the Connect note is never taken off for it, and she is not told "not taken"', async () => {
+  const { hub, priya, one, live, lines } = await setup();
+  try {
+    // One made the request, lost the name: the repeat collides with the request itself
+    one.state.drop = true;
+    assert.deepEqual((await priya.request('nib.leave', { viaOne: true, kind: 'annual', from: plus(3), to: plus(3) })).done, ['one-sent']);
+    one.state.drop = false; one.state.status = 503;
+    hub.nib.setClock(Date.now() + 11 * 60_000);
+    await hub.nib.oneSync(true);
+    assert.equal(live(me(priya)).length, 1, 'noted in Connect meanwhile');
+    one.state.status = 200; one.refs.clear();
+    hub.nib.setClock(Date.now() + 14 * 60_000);
+    await hub.nib.oneSync(true);
+    assert.ok(one.state.bodies.some((b) => b.path === 'person/read'), 'One was asked what it lists');
+    assert.equal(one.leaves.length, 1);
+    assert.equal(live(me(priya)).length, 1, 'the note stays');
+    assert.ok(!lines(me(priya)).some((x) => x.startsWith('one-ask-no:')), 'never told "not taken"');
+    assert.deepEqual(askRows(hub).map((a) => a.one_id), [one.leaves[0].id], 'the request One lists is the one asked for');
+    // a 409, and One lists no such request: unresolved. Told to check in One; the note made here stays
+    one.state.drop = true;
+    assert.deepEqual((await priya.request('nib.leave', { viaOne: true, kind: 'annual', from: plus(6), to: plus(6) })).done, ['one-sent']);
+    one.state.drop = false; one.state.status = 503;
+    hub.nib.setClock(Date.now() + 26 * 60_000);
+    await hub.nib.oneSync(true);
+    assert.equal(live(me(priya)).length, 2);
+    one.state.status = 200; one.state.refTaken = true;
+    one.leaves.splice(one.leaves.findIndex((l) => l.from_date === plus(6)), 1);
+    hub.nib.setClock(Date.now() + 28 * 60_000);
+    await hub.nib.oneSync(true);
+    assert.equal(live(me(priya)).length, 2, 'the Connect note is not cancelled on a 409');
+    assert.ok(!lines(me(priya)).some((x) => x.startsWith('one-ask-no:')));
+    assert.ok(lines(me(priya)).some((x) => x.startsWith('one-ask-end:')), 'told to check in Dexterity One');
+    assert.equal(askRows(hub).filter((a) => a.one_id === null).length, 0, 'and it is not asked for ever');
+  } finally { hub.nib.setClock(null); one.close(); }
+});
+
+test('the Connect-only note is cancelled while One has not answered: when One turns out to hold the request it is cancelled there too, and she is told; One refusing is said plainly', async () => {
+  const { hub, priya, one, live, lines } = await setup();
+  try {
+    one.state.drop = true;
+    assert.deepEqual((await priya.request('nib.leave', { viaOne: true, kind: 'annual', from: plus(3), to: plus(3) })).done, ['one-sent']);
+    one.state.drop = false; one.state.status = 503;
+    hub.nib.setClock(Date.now() + 11 * 60_000);
+    await hub.nib.oneSync(true);
+    assert.equal(live(me(priya)).length, 1);
+    await priya.request('nib.leave.cancel', { id: live(me(priya))[0].id });
+    assert.equal(live(me(priya)).length, 0);
+    assert.deepEqual(askRows(hub).map((a) => [a.one_id, a.cancelled]), [[null, 1]], 'the cancellation is on record with the request');
+    assert.ok(lines(me(priya)).some((x) => x.startsWith('one-ask-cancel:')), 'told that One is still to be asked');
+    one.state.status = 200;
+    hub.nib.setClock(Date.now() + 14 * 60_000);
+    await hub.nib.oneSync(true);
+    assert.equal(one.leaves.length, 0, 'One had the request: cancelled there too');
+    assert.equal(one.state.bodies.filter((b) => b.path === 'leave/cancel').length, 1);
+    assert.deepEqual(askRows(hub), []);
+    assert.ok(lines(me(priya)).some((x) => x.startsWith('one-ask-cancelled:')));
+    await hub.nib.oneSync(true);
+    assert.equal(live(me(priya)).length, 0, 'she is not marked away again');
+
+    // One decided meanwhile and will not let her cancel: said plainly
+    one.state.drop = true;
+    assert.deepEqual((await priya.request('nib.leave', { viaOne: true, kind: 'annual', from: plus(6), to: plus(6) })).done, ['one-sent']);
+    one.state.drop = false; one.state.status = 503;
+    hub.nib.setClock(Date.now() + 26 * 60_000);
+    await hub.nib.oneSync(true);
+    await priya.request('nib.leave.cancel', { id: live(me(priya))[0].id });
+    one.leaves[0].status = 'Approved';
+    one.state.status = 200;
+    hub.nib.setClock(Date.now() + 28 * 60_000);
+    await hub.nib.oneSync(true);
+    assert.equal(one.leaves.length, 1, 'One kept it');
+    assert.ok(lines(me(priya)).some((x) => x.startsWith('one-ask-cancel-no:')), 'told that it stands in One');
+    assert.deepEqual(askRows(hub), []);
+  } finally { hub.nib.setClock(null); one.close(); }
+});
+
+test('One refuses the hub’s token: the administrators get one line from Nib, nobody else any; again only after One took the token meanwhile', async () => {
+  const { hub, owner, priya, one, lines } = await setup();
+  const told = (uid: string) => lines(uid).filter((x) => x.startsWith('one-token:')).length;
+  try {
+    one.state.status = 401;
+    hub.nib.setClock(Date.now() + 11 * 60_000);   // what One offers is asked afresh
+    await hub.nib.oneSync(true);
+    await hub.nib.oneSync(true);
+    hub.nib.setClock(Date.now() + 22 * 60_000);
+    await hub.nib.oneSync(true);
+    assert.equal(told(me(owner)), 1, 'once, not at every read');
+    assert.equal(told(me(priya)), 0, 'the token is the administrators’ matter');
+    one.state.status = 200;
+    hub.nib.setClock(Date.now() + 33 * 60_000);
+    await hub.nib.oneSync(true);
+    one.state.status = 401;
+    hub.nib.setClock(Date.now() + 44 * 60_000);
+    await hub.nib.oneSync(true);
+    assert.equal(told(me(owner)), 2, 'refused again after working: told again');
+    // One away, or answering 5xx, is not a refused token
+    one.state.status = 200;
+    hub.nib.setClock(Date.now() + 55 * 60_000);
+    await hub.nib.oneSync(true);
+    one.state.status = 503;
+    hub.nib.setClock(Date.now() + 66 * 60_000);
+    await hub.nib.oneSync(true);
+    assert.equal(told(me(owner)), 2);
+  } finally { hub.nib.setClock(null); one.close(); }
 });
