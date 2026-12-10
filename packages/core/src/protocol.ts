@@ -422,6 +422,8 @@ export interface Message {
   form: FormView | null;
   /** An integration's interactive card (a step of a flow, Pick up where you left off…). */
   botflow?: BotFlowCard | null;
+  /** Tags Automations added to this message and the rules that ran on it. */
+  auto?: import('./flows.ts').MessageAuto | null;
   /** A tool added to the conversation. */
   miniapp?: MiniAppView | null;
   /** A card from Nib (a lead's transmittal, the register, a leave notice…), drawn by the app from nib.card. */

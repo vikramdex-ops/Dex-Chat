@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FlowError, inTimeWindow, keywordList, matchText, nameMatches, renderTemplate, unsafeRegex, validateGraph, variablesAt } from '../src/flows.ts';
+import { FlowError, lintGraph, inTimeWindow, keywordList, matchText, nameMatches, renderTemplate, unsafeRegex, validateGraph, variablesAt } from '../src/flows.ts';
 
 const ok = { id: 'a1', kind: 'tag', tag: 'x1' };
 
@@ -76,4 +76,24 @@ test('office hours, days, past midnight and "outside these hours"', () => {
   const weekends = { kind: 'time' as const, days: [0, 6], from: '00:00', to: '00:00' };
   assert.ok(inTimeWindow(weekends, at('2026-11-21', '23:59')));
   assert.ok(!inTimeWindow(weekends, at('2026-11-20', '12:00')));
+});
+
+test('lintGraph: variables nothing gives, steps that cannot work, and results nobody uses', () => {
+  const pdf = { id: 't1', kind: 'file.added', types: ['pdf'] } as const;
+  const lint = (g: unknown) => lintGraph(g as Parameters<typeof lintGraph>[0]).map((i) => [i.nodeId, i.field, i.level, i.message.slice(0, 28)]);
+  // the reported rule is sound, with one thing worth a look: nothing uses what the title block gives
+  assert.deepEqual(lint({ trigger: pdf, conditions: [], actions: [{ id: 'a1', kind: 'extract' }, { id: 'a2', kind: 'tag', tag: 'review' }] }), [['a1', 'kind', 'warning', 'No later step uses what this']]);
+  assert.deepEqual(lint({ trigger: pdf, conditions: [], actions: [{ id: 'a1', kind: 'extract' }, { id: 'a2', kind: 'post', convId: null, text: '{{file.title}} rev {{file.revision}}' }] }), []);
+  assert.deepEqual(lint({ trigger: pdf, conditions: [], actions: [{ id: 'a1', kind: 'extract' }, { id: 'a2', kind: 'webhook', url: 'https://x.test/', body: '' }] }), [], 'the default webhook body carries every value');
+  assert.deepEqual(lint({ trigger: pdf, conditions: [], actions: [{ id: 'a1', kind: 'post', convId: null, text: '{{webhook.status}} {{nope}}' }, { id: 'a2', kind: 'webhook', url: 'https://x.test/', body: '{"t":"{{file.name}}"}' }] }),
+    [['a1', 'text', 'error', '{{webhook.status}} comes fro'], ['a1', 'text', 'error', 'Nothing gives {{nope}} in th']]);
+  assert.deepEqual(lint({ trigger: { id: 't1', kind: 'file.added' }, conditions: [], actions: [{ id: 'a1', kind: 'tag', tag: 'x1' }, { id: 'a2', kind: 'tag', tag: '#X1' }] }),
+    [['t1', 'types', 'warning', 'No file type or name is chos'], ['a2', 'tag', 'warning', 'An earlier step already adds']]);
+  // a file condition narrows what the rule sees; a pattern's groups are values
+  assert.equal(lint({ trigger: { id: 't1', kind: 'reaction.added', emoji: '✅' }, conditions: [{ id: 'c1', kind: 'file', types: ['dwg'] }], actions: [{ id: 'a1', kind: 'extract' }] })[0][2], 'error');
+  assert.deepEqual(lint({ trigger: { id: 't1', kind: 'message.matched', mode: 'regex', pattern: '(a)(b)(c)' }, conditions: [], actions: [{ id: 'a1', kind: 'post', convId: null, text: '{{match.3}}' }] }), []);
+  assert.equal(lint({ trigger: { id: 't1', kind: 'message.matched', mode: 'keywords', pattern: 'a' }, conditions: [], actions: [{ id: 'a1', kind: 'post', convId: null, text: '{{match.3}}' }] }).length, 1);
+  // half-made rules from the editor never throw
+  assert.deepEqual(lintGraph({} as never), []);
+  assert.doesNotThrow(() => lintGraph({ trigger: { id: 't1', kind: 'file.added' }, conditions: [], actions: [{ id: 'a1', kind: 'notify' }, { id: 'a2', kind: 'tag' }] } as never));
 });
