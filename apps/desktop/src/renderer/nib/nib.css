@@ -75,7 +75,7 @@
 .nib-tray-title { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; min-width: 0; }
 .nib-tray-caption { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nib-tray-date { font-size: 10.5px; color: var(--text-3); letter-spacing: .06em; }
-.nib-tray-body { overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; padding: 14px 14px 12px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-content: start; scrollbar-width: thin; }
+.nib-tray-body { overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; padding: 14px 14px 12px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-content: start; }
 .nib-tray-body > *, .nib-start > *, .nib-wrapup > *, .nib-leave > * { min-width: 0; }
 .nib-tray-line { font-size: 15px; }
 .nib-tray-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-top: 8px; border-top: 1px solid var(--stroke); }
