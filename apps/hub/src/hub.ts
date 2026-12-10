@@ -16,6 +16,7 @@ import { HubAnnouncer } from '@dex/core/discovery';
 import type { HubBeacon } from '@dex/core/discovery';
 import { Store } from './store.ts';
 import { UpdateMirror } from './update-mirror.ts';
+import { SpeechMirror } from './speech-mirror.ts';
 import { HubUpdateError, HubUpdater, selfUpdateSupport, windowsLauncher } from './hub-update.ts';
 import type { HubUpdateHost } from './hub-update.ts';
 import { HUB_VERSION } from './version.ts';
@@ -200,6 +201,8 @@ export class Hub {
   private readonly conns = new Set<Conn>();
   private announcer: HubAnnouncer | null = null;
   readonly mirror: UpdateMirror | null;
+  /** The speech models this hub holds for the office's PCs (<data>/speech-models). */
+  readonly speechModels: SpeechMirror;
   /** The hub's own updates: it finds, checks and installs newer versions itself (hub-update.ts). */
   readonly hubUpdate: HubUpdater | null;
   readonly messaging: Messaging;
@@ -857,6 +860,7 @@ export class Hub {
       this.messaging.ensureEveryoneSpace(owner.id);
       for (const u of this.store.activeUsers()) this.messaging.welcome(u.id);
     }
+    this.speechModels = new SpeechMirror({ dir: path.join(opts.dataDir, 'speech-models'), log: this.log });
     this.mirror = opts.updates === false ? null
       : new UpdateMirror({ ...(opts.updates ?? {}), dir: path.join(opts.dataDir, 'updates'), log: this.log });
     const hu = opts.hubUpdate === false ? null : opts.hubUpdate ?? {};
@@ -1173,6 +1177,7 @@ export class Hub {
   // --------------------------------------------------------------- http
   private http(req: IncomingMessage, res: ServerResponse): void {
     if (this.mirror?.handle(req, res)) return;
+    if (this.speechModels.handle(req, res)) return;
     if ((req.url ?? '').startsWith('/files')) { void this.fileRoute(req, res); return; }
     if ((req.url ?? '').startsWith('/notify/')) { this.missed.route(req, res); return; }
     if ((req.url ?? '').startsWith('/api/bot/')) { void this.botRoute(req, res); return; }

@@ -1,14 +1,18 @@
 // The speech model's own process (an Electron utility process): it loads one model at a time with
 // transformers.js on the native ONNX runtime (all CPU cores, off the window's and the main
-// process's threads) and turns 16 kHz mono speech into text. Messages in and out are small JSON
+// process's threads) and turns 16 kHz mono speech into text. Indic Transcribe Flex runs on the
+// same runtime through its own loop (speech-flex.ts), from files the office's hub gave this PC. Messages in and out are small JSON
 // plus the samples; it never touches the network except to download a model it was asked for.
 import path from 'node:path';
 import fs from 'node:fs';
 import Module from 'node:module';
+import os from 'node:os';
+import { Flex } from './speech-flex.ts';
+import type { OrtLike } from './speech-flex.ts';
 
 type In =
   | { type: 'init'; cacheDir: string; bundledDir: string | null; ortDir?: string }
-  | { type: 'load'; id: number; repo: string; dtype: string; download: boolean }
+  | { type: 'load'; id: number; repo: string; dtype: string; download: boolean; engine?: 'flex'; dir?: string }
   | { type: 'run'; id: number; pcm: Float32Array; budget: boolean; language: string; multilingual: boolean; sure?: boolean }
   | { type: 'unload'; id: number };
 
@@ -20,6 +24,7 @@ interface Asr {
 const port = (process as unknown as { parentPort: { on(e: 'message', f: (m: { data: In }) => void): void; postMessage(m: unknown): void } }).parentPort;
 let t: typeof import('@huggingface/transformers') | null = null;
 let asr: Asr | null = null;
+let flex: Flex | null = null;
 let loadedRepo = '';
 
 // How sure the model was of a line: the mean log-probability of the words it chose. Measured with
@@ -62,9 +67,18 @@ port.on('message', async ({ data: m }) => {
     }
     if (m.type === 'load') {
       const x = await lib();
-      if (loadedRepo === m.repo && asr) { port.postMessage({ type: 'loaded', id: m.id }); return; }
+      if (loadedRepo === m.repo && (asr || flex)) { port.postMessage({ type: 'loaded', id: m.id }); return; }
       if (asr?.dispose) await asr.dispose().catch(() => {});
-      asr = null; loadedRepo = '';
+      await flex?.dispose();
+      asr = null; flex = null; loadedRepo = '';
+      if (m.engine === 'flex') {
+        const ort = (await import('onnxruntime-node')) as unknown as OrtLike;
+        // the cores, not their second threads: more threads than cores made this model slower
+        flex = await Flex.load(ort, m.dir ?? '', Math.max(1, Math.min(8, Math.floor(os.availableParallelism() / 2))));
+        loadedRepo = m.repo;
+        port.postMessage({ type: 'loaded', id: m.id });
+        return;
+      }
       const files = new Map<string, { loaded: number; total: number }>();
       let last = 0;
       const pipe = await x.pipeline('automatic-speech-recognition', m.repo, {
@@ -87,14 +101,23 @@ port.on('message', async ({ data: m }) => {
     }
     if (m.type === 'unload') {
       if (asr?.dispose) await asr.dispose().catch(() => {});
-      asr = null; loadedRepo = '';
+      await flex?.dispose();
+      asr = null; flex = null; loadedRepo = '';
       port.postMessage({ type: 'unloaded', id: m.id });
       return;
     }
     if (m.type === 'run') {
-      if (!asr) throw new Error('No speech model is loaded.');
+      if (!asr && !flex) throw new Error('No speech model is loaded.');
       const pcm = m.pcm instanceof Float32Array ? m.pcm : new Float32Array(m.pcm as ArrayLike<number>);
       const seconds = pcm.length / 16000;
+      if (flex) {
+        // no language chosen: the model picks English, Hindi or Tamil for each stretch. The sureness
+        // is reported but no line is dropped on it: the bar below was measured for Moonshine.
+        const r = await flex.run(pcm, m.language);
+        port.postMessage({ type: 'text', id: m.id, text: r.text, sure: r.sure, asked: !!m.sure, dropped: false, seconds });
+        return;
+      }
+      if (!asr) return;
       const opts: Record<string, unknown> = {};
       // a budget for the words: transformers.js otherwise allows Moonshine six tokens per whole second, and cuts the end of a sentence off
       if (m.budget || !/whisper/.test(loadedRepo)) opts.max_new_tokens = Math.ceil(seconds * 8) + 16;

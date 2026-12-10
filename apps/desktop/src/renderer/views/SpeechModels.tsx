@@ -65,7 +65,7 @@ export function ModelChooser({ onClose }: { onClose: () => void }) {
                 <span role="columnheader" />
                 {featured.map((m) => (
                   <span role="columnheader" key={m.id} className={`smc-col${m.id === s?.model ? ' in-use' : ''}`}>
-                    <span className="smc-tag">{m.recommended ? 'Recommended' : m.multilingual ? 'Many languages' : ''}</span>
+                    <span className="smc-tag">{m.recommended ? 'Recommended' : m.engine === 'flex' ? 'Indian languages' : m.multilingual ? 'Many languages' : ''}</span>
                     <b>{m.name}</b>
                     <span className="smc-blurb">{m.blurb}</span>
                   </span>
@@ -105,7 +105,7 @@ export function ModelChooser({ onClose }: { onClose: () => void }) {
             ))}
           </div>
         )}
-        <footer className="smc-foot faint">Speeds were measured on an office PC's processor (an i7-6700); a newer PC writes sooner. A download comes once from Hugging Face and stays on this PC. Your vocabulary helps every model.</footer>
+        <footer className="smc-foot faint">Speeds were measured on an office PC's processor (an i7-6700); a newer PC writes sooner. A download comes once from Hugging Face and stays on this PC; Indic Transcribe Flex comes from your office's hub, on the office network. Your vocabulary helps every model. {SPEECH_MODELS.find((m) => m.credit)?.credit}.</footer>
       </section>
     </div>,
     document.body,
