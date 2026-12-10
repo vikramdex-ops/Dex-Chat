@@ -118,12 +118,20 @@ conversation an invite covers. Each grant has its own end date and its own invit
   token and the browser/phone push subscription are forgotten; a push is also never sent to a device that
   may no longer sign in).
 - **Time is kept by the hub**, on its timer (every 10 seconds), whether or not the guest signs in.
+  The date itself holds between two turns of the timer: a guest whose time in a conversation is up can
+  no longer send or read there or see it in their list (the membership check reads the grants, in the
+  same statement, so nothing more is asked for people of the office), and that refusal brings the ending
+  forward. Limits: a message someone else posts in those few seconds can still reach an open app of
+  theirs; a Direct that stands on a group whose time is up ends at the timer's turn.
 - **A second invite does not shorten or take over the first.** The Control room's list shows how long
   the guest's longest access runs. *Extend* there lengthens every access they hold now.
 - **Adding a guest to another group** (*Add people*) makes a grant of its own, by whoever added them,
   ending when the guest's longest access does at that moment.
 - **Restoring a deleted group** does not bring back a guest whose access to it ended or ran out
-  meanwhile.
+  meanwhile. Someone from the office who was made a guest while the group was deleted comes back in it
+  as a guest: not as its admin, and a group they owned passes on (as when an owner becomes a guest).
+- **"May invite guests" is taken off** when the person is made a guest; made a member again, an
+  administrator ticks it again.
 - **Hubs from before this:** on the first start, a guest whose access is running gets a grant for each
   conversation they are in, with the date and inviter they had. A guest whose access had ended was still
   listed in their groups: they are taken out, and each group is told.
@@ -143,7 +151,9 @@ conversation an invite covers. Each grant has its own end date and its own invit
   has access no fresh device under their name is let in on a code that is still open. A device the guest
   removed themselves does not count.
 - **An ending is written whole or not at all** (grants, memberships, devices); if it fails the access
-  stays due and the hub's timer tries again.
+  stays due and the hub's timer tries again. What follows it (closing their connections, forgetting the
+  notification token and push subscription) is owed from the same write (`guest_cutoffs`) and struck off
+  only when done: if it fails, or the hub stops in between, the timer does it at its next turn.
 - **The date in the Control room holds everywhere:** a guest in no conversation is signed out when it
   passes, and a conversation they are put in ends on it.
 

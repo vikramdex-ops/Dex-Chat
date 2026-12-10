@@ -128,3 +128,32 @@ test('deleting a Space is not a way to read it: an administrator deletes only fr
   assert.equal((await owner.request('conv.deleted.list'))[0].canOpen, true);
   assert.ok(((await owner.request('conv.deleted.messages', { convId: sp.id })).messages as Message[]).some((m) => m.body === 'Not for the administrators'));
 });
+
+test('a Space restored after its owner or an admin was made a guest comes back without their powers, also when they are made a member again', async () => {
+  const o = await office();
+  const { hub, owner, priya, ravi } = o;
+  const mine = await priya.request('conv.create', { kind: 'space', name: 'Priya owned', private: true, members: [me(ravi)] });
+  const theirs = await ravi.request('conv.create', { kind: 'space', name: 'Priya ran', private: true, members: [me(priya)] });
+  await ravi.request('conv.settings', { convId: theirs.id, moderators: [me(priya)] });
+  await priya.request('conv.delete', { convId: mine.id });
+  await ravi.request('conv.delete', { convId: theirs.id });
+  // made a guest while both are deleted: the demotion finds no live Space of hers to take her powers from
+  await owner.request('admin.setRole', { userId: me(priya), role: 'guest' });
+  await owner.request('conv.restore', { convId: mine.id });
+  await ravi.request('conv.restore', { convId: theirs.id });
+
+  const maker = (id: string) => (hub.store.db.prepare('SELECT created_by FROM conversations WHERE id = ?').get(id) as { created_by: string }).created_by;
+  const admin = (id: string) => (hub.store.db.prepare('SELECT moderator FROM conv_members WHERE conv_id = ? AND user_id = ?').get(id, me(priya)) as { moderator: number } | undefined)?.moderator;
+  assert.equal(maker(mine.id), me(ravi), 'the Space she owned passed to a colleague in it, as when an owner becomes a guest');
+  assert.equal(admin(theirs.id), 0, 'she is back in the Space she ran, as a guest in it and no admin');
+  const list = await ravi.request('conv.list');
+  assert.equal(list.find((c) => c.id === mine.id)!.createdBy, me(ravi));
+  assert.deepEqual(list.find((c) => c.id === theirs.id)!.moderators, []);
+  assert.ok((await notices(ravi, mine.id)).some((n) => n.startsWith('owner:')), 'and the Space is told who owns it now');
+
+  // a member again: what she held before does not come back by itself
+  await owner.request('admin.setRole', { userId: me(priya), role: 'member' });
+  await assert.rejects(priya.request('conv.delete', { convId: mine.id }), /Only the owner/);
+  await assert.rejects(priya.request('conv.archive', { convId: mine.id, archived: true }), /Only the owner/);
+  await assert.rejects(priya.request('conv.settings', { convId: theirs.id, postPolicy: 'moderators' }));
+});

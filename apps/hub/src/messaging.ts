@@ -547,8 +547,28 @@ export class Messaging {
 
   private requireMember(convId: string, userId: string): ConvRow {
     const c = this.conv(convId);
-    if (!c || !this.isMember(convId, userId)) throw new MsgError('Conversation not found.');
+    if (!c || !this.inNow(convId, userId)) throw new MsgError('Conversation not found.');
     return c;
+  }
+
+  /** Set by guests.ts once its tables are there: guest access is dated per conversation (guest_grants). */
+  guestGrants = false;
+  /** Set by guests.ts: a guest was refused because their time in a conversation is up; the ending itself is done now, not at the next timer turn. */
+  guestOverdue: () => void = () => {};
+  /**
+   * In the conversation, for sending and reading: a member, and not a guest whose time in it is up. Access ends on its date,
+   * not when the hub's timer next comes round to take the guest out. One statement, as the membership check alone was: for
+   * someone from the office the grants index simply has nothing.
+   */
+  private inNow(convId: string, userId: string): boolean {
+    if (!this.guestGrants) return this.isMember(convId, userId);
+    const now = Date.now();
+    const ok = !!this.db.prepare(`SELECT 1 FROM conv_members m WHERE m.conv_id = ? AND m.user_id = ? AND (
+        NOT EXISTS (SELECT 1 FROM guest_grants g WHERE g.user_id = m.user_id AND g.conv_id = m.conv_id AND g.ended_at IS NULL AND g.until IS NOT NULL AND g.until < ?)
+        OR EXISTS (SELECT 1 FROM guest_grants g WHERE g.user_id = m.user_id AND g.conv_id = m.conv_id AND g.ended_at IS NULL AND (g.until IS NULL OR g.until >= ?)))`).get(convId, userId, now, now);
+    // refused though a member: only an overdue guest. Only this path asks twice
+    if (!ok && this.isMember(convId, userId)) this.guestOverdue();
+    return ok;
   }
 
   private addMember(convId: string, userId: string): void {
@@ -885,7 +905,8 @@ export class Messaging {
     switch (op) {
       case 'conv.list': {
         const rows = this.db.prepare(`SELECT c.* FROM conversations c JOIN conv_members m ON m.conv_id = c.id WHERE m.user_id = ? AND c.deleted_at IS NULL`).all(me.id) as unknown as ConvRow[];
-        return this.viewMany(rows, me.id) satisfies Ops['conv.list']['res'];
+        // a guest's list has no conversation their time in is up (name and last line are a read too)
+        return this.viewMany(me.role === 'guest' ? rows.filter((c) => this.inNow(c.id, me.id)) : rows, me.id) satisfies Ops['conv.list']['res'];
       }
 
       case 'conv.browse': {
@@ -1216,6 +1237,7 @@ export class Messaging {
         let rows: Array<Record<string, string | number | null>> = [];
         try { rows = JSON.parse(c.deleted_members ?? '[]') as typeof rows; } catch { /* nobody to put back */ }
         const cols = new Set((this.db.prepare('PRAGMA table_info(conv_members)').all() as Array<{ name: string }>).map((x) => x.name));
+        let heir: string | null = null;
         this.db.exec('BEGIN');
         try {
           for (const r of rows) {
@@ -1224,13 +1246,23 @@ export class Messaging {
             // a guest whose access to it has ended or run out since does not come back with it
             if (who.role === 'guest' && !this.guestAllowed(c.id, String(r.user_id))) continue;
             const keys = Object.keys(r).filter((k) => cols.has(k));
-            this.db.prepare(`INSERT OR IGNORE INTO conv_members (${keys.join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`).run(...keys.map((k) => r[k]));
+            // the list is as it was when the Space was deleted: someone made a guest (or an integration) since comes back in it,
+            // not as its admin
+            const plain = who.role === 'guest' || who.role === 'bot';
+            this.db.prepare(`INSERT OR IGNORE INTO conv_members (${keys.join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`).run(...keys.map((k) => (k === 'moderator' && plain ? 0 : r[k])));
+          }
+          // and its owner, made a guest while it was deleted, owns it no longer: it passes on as when an owner becomes a guest
+          const maker = this.db.prepare('SELECT role FROM users WHERE id = ?').get(c.created_by) as { role: string } | undefined;
+          if (!c.everyone && maker?.role === 'guest') {
+            heir = this.heirOf(c.id, c.created_by);
+            if (heir) this.handOn(c.id, heir);
           }
           this.db.prepare('UPDATE conversations SET deleted_at = NULL, deleted_by = NULL, deleted_members = NULL WHERE id = ?').run(c.id);
           this.db.exec('COMMIT');
         } catch (err) { this.db.exec('ROLLBACK'); throw err; }
         this.pushConv(c.id);
         this.notice(c.id, me.id, 'undeleted', []);
+        if (heir) this.notice(c.id, me.id, 'owner', [heir]);
         for (const f of this.onRestored) f(c.id);
         this.audit(me.id, 'conv.restore', c.id, { name: c.name, members: rows.length });
         // an administrator who restores a Space they are not in gets it back for its people, not a look inside

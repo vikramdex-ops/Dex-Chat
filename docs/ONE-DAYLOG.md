@@ -224,6 +224,8 @@ status, calendar block, leads told, cover and handover) follows One's leave; it 
   before the final decision, the management any time. If One refuses, the note stays and One's words are shown.
 - **Leave always works.** Not linked to One, an older One, One not reachable, or One not taking the hub's token:
   the leave is noted in Connect as without One, and the answer says it is in Connect only and to apply in One too.
+  When the same days are later approved in One, that note is linked, not doubled. One refusing by its own rule:
+  nothing is made, and One's words are shown.
 - **One answers too late.** A leave request One did not confirm within 8 seconds may have been taken all the same, so
   nothing is concluded: the person is told it was sent and is being confirmed. Each request carries its own name (`ref`);
   the hub asks again under that name and One answers a repeat with the request it already made, never a second one.
@@ -232,12 +234,33 @@ status, calendar block, leads told, cover and handover) follows One's leave; it 
   rejected or taken off. Given up after a week (`one_leave_asks`). The request is on record before it is sent, so a hub
   restart or a second press meanwhile changes nothing; it is never dropped without the person being told where it stands.
   One not taking the hub's token keeps it waiting. A One without `refs`: a late answer is noted in Connect as before.
-  Not built yet: the same for permission requests; cancelling the ten-minute Connect note does not cancel the request in One.
+- **The same for every request.** Permission requests (`permission/apply`) and leave asked on One's own form
+  (`nib.one.leave`) go the same way, through the same record (`one_leave_asks.what`): named, on record before they are
+  sent, asked again under the same name. The form answers "Dexterity One has not answered yet ... sent and is being
+  confirmed ... do not send it again" (Nib keeps that line), a second press for the same day and kind (or overlapping
+  days) is refused meanwhile, and Nib says what became of it. These never get a note in Connect, whatever the wait.
+- **A connection lost after the request went out** is no answer, exactly like a late one: One may hold the request, so
+  the record is kept and asked again. Only a One that was never reached (nothing listening) is "One away", noted in
+  Connect at once.
+- **A refusal on asking again is checked before it is believed.** The repeat may collide with the very request One made
+  the first time. The hub reads the person's requests in One (`person/read`): the request is listed -> it is taken as
+  made. Not listed, and the refusal is a 409 or an overlap ("already ..."): unresolved, the person is told to check in
+  One and a note made here stays. One could not be read: it waits. Only One's own rule with no such request listed is
+  told as "not taken" (and only then does a note made here come off).
+- **Cancelling the ten-minute Connect note** is kept with the request (`cancelled`), and the person is told One has
+  still to answer. When One answers with the request's number, it is cancelled in One too (`leave/cancel`, as the
+  person) and they are told; if One will not cancel it (decided already), they are told that it stands in One. One
+  away: tried again at each read, for a week. If One already had the number, cancelling goes to One first, as for any
+  leave. Only a number One answers under the request's own name is cancelled there: a request merely found in One's
+  list for the same days (it may be one the person made in One themselves) is left as it is, and the person is told.
+  A listed request counts as "the request" only with the same type and days, and not when One shows it as rejected,
+  cancelled or withdrawn.
 - **A withdrawn token and waiting day sheets.** The run stops at the first refused day; all waiting days back off
   together. One refused call a run, not one set for each day. One person's refusal in One's words backs off that
-  day alone. Not built yet: a notice to administrators beyond the failing list in the Control room.
-  When the same days are later approved in One, that note is linked, not doubled. One refusing by its own rule:
-  nothing is made, and One's words are shown.
+  day alone.
+- **A refused token is told to the administrators.** When the office read finds that One really refuses the token (not
+  an older One, not One away), each owner and administrator gets one line from Nib saying what stops and where to make
+  a new token. Once per refusal: again only after One has taken the token in between.
 - **Older desktop apps.** An app from before this cannot show "asked, not yet approved" and has no reason field,
   so its leave request is refused with words it shows as an error (update, or apply in One). The new app sends
   `viaOne`. Guests and bots are refused as everywhere in Nib.
