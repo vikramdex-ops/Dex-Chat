@@ -7,6 +7,10 @@ import type { RasterReply, RasterRequest } from './pdfium.worker.ts';
 /** `over`: draw at this multiple and scale down in the worker (a small picture of dense linework, see pdfium.worker.ts). */
 export interface RasterJob { page: number; W: number; H: number; x: number; y: number; w: number; h: number; turns: number; over?: number; /** Lower goes first among drawings waiting for a worker (the sheet in view before one drawn ahead). */ prio?: number }
 export interface RasterTask { promise: Promise<ImageBitmap>; cancel(): void }
+/** The page is one PDFium would draw wrongly (a form field, a font not in the file): PDF.js draws it. */
+export class NeedsPdfjs extends Error {}
+/** A worker that has not opened the file in this long is given up. */
+const START_MS = 20_000;
 
 /** How many workers draw a file of this size: each keeps a copy of it. */
 export const poolSize = (bytes: number, cores = 4): number => Math.max(1, Math.min(bytes > 150e6 ? 1 : 2, cores - 1));
@@ -34,9 +38,11 @@ export class Raster {
       const p = this.pending.get(r.id);
       this.pending.delete(r.id);
       u.busy = false;
-      if (r.t === 'drawn') { if (!p || p.cancelled || this.dead) r.bitmap.close(); else p.resolve(r.bitmap); } else if (p && !p.cancelled) p.reject(new Error(r.message));
+      if (r.t === 'drawn') { if (!p || p.cancelled || this.dead) r.bitmap.close(); else p.resolve(r.bitmap); } else if (p && !p.cancelled) p.reject(r.pdfjs ? new NeedsPdfjs(r.message) : new Error(r.message));
       this.pump();
     };
+    // a worker that dies takes the pool with it: its drawings are refused, and the viewer draws with PDF.js
+    u.worker.onerror = () => this.destroy();
     this.units.push(u);
     this.pump();
   }
@@ -44,20 +50,23 @@ export class Raster {
   /** Start the workers on a file. Null when PDFium cannot open it (protected, damaged) or workers cannot start: the caller draws with PDF.js. */
   static async open(src: PdfSource): Promise<Raster | null> {
     try {
-      const data = src instanceof Blob ? await src.arrayBuffer() : src instanceof Uint8Array ? src.slice().buffer : src.slice(0);
-      const wasm = new URL('./pdfjs/pdfium.wasm', location.href).href;
-      const n = poolSize(data.byteLength, navigator.hardwareConcurrency || 4);
-      const start = (bytes: ArrayBuffer) => new Promise<Unit | null>((resolve) => {
+      // a Blob goes to the workers as it is: no copy of the file is made in this window
+      const blob = src instanceof Blob ? src : new Blob([src as BlobPart]);
+      const n = poolSize(blob.size, navigator.hardwareConcurrency || 4);
+      const start = () => new Promise<Unit | null>((resolve) => {
         const worker = new Worker(new URL('./pdfium.worker.ts', import.meta.url), { type: 'module', name: 'pdf-pdfium' });
         worker.onmessage = (e: MessageEvent<RasterReply>) => { if (e.data.t === 'opened') resolve({ worker, busy: false, pages: [] }); else { worker.terminate(); resolve(null); } };
         worker.onerror = () => { worker.terminate(); resolve(null); };
-        worker.postMessage({ t: 'open', wasm, data: bytes } satisfies RasterRequest, [bytes]);
+        const late = setTimeout(() => { worker.terminate(); resolve(null); }, START_MS);
+        const told = worker.onmessage;
+        worker.onmessage = (e) => { clearTimeout(late); told?.call(worker, e); };
+        worker.postMessage({ t: 'open', data: blob } satisfies RasterRequest);
       });
       // the first worker says whether PDFium can read the file at all; the rest start behind it
-      const first = await start(n > 1 ? data.slice(0) : data);
+      const first = await start();
       if (!first) return null;
       const raster = new Raster(first);
-      for (let k = 1; k < n; k++) void start(k < n - 1 ? data.slice(0) : data).then((u) => { if (!u) return; if (raster.dead) { u.worker.terminate(); return; } raster.add(u); });
+      for (let k = 1; k < n; k++) void start().then((u) => { if (!u) return; if (raster.dead) { u.worker.terminate(); return; } raster.add(u); });
       return raster;
     } catch { return null; }
   }
@@ -66,6 +75,7 @@ export class Raster {
   draw(job: RasterJob): RasterTask {
     let w!: Waiting;
     const promise = new Promise<ImageBitmap>((resolve, reject) => { w = { job, resolve, reject, cancelled: false }; });
+    if (this.dead) { queueMicrotask(() => w.reject(new Error('closed'))); return { promise, cancel: () => {} }; }
     this.waiting.push(w);
     this.pump();
     return {
@@ -97,7 +107,11 @@ export class Raster {
     }
   }
 
+  /** True once the pool is closed or a worker has died: nothing more is drawn here. */
+  get closed(): boolean { return this.dead; }
+
   destroy(): void {
+    if (this.dead) return;
     this.dead = true;
     for (const w of this.waiting.splice(0)) w.reject(new Error('closed'));
     // drawings a worker had in hand are never coming back

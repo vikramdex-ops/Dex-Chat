@@ -170,6 +170,8 @@ export default function PdfViewer({ name, size, load, onDownload, onOpenExternal
         setTimeout(read, 1500);
         void eng.loadAllInfo(() => { if (alive) setSizes(all()); });
       } catch (e) {
+        // PDFium's workers were started on the file before PDF.js said it could not open it
+        if (!eng) void raster.then((r) => r?.destroy());
         if (alive) setStatus({ kind: 'failed', failure: gaveUp ? { kind: 'locked' } : describeFailure(e) });
       }
     })();

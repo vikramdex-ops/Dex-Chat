@@ -22,8 +22,8 @@ function pdfFiles(legacy: boolean): Array<[string, string]> {
     [path.join(build, 'pdf.worker.min.mjs'), 'pdf.worker.min.mjs'],
     [path.join(build, 'pdf.renderer.min.mjs'), 'pdf.renderer.min.mjs'],
     [path.join(root, 'LICENSE'), 'LICENSE'],
-    // PDFium, the engine that draws the pages (BSD-3-Clause; built to WebAssembly by @embedpdf/pdfium, MIT)
-    [path.join(path.dirname(require.resolve('@embedpdf/pdfium')), 'pdfium.wasm'), 'pdfium.wasm'],
+    // PDFium draws the pages (BSD-3-Clause; built to WebAssembly by @embedpdf/pdfium, MIT). Its
+    // WebAssembly file is placed by the bundler, beside the worker that loads it: one copy.
     [path.join(path.dirname(require.resolve('@embedpdf/pdfium')), '..', 'LICENSE.pdfium'), 'PDFIUM-LICENSE'],
   ];
   const dir = (sub: string, keep: (f: string) => boolean = () => true) => {

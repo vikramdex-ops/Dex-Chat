@@ -10,7 +10,7 @@
 // put straight back.
 import type { PDFDocumentProxy, PDFPageProxy, RenderTask, TextLayer } from 'pdfjs-dist';
 import type { PdfLib } from './pdfjs.ts';
-import type { Raster, RasterJob, RasterTask } from './raster.ts';
+import { NeedsPdfjs, type Raster, type RasterJob, type RasterTask } from './raster.ts';
 import { PIXEL_BUDGET, evict, evictLru, nextJob, planPage, previewBox, rotatedSize, tilesAt, tilesFor } from './tiles.ts';
 import type { Rect, Size } from './tiles.ts';
 import { pageText } from './textsearch.ts';
@@ -88,6 +88,8 @@ export class PdfEngine {
   private raster: Raster | null = null;
   private rasterReady: Promise<Raster | null> | null = null;
   private readonly tileBatches = new Map<string, TileBatch>();
+  /** Pages PDFium would draw wrongly: drawn by PDF.js. */
+  private readonly pdfjsPages = new Set<number>();
 
   constructor(lib: PdfLib, doc: PDFDocumentProxy, raster?: Promise<Raster | null>) {
     void raster?.then((r) => { if (this.dead) r?.destroy(); else { this.raster = r; this.rasterReady = null; } });
@@ -401,8 +403,9 @@ export class PdfEngine {
    * could not open it, or has just failed on this page): the caller then draws it.
    */
   private async pdfium(job: Job, canvas: HTMLCanvasElement, what: RasterJob): Promise<boolean> {
+    if (this.pdfjsPages.has(what.page)) return false;
     const raster = this.raster ?? (this.rasterReady ? await this.rasterReady : null);
-    if (!raster || this.dead) return false;
+    if (!raster || raster.closed || this.dead) return false;
     if (job.cancelled) throw new Error('cancelled');
     const whole = what.x === 0 && what.y === 0 && what.w === what.W && what.h === what.H;
     // the pool hands its workers to the sheet in view first: a drawing it has started cannot be stopped
@@ -414,6 +417,8 @@ export class PdfEngine {
     let bitmap: ImageBitmap;
     try { bitmap = await task.promise; } catch (e) {
       if (job.cancelled || job.preempted || this.dead) throw e;
+      // a page with a form field, a bare mark-up or a font the file does not carry: PDF.js draws that page
+      if (e instanceof NeedsPdfjs) { this.pdfjsPages.add(what.page); console.info(`PDFT ${e.message}: drawn by PDF.js`); return false; }
       // PDFium failed on a page it had opened: PDF.js draws this file from here on
       console.warn(`PDFT PDFium gave up on page ${what.page + 1}: ${(e as Error).message}`);
       this.raster?.destroy();
