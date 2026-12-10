@@ -168,3 +168,34 @@ export function brokenPdf(): Uint8Array {
   out.set(head); out.set(junk, head.length);
   return out;
 }
+
+export const A2 = { w: 1684, h: 1191 };
+/** `n` A2 piping isometrics: dense short linework, dashes, small text everywhere and a title block, the kind of sheet that is slow to draw. */
+export function a2Isometrics(n = 6, texts = 1400): Uint8Array {
+  const { w: W, h: H } = A2;
+  const pages: FixturePage[] = [];
+  for (let k = 1; k <= n; k++) {
+    let seed = 11 * k;
+    const rnd = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+    let ops = `1 w 20 20 ${W - 40} ${H - 40} re S\n0.35 w\n`;
+    // pipe runs on the isometric axes, in short strokes as an extraction writes them
+    const ax = [[0.866, 0.5], [-0.866, 0.5], [0, 1]];
+    for (let i = 0; i < 14000; i++) {
+      const x = 60 + rnd() * (W - 520);
+      const y = 320 + rnd() * (H - 380);
+      const [dx, dy] = ax[i % 3];
+      const len = 3 + rnd() * 28;
+      if (i % 9 === 0) ops += `[2 1.5] 0 d\n`;
+      ops += `${x.toFixed(2)} ${y.toFixed(2)} m ${(x + dx * len).toFixed(2)} ${(y + dy * len).toFixed(2)} l S\n`;
+      if (i % 9 === 0) ops += `[] 0 d\n`;
+      if (i % 40 === 0) ops += `${x.toFixed(2)} ${y.toFixed(2)} 3 3 re f\n`;
+    }
+    for (let i = 0; i < texts; i++) ops += text(60 + rnd() * (W - 560), 320 + rnd() * (H - 380), 3.5, `${(rnd() * 9000 | 0)} EL+${(100 + rnd() * 20).toFixed(3)}`, i % 5 === 0);
+    // bill of material, notes and the title block
+    for (let r = 0; r < 60; r++) { ops += `${W - 440} ${H - 60 - r * 9} m ${W - 30} ${H - 60 - r * 9} l S\n` + text(W - 436, H - 58 - r * 9, 4, `${r + 1}  PIPE SMLS BE ASME B36.10 API 5L GR.B  ${6 + (r % 5) * 2}"  ${(rnd() * 12).toFixed(1)} M`); }
+    for (let r = 0; r < 40; r++) ops += text(40, 280 - r * 6, 3.2, `${r + 1}. ALL DIMENSIONS ARE IN MM UNLESS NOTED; FIELD WELDS TO BE VERIFIED AT SITE BEFORE FABRICATION OF SPOOL ${k}-${r}.`);
+    ops += `1 w ${W - 440} 30 410 250 re S\n` + text(W - 420, 240, 12, 'DEXTERITY DESIGN SERVICES') + text(W - 420, 200, 8, `ISOMETRIC MM5162-868-PA  SHEET ${k} OF ${n}`) + text(W - 420, 170, 6, 'REV H   AS-BUILT');
+    pages.push({ w: W, h: H, ops });
+  }
+  return makePdf(pages, { title: 'MM5162-868-PA' });
+}

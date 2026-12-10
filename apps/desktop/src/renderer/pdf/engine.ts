@@ -3,7 +3,11 @@
 // new resolutions are drawn beside the old and swapped in when ready, so zooming never flashes
 // white. Every canvas is counted against a pixel budget, and pages that leave the view are
 // emptied, so memory stays bounded however big the sheet and however far it is zoomed. Each page
-// in view also gets PDF.js's text layer (for selecting and copying text) and its text, for search.
+// in view also gets PDF.js's text layer while text is being selected, and its text, for search.
+// A page is never blank once it has been drawn: a small picture of it (the same one the page
+// strip shows) is kept for the whole document and put down the moment the page comes near the
+// view, and whole-page canvases of pages that left the view are kept, within the budget, to be
+// put straight back.
 import type { PDFDocumentProxy, PDFPageProxy, RenderTask, TextLayer } from 'pdfjs-dist';
 import type { PdfLib } from './pdfjs.ts';
 import { PIXEL_BUDGET, evict, planPage, rotatedSize, tilesFor } from './tiles.ts';
@@ -22,16 +26,18 @@ export interface PageInfo {
 }
 
 /** The view to draw: CSS pixels per point, the screen's pixel ratio, the reader's rotation, and for each page near the view the part in view as fractions of the (rotated) page. */
-export interface DrawView { scale: number; dpr: number; rotation: number; visible: Map<number, Rect> }
+export interface DrawView { scale: number; dpr: number; rotation: number; visible: Map<number, Rect>; /** Pages just outside the view, drawn ahead when they fit one canvas. */ near?: number[] }
 
 type TextContent = Awaited<ReturnType<PDFPageProxy['getTextContent']>>;
 
-interface Drawn { key: string; canvas: HTMLCanvasElement; pixels: number; needed: boolean; lastUsed: number; page: number }
+interface Drawn { key: string; canvas: HTMLCanvasElement; pixels: number; needed: boolean; lastUsed: number; page: number; whole: boolean }
 interface Job { key: string; page: number; prio: number; keep?: boolean; cancelled?: boolean; task?: RenderTask | null; run: (job: Job) => Promise<void> }
-interface Slot { layer: HTMLElement; text: HTMLElement; textLayer?: TextLayer; textGen: number }
+interface Slot { layer: HTMLElement; text: HTMLElement; textLayer?: TextLayer; textGen: number; preview?: HTMLImageElement }
 
 const CONCURRENCY = 2;
 const THUMBS_KEPT = 300;
+/** Longer side of a page's small picture, in pixels: sharp in the page strip, a soft stand-in on the sheet. */
+const PREVIEW_PX = 1000;
 
 export class PdfEngine {
   readonly doc: PDFDocumentProxy;
@@ -47,6 +53,9 @@ export class PdfEngine {
   private readonly texts = new Map<number, Promise<{ content: TextContent; text: PageText }>>();
   private readonly thumbs = new Map<string, Promise<string>>();
   private readonly thumbUrls = new Map<string, string>();
+  private readonly thumbWait = new Map<string, (url: string) => void>();
+  private readonly capturing = new Map<string, Promise<void>>();
+  private textOn = false;
   private clock = 0;
   private last: DrawView | null = null;
   private dead = false;
@@ -94,8 +103,10 @@ export class PdfEngine {
     if (prev) this.detach(i);
     const slot: Slot = { layer, text, textGen: 0 };
     this.slots.set(i, slot);
-    void this.buildText(i, slot);
-    if (this.last) this.update(this.last);
+    this.showPreview(i, slot);
+    // what was drawn of this page the last time it was in view
+    for (const d of this.drawn.values()) if (d.page === i) layer.appendChild(d.canvas);
+    if (this.textOn) void this.buildText(i, slot);
   }
 
   detach(i: number): void {
@@ -106,10 +117,76 @@ export class PdfEngine {
     slot.textGen++;
     slot.textLayer?.cancel();
     slot.text.replaceChildren();
-    for (const d of [...this.drawn.values()]) if (d.page === i) this.drop(d.key);
+    slot.preview?.remove();
+    // the whole-page canvas waits, out of the document, for the page to come back; tiles go
+    for (const d of [...this.drawn.values()]) if (d.page === i) { if (d.whole) { d.canvas.remove(); d.needed = false; } else this.drop(d.key); }
     for (const j of this.queue) if (j.page === i && !j.keep) j.cancelled = true;
     this.queue = this.queue.filter((j) => !j.cancelled);
     for (const j of this.running.values()) if (j.page === i && !j.keep) { j.cancelled = true; j.task?.cancel(); }
+    this.budget();
+  }
+
+  /** The text layer is built only while text is being selected: thousands of spans a page that would otherwise be laid out again at every zoom step. */
+  setTextLayers(on: boolean): void {
+    if (this.textOn === on) return;
+    this.textOn = on;
+    for (const [i, slot] of this.slots) {
+      if (on) void this.buildText(i, slot);
+      else { slot.textGen++; slot.textLayer?.cancel(); slot.textLayer = undefined; slot.text.replaceChildren(); }
+    }
+  }
+
+  private previewKey(i: number, rotation = this.last?.rotation ?? 0): string { return `${i}r${rotation}`; }
+
+  /** Put the page's small picture under whatever is drawn, so the sheet is never blank. */
+  private showPreview(i: number, slot: Slot): void {
+    const url = this.thumbUrls.get(this.previewKey(i));
+    if (!url) { if (slot.preview) { slot.preview.remove(); slot.preview = undefined; } return; }
+    if (slot.preview?.src === url) return;
+    const img = slot.preview ?? document.createElement('img');
+    img.className = 'pdfv-preview';
+    img.alt = '';
+    img.draggable = false;
+    img.decoding = 'sync';
+    img.src = url;
+    slot.preview = img;
+    slot.layer.prepend(img);
+  }
+
+  /** Keep a small picture of a page from a canvas that has just been drawn (no second drawing of the page). */
+  private keepPreview(i: number, rotation: number, canvas: HTMLCanvasElement): void {
+    const key = this.previewKey(i, rotation);
+    if (this.thumbUrls.has(key) || this.capturing.has(key) || Math.max(canvas.width, canvas.height) < PREVIEW_PX / 2) return;
+    const f = Math.min(1, PREVIEW_PX / Math.max(canvas.width, canvas.height));
+    const small = document.createElement('canvas');
+    small.width = Math.max(1, Math.round(canvas.width * f));
+    small.height = Math.max(1, Math.round(canvas.height * f));
+    const ctx = small.getContext('2d');
+    if (!ctx) return;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(canvas, 0, 0, small.width, small.height);
+    // a thumbnail asked for meanwhile waits for this rather than drawing the page again
+    this.capturing.set(key, new Promise<void>((done) => small.toBlob((blob) => {
+      small.width = 0;
+      small.height = 0;
+      this.capturing.delete(key);
+      if (blob && !this.dead && !this.thumbUrls.has(key)) this.storePreview(key, URL.createObjectURL(blob));
+      done();
+    }, 'image/jpeg', 0.85)));
+  }
+
+  private storePreview(key: string, url: string): void {
+    this.thumbUrls.set(key, url);
+    if (this.thumbUrls.size > THUMBS_KEPT) {
+      const [old, oldUrl] = this.thumbUrls.entries().next().value!;
+      URL.revokeObjectURL(oldUrl);
+      this.thumbUrls.delete(old);
+      this.thumbs.delete(old);
+    }
+    this.thumbWait.get(key)?.(url);
+    const i = Number(key.split('r')[0]);
+    const slot = this.slots.get(i);
+    if (slot) this.showPreview(i, slot);
   }
 
   private async buildText(i: number, slot: Slot): Promise<void> {
@@ -117,10 +194,16 @@ export class PdfEngine {
     try {
       const [{ content }, page] = await Promise.all([this.textContent(i), this.page(i)]);
       if (gen !== slot.textGen || this.slots.get(i) !== slot) return;
-      slot.text.replaceChildren();
-      const tl = new this.lib.TextLayer({ textContentSource: content, container: slot.text, viewport: page.getViewport({ scale: 1, rotation: 0 }) });
+      // Built out of the document and moved in whole. PDF.js measures every run as it adds it,
+      // and in the document each measure makes the browser restyle the whole window: 43 s for the
+      // 1,500 runs of one dense isometric, against 0.1 s this way.
+      const box = document.createElement('div');
+      const tl = new this.lib.TextLayer({ textContentSource: content, container: box, viewport: page.getViewport({ scale: 1, rotation: 0 }) });
       slot.textLayer = tl;
       await tl.render();
+      if (gen !== slot.textGen || this.slots.get(i) !== slot) return;
+      slot.text.style.setProperty('--min-font-size', box.style.getPropertyValue('--min-font-size'));
+      slot.text.replaceChildren(...box.childNodes);
       // the text layer fills its page box; the box's size follows the zoom
       slot.text.style.width = '100%';
       slot.text.style.height = '100%';
@@ -130,9 +213,25 @@ export class PdfEngine {
   /** Draw what this view needs, drop what it does not. */
   update(view: DrawView): void {
     if (this.dead) return;
+    // turned: what is kept of pages out of view was drawn the other way up
+    if (this.last && this.last.rotation !== view.rotation) for (const d of [...this.drawn.values()]) if (!this.slots.has(d.page)) this.drop(d.key);
     this.last = view;
     this.clock++;
     const needed = new Set<string>();
+    for (const [i, slot] of this.slots) this.showPreview(i, slot);
+    // pages about to scroll in: drawn ahead, after everything in view, when one canvas holds them
+    for (const i of view.near ?? []) {
+      const slot = this.slots.get(i);
+      const info = this.infos[i];
+      if (!slot || !info || view.visible.has(i)) continue;
+      const disp = rotatedSize(info.size, view.rotation);
+      const rot = (info.rotate + view.rotation) % 360;
+      const plan = planPage(disp.w * view.scale, disp.h * view.scale, view.dpr);
+      const whole = plan.mode === 'single' ? 1 : plan.base;
+      const key = this.need(`${i}|${plan.mode === 'single' ? 's' : 'b'}|${rot}@${(plan.devW / disp.w).toFixed(5)}`, i, 10, (job) => this.drawWhole(job, i, (plan.devW / disp.w) * whole, rot, slot, plan.mode !== 'single', view.rotation));
+      this.wanted.set(i, new Set([key]));
+      needed.add(key);
+    }
     for (const [i, frac] of view.visible) {
       const slot = this.slots.get(i);
       const info = this.infos[i];
@@ -146,9 +245,9 @@ export class PdfEngine {
       const keys = new Set<string>();
       const center = { x: frac.x + frac.w / 2, y: frac.y + frac.h / 2 };
       if (plan.mode === 'single') {
-        keys.add(this.need(`${i}|s|${sig}`, i, 1, (job) => this.drawWhole(job, i, devScale, rot, slot, false)));
+        keys.add(this.need(`${i}|s|${sig}`, i, 1, (job) => this.drawWhole(job, i, devScale, rot, slot, false, view.rotation)));
       } else {
-        keys.add(this.need(`${i}|b|${sig}`, i, 0, (job) => this.drawWhole(job, i, devScale * plan.base, rot, slot, true)));
+        keys.add(this.need(`${i}|b|${sig}`, i, 0, (job) => this.drawWhole(job, i, devScale * plan.base, rot, slot, true, view.rotation)));
         const devRect = { x: frac.x * plan.devW, y: frac.y * plan.devH, w: frac.w * plan.devW, h: frac.h * plan.devH };
         for (const t of tilesFor(plan.devW, plan.devH, devRect)) {
           const d = Math.hypot((t.x + t.w / 2) / plan.devW - center.x, (t.y + t.h / 2) / plan.devH - center.y);
@@ -158,7 +257,7 @@ export class PdfEngine {
       this.wanted.set(i, keys);
       for (const k of keys) needed.add(k);
     }
-    for (const d of this.drawn.values()) d.needed = needed.has(d.key);
+    for (const d of this.drawn.values()) { d.needed = needed.has(d.key); if (d.needed) d.lastUsed = this.clock; }
     // what is queued or drawing but no longer in view
     for (const j of this.queue) if (!j.keep && !needed.has(j.key)) j.cancelled = true;
     this.queue = this.queue.filter((j) => !j.cancelled);
@@ -179,9 +278,17 @@ export class PdfEngine {
 
   private pump(): void {
     while (!this.dead && this.running.size < CONCURRENCY && this.queue.length) {
-      this.queue.sort((a, b) => a.prio - b.prio);
-      const job = this.queue.shift()!;
-      if (job.cancelled) continue;
+      // a page's small picture comes free with its own drawing: thumbnails wait for that, take
+      // one of the two places at most, and go nearest the view first
+      const busy = [...this.running.values()];
+      const thumbRunning = busy.some((j) => j.keep);
+      const coming = new Set([...busy, ...this.queue].filter((j) => !j.keep && /\|[sb]\|/.test(j.key)).map((j) => j.page));
+      const at = this.last?.visible.size ? [...this.last.visible.keys()] : [0];
+      const prio = (j: Job) => (j.keep ? 50 + Math.min(...at.map((v) => Math.abs(v - j.page))) : j.prio);
+      const ready = this.queue.filter((j) => !j.cancelled && !(j.keep && (thumbRunning || coming.has(j.page)))).sort((a, b) => prio(a) - prio(b));
+      const job = ready[0];
+      if (!job) break;
+      this.queue = this.queue.filter((j) => j !== job && !j.cancelled);
       this.running.set(job.key, job);
       void job.run(job).catch(() => { /* cancelled, or the page could not be drawn */ }).finally(() => {
         this.running.delete(job.key);
@@ -196,13 +303,13 @@ export class PdfEngine {
     canvas.setAttribute('aria-hidden', 'true');
     canvas.dataset.key = job.key;
     slot.layer.appendChild(canvas);
-    this.drawn.set(job.key, { key: job.key, canvas, pixels: canvas.width * canvas.height, needed: true, lastUsed: this.clock, page: i });
+    this.drawn.set(job.key, { key: job.key, canvas, pixels: canvas.width * canvas.height, needed: true, lastUsed: this.clock, page: i, whole: !canvas.classList.contains('pdfv-tile') });
     this.sweep(i);
     this.budget();
     this.onDrawn?.();
   }
 
-  private async drawWhole(job: Job, i: number, scale: number, rot: number, slot: Slot, base: boolean): Promise<void> {
+  private async drawWhole(job: Job, i: number, scale: number, rot: number, slot: Slot, base: boolean, rotation: number): Promise<void> {
     const page = await this.page(i);
     if (job.cancelled) return;
     const vp = page.getViewport({ scale, rotation: rot });
@@ -212,6 +319,7 @@ export class PdfEngine {
     if (base) canvas.className = 'pdfv-base';
     job.task = page.render({ canvas, viewport: vp, background: '#ffffff' });
     await job.task.promise;
+    this.keepPreview(i, rotation, canvas);
     this.place(job, i, slot, canvas, { left: '0', top: '0', width: '100%', height: '100%', zIndex: base ? '0' : '1' });
   }
 
@@ -274,40 +382,37 @@ export class PdfEngine {
   async text(i: number): Promise<PageText> { return (await this.textContent(i)).text; }
 
   // ---------------------------------------------------------------- thumbnails
-  /** A small picture of a page (an object URL), drawn when there is nothing in view to draw. */
-  thumbnail(i: number, cssWidth: number, dpr: number, rotation: number): Promise<string> {
-    const key = `${i}@${cssWidth}x${dpr}r${rotation}`;
+  /** A small picture of a page (an object URL): taken from the page's own drawing when there is one, drawn after everything in view when there is not. */
+  thumbnail(i: number, rotation: number): Promise<string> {
+    const key = this.previewKey(i, rotation);
+    const have = this.thumbUrls.get(key);
+    if (have) return Promise.resolve(have);
     let p = this.thumbs.get(key);
     if (p) return p;
     p = new Promise<string>((resolve, reject) => {
+      this.thumbWait.set(key, (url) => { this.thumbWait.delete(key); resolve(url); });
       this.queue.push({
-        key: `thumb:${key}`, page: i, prio: 50 + i, keep: true,
+        key: `thumb:${key}`, page: i, prio: 50, keep: true,
         run: async (job) => {
           try {
+            await this.capturing.get(key);
+            if (this.thumbUrls.has(key)) return;
             const page = await this.page(i);
             const info = await this.loadInfo(i);
             const rot = (info.rotate + rotation) % 360;
             const disp = rotatedSize(info.size, rotation);
-            const vp = page.getViewport({ scale: (cssWidth * dpr) / disp.w, rotation: rot });
+            const vp = page.getViewport({ scale: PREVIEW_PX / Math.max(disp.w, disp.h), rotation: rot });
             const canvas = document.createElement('canvas');
             canvas.width = Math.max(1, Math.round(vp.width));
             canvas.height = Math.max(1, Math.round(vp.height));
             job.task = page.render({ canvas, viewport: vp, background: '#ffffff' });
             await job.task.promise;
-            const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/jpeg', 0.82));
+            const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/jpeg', 0.85));
             canvas.width = 0;
             canvas.height = 0;
             if (!blob || this.dead) throw new Error('No thumbnail');
-            const url = URL.createObjectURL(blob);
-            this.thumbUrls.set(key, url);
-            if (this.thumbUrls.size > THUMBS_KEPT) {
-              const [old, oldUrl] = this.thumbUrls.entries().next().value!;
-              URL.revokeObjectURL(oldUrl);
-              this.thumbUrls.delete(old);
-              this.thumbs.delete(old);
-            }
-            resolve(url);
-          } catch (e) { this.thumbs.delete(key); reject(e); }
+            if (!this.thumbUrls.has(key)) this.storePreview(key, URL.createObjectURL(blob));
+          } catch (e) { this.thumbs.delete(key); this.thumbWait.delete(key); reject(e); }
         },
       });
       this.pump();
@@ -320,6 +425,7 @@ export class PdfEngine {
     if (this.dead) return;
     this.dead = true;
     for (const i of [...this.slots.keys()]) this.detach(i);
+    for (const k of [...this.drawn.keys()]) this.drop(k);
     for (const j of this.running.values()) { j.cancelled = true; j.task?.cancel(); }
     this.queue = [];
     for (const u of this.thumbUrls.values()) URL.revokeObjectURL(u);

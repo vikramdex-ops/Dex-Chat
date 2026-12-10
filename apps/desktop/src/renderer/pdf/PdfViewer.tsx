@@ -116,6 +116,10 @@ export default function PdfViewer({ name, size, load, onDownload, onOpenExternal
   const bytes = useRef<PdfSource | null>(null);
   const answer = useRef<((pw: string | null) => void) | null>(null);
   const pendingAnchor = useRef<Anchor | null>(null);
+  /** Set by the wheel and the pinch: the sharp drawing waits for those to stop, and for nothing else. */
+  const gesture = useRef(false);
+  /** A two-finger pinch under way; kept here so it survives the handlers being set up again mid-pinch. */
+  const pinchRef = useRef<{ d: number; z: number } | null>(null);
   const zoomRef = useRef(zoom);
   zoomRef.current = zoom;
 
@@ -210,24 +214,29 @@ export default function PdfViewer({ name, size, load, onDownload, onOpenExternal
   }, [fit, view.w, view.h, rotation, curSize?.w, curSize?.h]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // the drawing resolution follows the zoom once it stops changing
-  useEffect(() => { const t = setTimeout(() => setSettled(zoom), SETTLE_MS); return () => clearTimeout(t); }, [zoom]);
+  useEffect(() => {
+    if (!gesture.current) { setSettled(zoom); return; }
+    const t = setTimeout(() => { gesture.current = false; setSettled(zoom); }, SETTLE_MS);
+    return () => clearTimeout(t);
+  }, [zoom]);
 
   const mounted = useMemo(() => (status.kind === 'ready' ? pagesInView(layout, view, Math.max(400, view.h)) : []), [layout, view, status.kind]);
 
   // tell the engine what is in view (while zooming, the old drawings stretch until it settles)
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!engine || settled !== zoom) return;
-    const t = setTimeout(() => {
-      const visible = new Map<number, Rect>();
-      for (const i of mounted) {
-        const b = layout.boxes[i];
-        const r = visibleInPage(b, view, 256);
-        if (r) visible.set(i, { x: r.x / b.w, y: r.y / b.h, w: r.w / b.w, h: r.h / b.h });
-      }
-      engine.update({ scale: settled * PDF_TO_CSS, dpr: window.devicePixelRatio || 1, rotation, visible });
-    }, 40);
-    return () => clearTimeout(t);
-  }, [engine, settled, zoom, rotation, mounted, layout, view]);
+    // a fit that has not been applied yet (the file just opened): nothing is drawn at the zoom it is about to leave
+    if (fit && curSize && view.w && Math.abs(clampZoom(fit === 'width' ? fitWidthZoom(curSize, rotation, view.w) : fitPageZoom(curSize, rotation, view.w, view.h), minZoom) - zoom) > 1e-4) return;
+    const visible = new Map<number, Rect>();
+    for (const i of mounted) {
+      const b = layout.boxes[i];
+      const r = visibleInPage(b, view, 256);
+      if (r) visible.set(i, { x: r.x / b.w, y: r.y / b.h, w: r.w / b.w, h: r.h / b.h });
+    }
+    engine.update({ scale: settled * PDF_TO_CSS, dpr: window.devicePixelRatio || 1, rotation, visible, near: mounted.filter((i) => !visible.has(i)) });
+  }, [engine, settled, zoom, rotation, mounted, layout, view, fit]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => { engine?.setTextLayers(tool === 'text'); }, [engine, tool]);
 
   // ---------------------------------------------------------------- gestures
   useEffect(() => {
@@ -239,19 +248,21 @@ export default function PdfViewer({ name, size, load, onDownload, onOpenExternal
       if (!(e.ctrlKey || e.metaKey)) return;
       e.preventDefault();
       const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY;
+      gesture.current = true;
       zoomTo(zoomRef.current * Math.exp(-Math.max(-200, Math.min(200, dy)) * 0.0022), at(e.clientX, e.clientY));
     };
     // two fingers on a touch screen
-    let pinch: { d: number; z: number } | null = null;
     const dist = (t: TouchList) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
-    const tstart = (e: TouchEvent) => { if (e.touches.length === 2) { pinch = { d: dist(e.touches) || 1, z: zoomRef.current }; e.preventDefault(); } };
+    const tstart = (e: TouchEvent) => { if (e.touches.length === 2) { pinchRef.current = { d: dist(e.touches) || 1, z: zoomRef.current }; e.preventDefault(); } };
     const tmove = (e: TouchEvent) => {
+      const pinch = pinchRef.current;
       if (!pinch || e.touches.length !== 2) return;
       e.preventDefault();
       const mid = at((e.touches[0].clientX + e.touches[1].clientX) / 2, (e.touches[0].clientY + e.touches[1].clientY) / 2);
+      gesture.current = true;
       zoomTo(pinch.z * (dist(e.touches) / pinch.d), mid);
     };
-    const tend = (e: TouchEvent) => { if (e.touches.length < 2) pinch = null; };
+    const tend = (e: TouchEvent) => { if (e.touches.length < 2) pinchRef.current = null; };
     el.addEventListener('wheel', wheel, { passive: false });
     el.addEventListener('touchstart', tstart, { passive: false });
     el.addEventListener('touchmove', tmove, { passive: false });
@@ -588,7 +599,7 @@ function Thumb({ i, engine, on, rotation, onPick, root }: { i: number; engine: P
   useEffect(() => {
     if (!seen) return;
     let alive = true;
-    void engine.thumbnail(i, 104, window.devicePixelRatio || 1, rotation).then((u) => { if (alive) setSrc(u); }).catch(() => {});
+    void engine.thumbnail(i, rotation).then((u) => { if (alive) setSrc(u); }).catch(() => {});
     return () => { alive = false; };
   }, [seen, engine, i, rotation]);
   const info = engine.info(i);
