@@ -1162,6 +1162,11 @@ export class Messaging {
         let promoted: string[] = [];
         let demoted: string[] = [];
         let want: Set<string> | null = null;
+        // a value the hub does not know is refused by name, never skipped while the rest is saved
+        for (const field of ['postPolicy', 'addPolicy'] as const) {
+          if (d[field] !== undefined && d[field] !== 'everyone' && d[field] !== 'moderators') throw new MsgError(`Nothing was changed: ${field} must be "everyone" or "moderators".`);
+        }
+        if (d.moderators !== undefined && (!Array.isArray(d.moderators) || d.moderators.some((x) => typeof x !== 'string'))) throw new MsgError('Nothing was changed: moderators must be a list of people.');
         if (Array.isArray(d.moderators)) {
           // admins are members from the office: never a guest, an integration or someone outside the Space
           const people = new Map(this.users().map((u) => [u.id, u] as const));
