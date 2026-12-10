@@ -41,7 +41,8 @@ try {
   const help = P.page.locator('.menu button.help-entry');
   await help.waitFor();
   const hb = await help.boundingBox();
-  const plain = await P.page.getByRole('menuitem', { name: /^Preferences/ }).boundingBox();
+  // a plain row of the menu (Preferences became a door tile when the menu turned into one wide panel)
+  const plain = await P.page.locator('.menu button.me-away').boundingBox();
   assert.ok(hb && plain && hb.height > plain.height, 'Help me is a larger cell than the rows around it');
   await both(P.page, 'nine-03-help-me');
   await P.page.keyboard.press('Escape');
@@ -131,7 +132,7 @@ try {
   await card.getByRole('button', { name: 'Watch' }).click();
   await R.page.waitForFunction(() => { const v = document.querySelector('.room-share video') as HTMLVideoElement | null; return !!v && v.videoWidth > 0; }, null, { timeout: 25000 });
   assert.equal(await R.page.locator('.tb-controls button', { hasText: 'Mic off' }).count(), 1, 'Ravi watches with no microphone on');
-  assert.match(await P.page.locator('.tb-kind').innerText(), /SCREEN/);
+  assert.match(await P.page.locator('.tb-kind:not(.written-tag)').innerText(), /SCREEN/);
   await shot(R.page, 'nine-02-watching');
   await shot(P.page, 'nine-02-presenting');
   await P.page.getByRole('button', { name: /Leave Room/ }).click();

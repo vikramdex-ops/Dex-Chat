@@ -60,7 +60,7 @@ try {
   assert.ok(focused, 'a message has the keyboard and shows its tools');
   await shot(page, 'polish-03-keyboard');
   // Tab goes into the message's tools: on to its side-track button, and Enter opens it
-  for (let i = 0; i < 8 && await page.evaluate(() => document.activeElement?.getAttribute('title')) !== 'Side-track'; i++) await page.keyboard.press('Tab');
+  for (let i = 0; i < 8 && await page.evaluate(() => document.activeElement?.getAttribute('aria-label')) !== 'Side-track'; i++) await page.keyboard.press('Tab');
   assert.equal(await page.evaluate(() => !!document.activeElement?.closest('.msg .spine-tools')), true, 'Tab reaches the tools');
   await page.keyboard.press('Enter');
   await page.locator('.side-track').waitFor();

@@ -19,8 +19,8 @@ try {
   await page.locator('.sb-group-title', { hasText: 'Kept on top' }).waitFor();
   await page.getByRole('button', { name: 'Options for Old bid' }).click({ force: true });
   await page.getByRole('menuitem', { name: 'New drawer…' }).click();
-  await page.getByLabel('Drawer name').fill('Clients');
-  await page.getByRole('button', { name: 'Add', exact: true }).click();
+  await page.getByLabel("New drawer's name").fill('Clients');
+  await page.getByRole('button', { name: 'Add the drawer' }).click();
   await page.locator('.sb-group-title', { hasText: 'Clients' }).waitFor();
   await page.locator('.sb-row', { has: page.locator('.sb-name', { hasText: /^Announcements$/ }) }).click();
   await page.locator('.dock-locked').waitFor();

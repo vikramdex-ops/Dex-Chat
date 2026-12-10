@@ -41,7 +41,7 @@ try {
   assert.equal(direct.convId, dm.id);
   assert.ok(!direct.transcribe, 'a Direct call is not written down');
   for (const p of [a.page, b.page]) assert.equal(await p.locator('.written-tag').innerText(), 'NOT WRITTEN DOWN');
-  const idBefore = (await a.page.locator('.tb-id').innerText()).trim();
+  const idBefore = (await a.page.locator('.tb-id.mono').innerText()).trim();
   // both voices play for a while: nothing reaches the hub
   await sleep(20_000);
   assert.equal(written(), 0, 'nothing said in the Direct call is written');
@@ -62,7 +62,7 @@ try {
   // everyone sees it: the notice, the tag, the kind, the meeting ID
   for (const p of [a.page, b.page]) {
     await p.locator('.toast', { hasText: 'This call is now a meeting' }).waitFor({ timeout: 15000 });
-    assert.notEqual((await p.locator('.tb-id').innerText()).trim(), idBefore, 'the meeting has its own ID');
+    assert.notEqual((await p.locator('.tb-id.mono').innerText()).trim(), idBefore, 'the meeting has its own ID');
     assert.notEqual(await p.locator('.written-tag').innerText(), 'NOT WRITTEN DOWN');
     assert.equal(await p.locator('.tb-kind').first().innerText(), 'INSTANT');
     assert.equal(await p.locator('.room-write-ask').count(), 0);
@@ -87,7 +87,7 @@ try {
   await shot(a.page, '05-writing');
 
   // ------------------------------------------------------------ a third person: rung by Priya, in by the meeting's ID
-  const idText = (await a.page.locator('.tb-id').innerText()).trim();
+  const idText = (await a.page.locator('.tb-id.mono').innerText()).trim();
   assert.match(idText, /^ID \d{3}-\d{3}-\d{3}$/);
   await a.page.getByRole('button', { name: 'Ring someone' }).click();
   await a.page.getByLabel('Find someone to ring in').fill('meera');

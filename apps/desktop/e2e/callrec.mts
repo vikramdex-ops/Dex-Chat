@@ -24,7 +24,8 @@ try {
   await sleep(300);
   await shot(a.page, 'callrec-02b-recording-dark');
   await a.page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
-  await a.page.getByTitle('Stop recording').click();
+  // by its name: the pointer is resting on this button, and the app's tooltip holds its title meanwhile
+  await a.page.getByRole('button', { name: 'Stop recording' }).click();
   // the recording is kept on the hub, then shared with the conversation and played from the shelf
   await a.page.getByText('Kept on the hub.').waitFor({ timeout: 30000 });
   await shot(a.page, 'callrec-03-ready');

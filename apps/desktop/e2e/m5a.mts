@@ -58,6 +58,8 @@ try {
   // a guest joins with it through the join screen
   const g = await launch('ana', 'Ana Client', { invite: code });
   guestApp = g.app;
+  // a guest is met by the welcome sheet (what a guest sees and can do): read, then closed
+  await g.page.getByRole('dialog', { name: /^Welcome to/ }).getByRole('button', { name: 'Close' }).first().click({ timeout: 20000 });
   await g.page.getByRole('button', { name: /^Spaces/ }).first().click();
   // the Space shows on the Switchboard's tile strip (its name is in the tile) and opens in a Pane
   await g.page.locator('.sb-row', { hasText: 'Client P-12' }).waitFor();

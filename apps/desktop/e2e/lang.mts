@@ -10,7 +10,8 @@ try {
   for (const [code, pulse, spaces] of [['hi', 'पल्स', 'स्पेस'], ['ta', 'பல்ஸ்', 'ஸ்பேஸ்']] as const) {
     await page.evaluate((c) => localStorage.setItem('dex.language', c), code);
     await page.reload(); await page.locator('.frame').waitFor(); await sleep(800);
-    const bar = await page.locator('.lens-bar').innerText();
+    // the words as written, shown or not: where the caption buttons leave little room (Windows) long labels fold to icons
+    const bar = (await page.locator('.lens-bar').textContent()) ?? '';
     assert.ok(bar.includes(pulse), `${code} lens bar: ${bar}`);
     await shot(page, `lang-${code}-01-pulse`);
     await page.locator('.lens-bar button').nth(2).click(); await sleep(500);
