@@ -642,3 +642,73 @@ test('a date in the Control room is a date everywhere: a guest in no conversatio
   await until(ana, (s) => s.kind === 'rejected');
   assert.ok(!(await priya.request('conv.list')).find((c) => c.id === sp.id)!.members.includes(anaId));
 });
+
+test('"May invite guests" ends when the person is made a guest, and does not come back when they are made a member again', async () => {
+  const o = await office();
+  const { hub, owner, priya } = o;
+  const flag = () => (hub.store.db.prepare('SELECT guest_inviter FROM users WHERE id = ?').get(me(priya)) as { guest_inviter: number | null }).guest_inviter;
+  const seen = async () => (await owner.request('directory.list')).users.find((u) => u.id === me(priya))!.guestInviter === true;
+  await owner.request('admin.setGuestInviter', { userId: me(priya), on: true });
+  assert.equal(await seen(), true);
+  await owner.request('admin.setRole', { userId: me(priya), role: 'guest' });
+  assert.equal(flag(), null, 'the mark is taken off, not only hidden');
+  await owner.request('admin.setRole', { userId: me(priya), role: 'member' });
+  assert.equal(await seen(), false, 'a member again: an administrator ticks it again if she is to invite');
+  assert.equal(flag(), null);
+});
+
+test('access ends on its date, not at the timer’s next turn: a guest whose time in a conversation is up cannot send or read there, and is taken out at once', async () => {
+  const o = await office();
+  const { hub, priya } = o;
+  const a = await priya.request('conv.create', { kind: 'space', name: 'Space A', private: true });
+  const b = await priya.request('conv.create', { kind: 'space', name: 'Space B', private: true });
+  const ana = guest(o, (await priya.request('guests.inviteToSpace', { convId: a.id, name: 'Ana Client', days: 7 })).code);
+  await until(ana, (s) => s.kind === 'ready');
+  const anaId = me(ana);
+  await priya.request('conv.addMembers', { convId: b.id, userIds: [anaId] });
+  await send(priya, a.id, 'For Ana, while her access runs');
+  await send(ana, a.id, 'Thanks');
+  // her time in Space A is up; the hub's timer has not come round yet
+  hub.store.db.prepare('UPDATE guest_grants SET until = ? WHERE user_id = ? AND conv_id = ?').run(Date.now() - 1000, anaId, a.id);
+  await assert.rejects(send(ana, a.id, 'One more thing'), /Conversation not found/);
+  await assert.rejects(ana.request('msg.list', { convId: a.id }), /Conversation not found/);
+  assert.deepEqual(await names(ana), ['Space B'], 'nor is it in her list');
+  await send(ana, b.id, 'Still here');
+  assert.ok(((await priya.request('msg.list', { convId: a.id })).messages as Message[]).length >= 2, 'the people of the office read on as before');
+  // and the refusal brought the ending forward: she is out of Space A now
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(hub.store.db.prepare('SELECT COUNT(*) AS n FROM conv_members WHERE conv_id = ? AND user_id = ?').get(a.id, anaId)!.n, 0);
+  assert.equal(hub.store.db.prepare('SELECT COUNT(*) AS n FROM guest_grants WHERE user_id = ? AND conv_id = ? AND ended_at IS NULL').get(anaId, a.id)!.n, 0);
+  assert.equal(hub.store.db.prepare('SELECT COUNT(*) AS n FROM guest_grants WHERE user_id = ? AND conv_id = ? AND ended_at IS NULL').get(anaId, b.id)!.n, 1, 'her other access is untouched');
+});
+
+test('an ending whose last step fails is made good at the timer’s next turn: an ended guest’s notifications do not stay on', async () => {
+  const server = http.createServer((req, res) => { req.resume(); req.on('end', () => { res.writeHead(201).end(); }); });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
+  cleanups.push(() => new Promise<void>((r) => server.close(() => r())));
+  const endpoint = `http://127.0.0.1:${(server.address() as AddressInfo).port}/push/ana`;
+  const ua = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']) as CryptoKeyPair;
+  const keys = { p256dh: Buffer.from(await crypto.subtle.exportKey('raw', ua.publicKey)).toString('base64url'), auth: Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString('base64url') };
+  const prefs = { notifyFor: 'all', showPreviews: true, quietFrom: null, quietTo: null, zone: 'Asia/Kolkata', silent: false } as never;
+  const o = await office({ webPush: { allowLocal: true } });
+  const { hub, priya } = o;
+  const subs = () => (hub.store.db.prepare('SELECT COUNT(*) AS n FROM push_subs WHERE user_id = ?').get(anaId) as { n: number }).n;
+  const owed = () => (hub.store.db.prepare('SELECT COUNT(*) AS n FROM guest_cutoffs').get() as { n: number }).n;
+  const a = await priya.request('conv.create', { kind: 'space', name: 'Space A', private: true });
+  const ana = guest(o, (await priya.request('guests.inviteToSpace', { convId: a.id, name: 'Ana Client', days: 7 })).code);
+  await until(ana, (s) => s.kind === 'ready');
+  const anaId = me(ana);
+  await ana.request('push.subscribe', { endpoint, keys, prefs });
+  assert.equal(subs(), 1);
+  // the step after the ending is written goes wrong once (a locked file, say)
+  const push = (hub as unknown as { webPush: { unsubscribe(id: string): void } }).webPush;
+  const real = push.unsubscribe.bind(push);
+  let failed = 0;
+  push.unsubscribe = (id: string) => { if (!failed++) throw new Error('database is locked'); real(id); };
+  await priya.request('guests.end', { userId: anaId });
+  assert.equal(failed, 1);
+  assert.equal(hub.store.db.prepare('SELECT COUNT(*) AS n FROM guest_grants WHERE user_id = ? AND ended_at IS NULL').get(anaId)!.n, 0, 'the ending itself stands');
+  hub.guests.tick();
+  assert.equal(subs(), 0, 'tried again: her subscription is gone');
+  assert.equal(owed(), 0, 'and nothing is owed any more');
+});

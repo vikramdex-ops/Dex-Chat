@@ -8,7 +8,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { CSSProperties, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon, Popover, useToast } from '../ui.tsx';
-import type { Raster } from './raster.ts';
+import { Raster, alongside } from './raster.ts';
 import { PdfEngine } from './engine.ts';
 import type { PageInfo } from './engine.ts';
 import { describeFailure, loadPdfjs, openPdf } from './pdfjs.ts';
@@ -110,6 +110,8 @@ export default function PdfViewer({ name, size, load, onDownload, onOpenExternal
   const [fit, setFit] = useState<Fit>(() => (first ? (phoneWidth() ? 'width' : opensWhole(first.size) ? 'page' : 'width') : null));
   /** Pages read for their text so far, and how many of them hold any (null until the reading starts). */
   const [scan, setScan] = useState<{ read: number; withText: number } | null>(null);
+  /** The whole file is being drawn by PDF.js (PDFium could not take it): said in one quiet line. */
+  const [slow, setSlow] = useState(false);
   const [rotation, setRotation] = useState(0);
   const [tool, setTool] = useState<'hand' | 'text'>('hand');
   const [strip, setStrip] = useState(() => !phoneWidth());
@@ -140,20 +142,27 @@ export default function PdfViewer({ name, size, load, onDownload, onOpenExternal
     let eng: PdfEngine | null = null;
     let gaveUp = false;
     let raster: Promise<Raster | null> = Promise.resolve(null);
+    /** False once PDF.js could not open the file: PDFium's workers are then of no use. */
+    let usable = true;
     setStatus({ kind: 'loading' });
+    setSlow(false);
     (async () => {
       try {
         bytes.current ??= await load();
-        // PDFium's workers start on the file while PDF.js opens it
-        raster = import('./raster.ts').then((m) => m.Raster.open(bytes.current!)).catch(() => null);
+        // PDFium's workers start on the file while PDF.js opens it; on a PC too busy to start them in time they are tried once more, later
+        raster = Raster.open(bytes.current, {
+          wanted: () => alive && usable,
+          late: (r) => { if (eng) eng.adopt(r); else raster = Promise.resolve(r); },
+        });
         const lib = await loadPdfjs();
-        const { doc } = await openPdf(bytes.current, (wrong) => new Promise<string | null>((resolve) => {
+        const { doc } = await alongside(() => { usable = false; return raster; }, () => openPdf(bytes.current!, (wrong) => new Promise<string | null>((resolve) => {
           if (!alive) { resolve(null); return; }
           answer.current = (pw) => { answer.current = null; if (pw === null) gaveUp = true; resolve(pw); };
           setStatus({ kind: 'password', wrong });
-        }));
+        })));
         if (!alive) { void doc.loadingTask.destroy(); void raster.then((r) => r?.destroy()); return; }
         eng = new PdfEngine(lib, doc, raster);
+        eng.onFallback = (whole) => { if (alive) setSlow(whole); };
         if (first) eng.seedPreview(0, first.url);
         const page1 = await eng.loadInfo(0);
         if (!alive) { eng.destroy(); return; }
@@ -170,8 +179,7 @@ export default function PdfViewer({ name, size, load, onDownload, onOpenExternal
         setTimeout(read, 1500);
         void eng.loadAllInfo(() => { if (alive) setSizes(all()); });
       } catch (e) {
-        // PDFium's workers were started on the file before PDF.js said it could not open it
-        if (!eng) void raster.then((r) => r?.destroy());
+        // PDFium's workers, started on the file before PDF.js said it could not open it, are closed by `alongside`
         if (alive) setStatus({ kind: 'failed', failure: gaveUp ? { kind: 'locked' } : describeFailure(e) });
       }
     })();
@@ -475,7 +483,9 @@ export default function PdfViewer({ name, size, load, onDownload, onOpenExternal
   const paper = curSize ? paperName(curSize) : null;
   // separate pieces, so "12 pages" is translated and the sheet size is not
   const meta = ['PDF', ...(status.kind === 'ready' ? [count === 1 ? '1 page' : `${count} pages`] : []),
-    ...(status.kind === 'ready' && curSize ? [`${paper ? `${paper} · ` : ''}${sizeInMm(rotatedSize(curSize, 0))}`] : []), ...(size ? [formatBytes(size)] : [])];
+    ...(status.kind === 'ready' && curSize ? [`${paper ? `${paper} · ` : ''}${sizeInMm(rotatedSize(curSize, 0))}`] : []), ...(size ? [formatBytes(size)] : []),
+    // said only when the whole file is drawn the slower way, never for a page or two
+    ...(status.kind === 'ready' && slow ? ['Drawn the slower way'] : [])];
   const ready = status.kind === 'ready' && !!engine;
 
   const sheet = (

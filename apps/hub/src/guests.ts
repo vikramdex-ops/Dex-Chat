@@ -55,6 +55,7 @@ CREATE TABLE IF NOT EXISTS guest_grants (
 CREATE INDEX IF NOT EXISTS guest_grants_user ON guest_grants (user_id, ended_at);
 CREATE INDEX IF NOT EXISTS guest_grants_due ON guest_grants (ended_at, until);
 CREATE TABLE IF NOT EXISTS guest_signed_out (device_id TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS guest_cutoffs (user_id TEXT PRIMARY KEY, device_ids TEXT NOT NULL, at INTEGER NOT NULL);
 `;
 /** In invite_id for access an administrator dated by hand (Extend, for a guest who had no invite). */
 const BY_ADMIN = 'by-admin';
@@ -96,6 +97,7 @@ export class Guests {
    * administrator ticks "May invite guests" for them (Control room ▸ People & roles).
    */
   inviterFromOne: ((userId: string) => boolean) | null = null;
+  private overdue: NodeJS.Immediate | null = null;
 
   constructor(store: Store, messaging: Messaging, cutOff: Guests['cutOff']) {
     this.store = store;
@@ -114,6 +116,13 @@ export class Guests {
       done: (convId, kind, guestIds, by) => { for (const g of guestIds) this.entered(g, convId, kind, by.id); },
     };
     messaging.guestAllowed = (convId, userId) => this.allowedBack(convId, userId);
+    // access ends on its date: a guest whose time in a conversation is up is refused there at once (messaging checks the
+    // grants), and that refusal brings the ending forward instead of leaving it to the timer's next turn
+    messaging.guestGrants = true;
+    messaging.guestOverdue = () => {
+      if (this.overdue) return;
+      this.overdue = setImmediate(() => { this.overdue = null; try { this.tick(); } catch (err) { this.problem('guest access not ended on its date', err as Error); } });
+    };
     messaging.onDeleted.push((convId) => this.withdrawFor(convId));
   }
 
@@ -355,7 +364,22 @@ export class Guests {
     }
     this.store.audit(actor, why === 'expired' ? 'guest.expired' : 'guest.ended', userId, null);
     const all = this.store.devices().filter((x) => x.userId === userId).map((x) => x.id);
-    this.afterEnding.push(() => this.cutOff(userId, all)); // connections closed, notifications stopped
+    // connections closed, notifications stopped: owed from the moment the ending is written (the same transaction), and
+    // struck off only once done, so a failure or a hub that stops in between is made good at the timer's next turn
+    this.db.prepare('INSERT INTO guest_cutoffs (user_id, device_ids, at) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET device_ids = excluded.device_ids, at = excluded.at').run(userId, JSON.stringify(all), Date.now());
+    this.afterEnding.push(() => this.cutOffOwed(userId));
+  }
+
+  /** Close an ended guest's connections and drop their push and missed-notification rows; kept owing until it has worked. */
+  private cutOffOwed(userId: string): void {
+    const r = this.db.prepare('SELECT device_ids FROM guest_cutoffs WHERE user_id = ?').get(userId) as { device_ids: string } | undefined;
+    if (!r) return;
+    // back in meanwhile on a new invite: there is nothing to cut off any more
+    if (this.live(userId).length) { this.db.prepare('DELETE FROM guest_cutoffs WHERE user_id = ?').run(userId); return; }
+    let ids: string[] = [];
+    try { ids = (JSON.parse(r.device_ids) as unknown[]).filter((x): x is string => typeof x === 'string'); } catch { /* none named */ }
+    this.cutOff(userId, ids);
+    this.db.prepare('DELETE FROM guest_cutoffs WHERE user_id = ?').run(userId);
   }
 
   /** A Space was deleted: its open invites are withdrawn for good (restoring the Space does not bring them back). */
@@ -476,6 +500,14 @@ export class Guests {
       AND NOT EXISTS (SELECT 1 FROM guest_grants g WHERE g.user_id = a.user_id AND g.ended_at IS NULL)`).all(now) as Array<{ user_id: string }>;
     for (const r of dated) {
       try { this.endAll(r.user_id, null, 'expired'); } catch (err) { this.problem(`guest access not ended for ${r.user_id}`, err as Error); }
+    }
+    // an ending whose last step (connections, notifications) did not go through
+    for (const r of this.db.prepare('SELECT user_id, at FROM guest_cutoffs').all() as Array<{ user_id: string; at: number }>) {
+      try { this.cutOffOwed(r.user_id); } catch (err) {
+        this.problem(`ended guest ${r.user_id} not cut off yet`, err as Error);
+        // their devices are revoked whatever happens here (nothing is sent to a revoked device); after a day it is left at that
+        if (now - r.at > DAY) this.db.prepare('DELETE FROM guest_cutoffs WHERE user_id = ?').run(r.user_id);
+      }
     }
   }
   /** Set by the hub: its log. */

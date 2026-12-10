@@ -69,6 +69,7 @@ try {
   // the label that says whether the PDF has text is never cut off by the words before it (it was, at this width)
   const kindBox = await page.evaluate(() => { const k = document.querySelector('.pdfv-kind')?.getBoundingClientRect(); const m = document.querySelector('.pdfv-meta')!.getBoundingClientRect(); return k ? [k.left >= m.left - 0.5, k.right <= m.right + 0.5, k.width > 40] : null; });
   if (kindBox) assert.deepEqual(kindBox, [true, true, true], 'the text label is whole in the header');
+  assert.doesNotMatch(await page.locator('.pdfv-meta').innerText(), /slower way/i, 'a file PDFium draws says nothing about engines');
   let st = await canvasStats();
   assert.equal(st.tiles, 0, 'the whole sheet fits one canvas');
   // 100%: real size, a sheet far bigger than the screen: tiles, never a giant canvas
@@ -193,6 +194,8 @@ try {
   await page.getByLabel('Password').fill('site42');
   await page.getByRole('button', { name: 'Open', exact: true }).click();
   await settle(800);
+  // PDFium has no password for it: the whole file is PDF.js's, and the viewer says so in one quiet line
+  await page.waitForFunction(() => /drawn the slower way/i.test(document.querySelector('.pdfv-meta')?.textContent ?? ''), null, { timeout: 10000 });
   await page.keyboard.press('Control+f');
   await page.getByRole('search').getByLabel('Find in this PDF').fill('confidential');
   await page.waitForFunction(() => document.querySelector('.pdfv-count')?.textContent === '1 of 1', null, { timeout: 20000 });

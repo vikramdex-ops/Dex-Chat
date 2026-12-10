@@ -167,7 +167,7 @@ export class Refused extends OneError {
 }
 /** This One has no bridge (or not the part asked for): Nib then works as it does without One. */
 export class OneOlder extends OneError {}
-/** One did not answer in time: what was sent may have been taken all the same, so nothing is concluded from it. */
+/** One did not answer in time, or the connection was lost after the request went out: what was sent may have been taken all the same, so nothing is concluded from it. */
 export class OneSilent extends OneError {}
 /** What a Dexterity One offers the hub: `bridge` 0 = day sheets only (older); 3 = the bridge by linked employee number (1 and 2 were never released). `office`: One's own name for itself. */
 export interface OneCaps { bridge: number; office: string | null; permMaxMin: number | null; /** One answers a repeated request name with the request it made. */ refs: boolean }
@@ -294,7 +294,11 @@ export class OneLink {
           });
         });
         req.setTimeout(TIMEOUT_MS, () => req.destroy(new OneSilent('Dexterity One did not answer in time.')));
-        req.on('error', (err) => reject(err instanceof OneError ? err : new OneError('Dexterity One could not be reached.')));
+        // a connection that was made and then lost: One may have taken what was sent, exactly as with no answer in time.
+        // One never reached at all (nothing listening, no route) took nothing
+        let reached = !!sock;
+        req.on('socket', (s) => { if (!s.connecting) reached = true; else s.once('connect', () => { reached = true; }); });
+        req.on('error', (err) => reject(err instanceof OneError ? err : reached ? new OneSilent('Dexterity One dropped the connection before it answered.') : new OneError('Dexterity One could not be reached.')));
         req.end(data);
       };
       if (u.protocol === 'http:') { send(); return; }
