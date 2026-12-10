@@ -352,20 +352,31 @@ export class Messaging {
     try { return (JSON.parse(c.deleted_members ?? '[]') as Array<{ user_id: string }>).map((r) => r.user_id); } catch { return []; }
   }
 
-  /** A deleted Space opens, read-only, for administrators, its owner and the people from the office who were in it. Never for a guest or client. */
+  /**
+   * A deleted Space's messages and files open, read-only, for the people from the office who were in it when it
+   * was deleted (its owner among them). Never for a guest or client, and not for an administrator who was not
+   * in it: deleting a Space is not a way to read it.
+   */
   private mayViewDeleted(c: ConvRow, user: PublicUser): boolean {
     if (!c.deleted_at || user.role === 'guest' || user.role === 'bot') return false;
-    return this.owns(c, user) || this.wasIn(c).includes(user.id);
+    return this.wasIn(c).includes(user.id);
   }
 
   /** Who brings a deleted Space back: its owner or an administrator only (owner's ruling, 10 December 2026). */
   private mayRestoreDeleted(c: ConvRow, user: PublicUser): boolean {
-    return this.mayViewDeleted(c, user) && this.owns(c, user);
+    return !!c.deleted_at && this.owns(c, user);
   }
 
+  /** Who sees a deleted Space in the list (its name, who was in it, when it went): those who may open it or restore it. */
+  private mayListDeleted(c: ConvRow, user: PublicUser): boolean {
+    return this.mayViewDeleted(c, user) || this.mayRestoreDeleted(c, user);
+  }
+
+  /** A deleted Space this person may open and read. */
   private deletedConv(convId: unknown, me: PublicUser): ConvRow {
     const c = typeof convId === 'string' ? this.conv(convId) : undefined;
-    if (!c || !this.mayViewDeleted(c, me)) throw new MsgError('Conversation not found.');
+    if (!c || !this.mayListDeleted(c, me)) throw new MsgError('Conversation not found.');
+    if (!this.mayViewDeleted(c, me)) throw new MsgError('You were not in this group when it was deleted, so its messages and files stay closed to you. You can restore it for the people who were in it.');
     return c;
   }
 
@@ -382,7 +393,7 @@ export class Messaging {
       id: c.id, name: c.name, topic: c.topic, project: c.project ?? null, private: !!c.private, createdBy: c.created_by, createdAt: c.created_at,
       deletedBy: c.deleted_by ?? null, deletedAt: c.deleted_at ?? 0, members: this.wasIn(c),
       messages: (this.db.prepare('SELECT COUNT(*) AS n FROM messages WHERE conv_id = ? AND deleted = 0 AND system IS NULL').get(c.id) as { n: number }).n,
-      canRestore: this.mayRestoreDeleted(c, me),
+      canRestore: this.mayRestoreDeleted(c, me), canOpen: this.mayViewDeleted(c, me),
     };
   }
 
@@ -394,14 +405,59 @@ export class Messaging {
     return !!this.db.prepare('SELECT 1 FROM conv_members WHERE conv_id = ? AND user_id = ?').get(convId, userId);
   }
 
+  /**
+   * The Space's owner, one of its admins, or an administrator of the office. The owner and the admins hold
+   * their powers only while they are from the office (a member made a guest has none) and in the Space.
+   */
   private isModerator(c: ConvRow, user: PublicUser): boolean {
-    if (user.role === 'owner' || user.role === 'admin' || c.created_by === user.id) return true;
-    return !!this.db.prepare('SELECT 1 FROM conv_members WHERE conv_id = ? AND user_id = ? AND moderator = 1').get(c.id, user.id);
+    if (user.role === 'guest' || user.role === 'bot') return false;
+    if (user.role === 'owner' || user.role === 'admin') return true;
+    const m = this.db.prepare('SELECT moderator FROM conv_members WHERE conv_id = ? AND user_id = ?').get(c.id, user.id) as { moderator: number } | undefined;
+    return !!m && (c.created_by === user.id || m.moderator === 1);
   }
 
-  /** The Space's owner (whoever made it, or was handed it), or an administrator of the office. */
+  /**
+   * The Space's owner (whoever made it, or was handed it), or an administrator of the office. Having made a
+   * Space is not enough: its owner is someone from the office who is in it now (for a deleted Space: who was
+   * in it when it was deleted).
+   */
   private owns(c: ConvRow, user: PublicUser): boolean {
-    return user.role === 'owner' || user.role === 'admin' || c.created_by === user.id;
+    if (user.role === 'guest' || user.role === 'bot') return false;
+    if (user.role === 'owner' || user.role === 'admin') return true;
+    return c.created_by === user.id && (c.deleted_at ? this.wasIn(c).includes(user.id) : this.isMember(c.id, user.id));
+  }
+
+  /**
+   * Who a Space passes to when its owner goes (leaves, is removed, or becomes a guest): its longest-standing
+   * admin, else its longest-standing member from the office. Null when only guests and integrations would be left.
+   */
+  private heirOf(convId: string, goingId: string): string | null {
+    const people = new Map(this.users().map((u) => [u.id, u] as const));
+    const staff = (this.db.prepare('SELECT user_id, moderator FROM conv_members WHERE conv_id = ? AND user_id != ? ORDER BY joined_at').all(convId, goingId) as Array<{ user_id: string; moderator: number }>)
+      .filter((r) => { const u = people.get(r.user_id); return !!u && u.role !== 'guest' && u.role !== 'bot'; });
+    return (staff.find((r) => r.moderator === 1) ?? staff[0])?.user_id ?? null;
+  }
+
+  private handOn(convId: string, heir: string): void {
+    this.db.prepare('UPDATE conversations SET created_by = ? WHERE id = ?').run(heir, convId);
+    this.db.prepare('UPDATE conv_members SET moderator = 0 WHERE conv_id = ? AND user_id = ?').run(convId, heir);
+  }
+
+  /**
+   * Someone from the office was made a guest: they stop being an admin of any Space, and the Spaces they own
+   * pass on (as when an owner leaves). A Space with nobody from the office left in it keeps no working owner:
+   * an administrator of the office looks after it.
+   */
+  demotedToGuest(userId: string, actorId: string): void {
+    const owned = this.db.prepare("SELECT id FROM conversations WHERE kind = 'space' AND everyone = 0 AND deleted_at IS NULL AND created_by = ?").all(userId) as Array<{ id: string }>;
+    const touched = new Set((this.db.prepare('SELECT conv_id FROM conv_members WHERE user_id = ? AND moderator = 1').all(userId) as Array<{ conv_id: string }>).map((r) => r.conv_id));
+    this.db.prepare('UPDATE conv_members SET moderator = 0 WHERE user_id = ?').run(userId);
+    for (const { id } of owned) {
+      const heir = this.isMember(id, userId) ? this.heirOf(id, userId) : null;
+      if (heir) { this.handOn(id, heir); this.notice(id, actorId, 'owner', [heir]); }
+      touched.add(id);
+    }
+    for (const id of touched) this.pushConv(id);
   }
 
   /** Called on the hub timer: timed mutes end. */
@@ -817,16 +873,11 @@ export class Messaging {
         // an owner who leaves hands the Space on: to its longest-standing admin, else its longest-standing member from the office
         let heir: string | null = null;
         if (c.kind === 'space' && c.created_by === me.id) {
-          const staff = (this.db.prepare('SELECT user_id, moderator FROM conv_members WHERE conv_id = ? AND user_id != ? ORDER BY joined_at').all(c.id, me.id) as Array<{ user_id: string; moderator: number }>)
-            .filter((r) => { const u = this.users().find((x) => x.id === r.user_id); return !!u && u.role !== 'guest' && u.role !== 'bot'; });
-          heir = (staff.find((r) => r.moderator === 1) ?? staff[0])?.user_id ?? null;
+          heir = this.heirOf(c.id, me.id);
           if (!heir && before.length > 1) throw new MsgError('Only guests would be left here. Archive the Space, or add a colleague before you leave.');
         }
         this.db.prepare('DELETE FROM conv_members WHERE conv_id = ? AND user_id = ?').run(c.id, me.id);
-        if (heir) {
-          this.db.prepare('UPDATE conversations SET created_by = ? WHERE id = ?').run(heir, c.id);
-          this.db.prepare('UPDATE conv_members SET moderator = 0 WHERE conv_id = ? AND user_id = ?').run(c.id, heir);
-        }
+        if (heir) this.handOn(c.id, heir);
         this.deliver([me.id], 'conv.removed', () => ({ convId: c.id }));
         this.pushConv(c.id, before.filter((u) => u !== me.id));
         this.notice(c.id, me.id, 'left', [me.id]);
@@ -902,11 +953,16 @@ export class Messaging {
         if (!this.isMember(c.id, uid)) throw new MsgError('They are not in this Space.');
         if (uid === c.created_by && me.role !== 'owner' && me.role !== 'admin') throw new MsgError('The owner of a Space cannot be removed from it.');
         const before = this.members(c.id);
+        // an owner who is removed hands the Space on, as when they leave
+        const heir = uid === c.created_by ? this.heirOf(c.id, uid) : null;
+        if (uid === c.created_by && !heir) throw new MsgError('Only guests would be left here. Add a colleague, or archive the Space, before removing its owner.');
         this.db.prepare('DELETE FROM conv_members WHERE conv_id = ? AND user_id = ?').run(c.id, uid);
+        if (heir) this.handOn(c.id, heir);
         this.deliver([uid], 'conv.removed', () => ({ convId: c.id }));
         this.pushConv(c.id, before.filter((u) => u !== uid));
         this.notice(c.id, me.id, 'removed', [uid]);
-        return this.view(c, me.id);
+        if (heir) this.notice(c.id, me.id, 'owner', [heir]);
+        return this.view(this.conv(c.id)!, me.id);
       }
 
       case 'conv.addMembers': {
@@ -1004,8 +1060,8 @@ export class Messaging {
 
       case 'conv.delete': {
         const c = typeof d.convId === 'string' ? this.conv(d.convId) : undefined;
-        const admin = me.role === 'owner' || me.role === 'admin';
-        if (!c || c.deleted_at || (!admin && !this.isMember(c.id, me.id))) throw new MsgError('Conversation not found.');
+        // only from inside: the owner, or an administrator of the office who is in the Space
+        if (!c || c.deleted_at || !this.isMember(c.id, me.id)) throw new MsgError('Conversation not found.');
         if (c.kind !== 'space' || c.everyone) throw new MsgError('Only Spaces can be deleted.');
         if (!this.owns(c, me)) throw new MsgError('Only the owner of this Space or an administrator can delete it.');
         this.notice(c.id, me.id, 'deleted', []);
@@ -1023,7 +1079,8 @@ export class Messaging {
       }
 
       case 'conv.restore': {
-        const c = this.deletedConv(d.convId, me);
+        const c = typeof d.convId === 'string' ? this.conv(d.convId) : undefined;
+        if (!c || !this.mayListDeleted(c, me)) throw new MsgError('Conversation not found.');
         if (!this.mayRestoreDeleted(c, me)) throw new MsgError('Only the owner of this Space or an administrator can restore it.');
         let rows: Array<Record<string, string | number | null>> = [];
         try { rows = JSON.parse(c.deleted_members ?? '[]') as typeof rows; } catch { /* nobody to put back */ }
@@ -1041,13 +1098,15 @@ export class Messaging {
         this.pushConv(c.id);
         this.notice(c.id, me.id, 'undeleted', []);
         this.audit(me.id, 'conv.restore', c.id, { name: c.name, members: rows.length });
-        return this.view(this.conv(c.id)!, me.id) satisfies Ops['conv.restore']['res'];
+        // an administrator who restores a Space they are not in gets it back for its people, not a look inside
+        const back = this.view(this.conv(c.id)!, me.id);
+        return (this.isMember(c.id, me.id) ? back : { ...back, lastMessage: null }) satisfies Ops['conv.restore']['res'];
       }
 
       case 'conv.deleted.list': {
         if (me.role === 'guest' || me.role === 'bot') return [] satisfies Ops['conv.deleted.list']['res'];
         const rows = this.db.prepare('SELECT * FROM conversations WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC').all() as unknown as ConvRow[];
-        return rows.filter((c) => this.mayViewDeleted(c, me)).map((c) => this.deletedView(c, me)) satisfies Ops['conv.deleted.list']['res'];
+        return rows.filter((c) => this.mayListDeleted(c, me)).map((c) => this.deletedView(c, me)) satisfies Ops['conv.deleted.list']['res'];
       }
 
       case 'conv.deleted.messages': {
@@ -1099,15 +1158,15 @@ export class Messaging {
         const c = this.requireMember(String(d.convId), me.id);
         if (c.kind !== 'space') throw new MsgError('Only Spaces have these settings.');
         if (!this.isModerator(c, me)) throw new MsgError('Only the person who created this Space, a moderator or an administrator can change it.');
-        if (d.postPolicy === 'everyone' || d.postPolicy === 'moderators') this.db.prepare('UPDATE conversations SET post_policy = ? WHERE id = ?').run(d.postPolicy, c.id);
-        if (d.addPolicy === 'everyone' || d.addPolicy === 'moderators') this.db.prepare('UPDATE conversations SET add_policy = ? WHERE id = ?').run(d.addPolicy, c.id);
+        // everything asked for is checked first, then written together: a refused list of admins changes nothing else
         let promoted: string[] = [];
         let demoted: string[] = [];
+        let want: Set<string> | null = null;
         if (Array.isArray(d.moderators)) {
           // admins are members from the office: never a guest, an integration or someone outside the Space
           const people = new Map(this.users().map((u) => [u.id, u] as const));
           const members = new Set(this.members(c.id));
-          const want = new Set(d.moderators.filter((x): x is string => typeof x === 'string' && x !== c.created_by));
+          want = new Set(d.moderators.filter((x): x is string => typeof x === 'string' && x !== c.created_by));
           for (const u of want) {
             const p = people.get(u);
             if (!members.has(u) || !p) throw new MsgError('Only people in this Space can be its admins.');
@@ -1115,11 +1174,20 @@ export class Messaging {
             if (p.role === 'bot') throw new MsgError('An integration cannot be an admin of a Space.');
           }
           const had = new Set((this.db.prepare('SELECT user_id FROM conv_members WHERE conv_id = ? AND moderator = 1').all(c.id) as Array<{ user_id: string }>).map((r) => r.user_id));
-          promoted = [...want].filter((u) => !had.has(u));
-          demoted = [...had].filter((u) => !want.has(u));
-          this.db.prepare('UPDATE conv_members SET moderator = 0 WHERE conv_id = ?').run(c.id);
-          for (const u of want) this.db.prepare('UPDATE conv_members SET moderator = 1 WHERE conv_id = ? AND user_id = ?').run(c.id, u);
+          const wanted = want;
+          promoted = [...wanted].filter((u) => !had.has(u));
+          demoted = [...had].filter((u) => !wanted.has(u));
         }
+        this.db.exec('BEGIN');
+        try {
+          if (d.postPolicy === 'everyone' || d.postPolicy === 'moderators') this.db.prepare('UPDATE conversations SET post_policy = ? WHERE id = ?').run(d.postPolicy, c.id);
+          if (d.addPolicy === 'everyone' || d.addPolicy === 'moderators') this.db.prepare('UPDATE conversations SET add_policy = ? WHERE id = ?').run(d.addPolicy, c.id);
+          if (want) {
+            this.db.prepare('UPDATE conv_members SET moderator = 0 WHERE conv_id = ?').run(c.id);
+            for (const u of want) this.db.prepare('UPDATE conv_members SET moderator = 1 WHERE conv_id = ? AND user_id = ?').run(c.id, u);
+          }
+          this.db.exec('COMMIT');
+        } catch (err) { this.db.exec('ROLLBACK'); throw err; }
         this.pushConv(c.id);
         if (promoted.length) this.notice(c.id, me.id, 'promoted', promoted);
         if (demoted.length) this.notice(c.id, me.id, 'demoted', demoted);

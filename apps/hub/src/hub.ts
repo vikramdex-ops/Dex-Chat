@@ -1901,6 +1901,8 @@ export class Hub {
         if (role === target.role) return target;
         const user = this.store.updateUser(target.id, { role });
         this.store.audit(me.id, 'user.role', target.id, { from: target.role, to: role });
+        // a guest owns and runs no Space: theirs pass on, and they stop being an admin of any
+        if (role === 'guest') this.messaging.demotedToGuest(target.id, me.id);
         const told = role === 'owner' ? 'You are now an **owner**: you can configure everything in the Control room and choose the administrators and the other owners.'
           : role === 'admin' ? (target.role === 'owner' ? 'You are now an **administrator** instead of an owner: you can still configure the office in the Control room.' : 'You are now an **administrator**: the Control room is in your tile menu.')
           : role === 'member' ? (target.role === 'guest' ? 'You are now a **member** of the office: you can see open Spaces and the whole Directory.' : target.role === 'owner' ? 'You are no longer an owner.' : 'You are no longer an administrator.')

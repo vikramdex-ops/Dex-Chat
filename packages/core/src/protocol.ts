@@ -409,6 +409,8 @@ export interface DeletedGroup {
   messages: number;
   /** The viewer may restore it. */
   canRestore: boolean;
+  /** The viewer may open its messages and files: they were in it when it was deleted. Missing on older hubs (which open it for whoever sees it). */
+  canOpen?: boolean;
 }
 
 export interface FileInfo {

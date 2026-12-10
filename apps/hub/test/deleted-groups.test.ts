@@ -79,14 +79,20 @@ test('deleting a Space hides it for everyone and erases nothing; people from the
   assert.ok((await owner.request('admin.compliance.get')).holds.some((h) => h.targetId === sp.id), 'a held Space stays held');
   assert.equal(hub.compliance.purge(Date.now() + 4000 * 86400_000), 0, 'and nothing of it is purged');
 
-  // people from the office who were in it see it under Deleted groups and read it; an administrator sees all; others nothing
-  for (const c of [priya, ravi, owner]) {
+  // people from the office who were in it see it under Deleted groups and read it; an administrator who was not in it
+  // sees that it was deleted and may restore it, without reading it (space-powers.test.ts); others see nothing
+  const forAdmin = await owner.request('conv.deleted.list');
+  assert.deepEqual(forAdmin.map((g) => [g.id, g.canRestore, g.canOpen]), [[sp.id, true, false]]);
+  await assert.rejects(owner.request('conv.deleted.messages', { convId: sp.id }), /You were not in this group/);
+  assert.equal(await fetchStatus(hub.port, owner.session!.fileToken, file.id), 404);
+  for (const c of [priya, ravi]) {
     const list = await c.request('conv.deleted.list');
     assert.deepEqual(list.map((g) => g.id), [sp.id]);
     assert.equal(list[0].name, 'Pipe rack');
     assert.equal(list[0].project, 'P-12513');
     assert.equal(list[0].deletedBy, me(priya));
     assert.equal(list[0].canRestore, c !== ravi);
+    assert.equal(list[0].canOpen, true);
     assert.ok(list[0].members.includes(me(ravi)) && list[0].members.includes(me(ana)));
     const msgs = (await c.request('conv.deleted.messages', { convId: sp.id })).messages as Message[];
     assert.ok(msgs.some((m) => m.body === 'Rev B attached, flange rating checked' && m.files.length === 1));
@@ -126,9 +132,8 @@ test('deleting a Space hides it for everyone and erases nothing; people from the
   assert.ok(audit.some((e) => e.action === 'conv.delete' && e.actor === me(priya) && e.target === sp.id));
   assert.ok(audit.some((e) => e.action === 'conv.restore' && e.actor === me(owner) && e.target === sp.id));
 
-  // an administrator who was never in it may delete it too
-  await owner.request('conv.delete', { convId: sp.id });
-  assert.equal((await priya.request('conv.deleted.list'))[0].deletedBy, me(owner));
+  // an administrator who was never in it does not delete it
+  await assert.rejects(owner.request('conv.delete', { convId: sp.id }), /not found/);
 });
 
 test('the project number is a field: set when a Space is made and in its details; older apps that send none still get one from the name', async () => {

@@ -107,7 +107,7 @@ export function DeletedGroupsDialog({ users, isAdmin, onClose }: { users: Map<st
     <Dialog title="Deleted groups" onClose={onClose}>
       <div className="dg">
         <p className="faint">{isAdmin
-          ? 'Every group that was deleted in this office. A deleted group is hidden for everyone and nothing in it is erased: open one to read it, or restore it.'
+          ? 'Every group that was deleted in this office. A deleted group is hidden for everyone and nothing in it is erased. You can restore any of them, and open the ones you were in.'
           : 'Groups you were in that were deleted. A deleted group is hidden for everyone and nothing in it is erased: open one to read it. Its owner or an administrator can restore it.'}
           {' '}An archived group is different: it stays in your list, read-only.</p>
         {list === null ? <div className="tl-more"><span className="spinner" /></div> : list.length === 0 ? <p className="muted">No deleted groups.</p> : (
@@ -119,7 +119,9 @@ export function DeletedGroupsDialog({ users, isAdmin, onClose }: { users: Map<st
                   <div className="faint">Deleted by {who(g.deletedBy)} on {day(g.deletedAt)} · {g.messages} {g.messages === 1 ? 'message' : 'messages'} · {g.members.length} {g.members.length === 1 ? 'person' : 'people'}</div>
                 </div>
                 <div className="row-actions">
-                  <button className="btn sm" aria-label={`Open ${g.name}`} onClick={() => setOpen(g)}><Icon name="archive" size={15} />Open</button>
+                  {g.canOpen === false
+                    ? <span className="faint" title="Its messages and files open for the people who were in it when it was deleted. You can restore it for them.">You were not in it</span>
+                    : <button className="btn sm" aria-label={`Open ${g.name}`} onClick={() => setOpen(g)}><Icon name="archive" size={15} />Open</button>}
                   {g.canRestore && <button className="btn sm" aria-label={`Restore ${g.name}`} onClick={() => restore(g)}>Restore</button>}
                 </div>
               </li>
