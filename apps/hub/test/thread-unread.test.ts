@@ -47,6 +47,25 @@ test('a side-track reply is unread for the others, never for its writer, and is 
   assert.equal(again.lastReadId, mention.id);
 });
 
+test('reading at the newest message of the conversation reads the replies after it (what an app from before replies counted sends)', async () => {
+  const { owner, priya } = await office();
+  const space = await owner.request('conv.create', { kind: 'space', name: 'Older apps', members: [me(priya)] });
+  const root = await send(owner, space.id, 'Root');
+  const newest = await send(owner, space.id, 'Newest in the conversation');
+  const reply = await send(owner, space.id, 'A reply after it', root.id);
+  const read = await priya.request('conv.read', { convId: space.id, messageId: newest.id });
+  assert.deepEqual([read.unread, read.lastReadId], [0, reply.id]);
+  // not when the message read is not the newest: what came after it stays unread
+  const later = await send(owner, space.id, 'Later', root.id);
+  await send(owner, space.id, 'Newer still');
+  const partly = await priya.request('conv.read', { convId: space.id, messageId: later.id });
+  assert.equal(partly.unread, 1);
+  // a reply read from its notification reads up to that reply only
+  const r1 = await send(owner, space.id, 'r1', root.id);
+  await send(owner, space.id, 'r2', root.id);
+  assert.equal((await priya.request('conv.read', { convId: space.id, messageId: r1.id })).unread, 1);
+});
+
 test('a deleted reply stops counting; a muted conversation counts the same (the apps decide what to show)', async () => {
   const { owner, priya, ravi } = await office();
   const space = await owner.request('conv.create', { kind: 'space', name: 'Piping', members: [me(priya), me(ravi)] });

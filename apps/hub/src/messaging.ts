@@ -863,11 +863,18 @@ export class Messaging {
         const msg = typeof d.messageId === 'string' ? this.message(d.messageId) : undefined;
         if (!msg || msg.conv_id !== c.id) throw new MsgError('Message not found.');
         const cur = (this.db.prepare('SELECT last_read_id FROM conv_members WHERE conv_id = ? AND user_id = ?').get(c.id, me.id) as { last_read_id: string | null }).last_read_id;
-        if (!cur || msg.id > cur) {
-          this.db.prepare('UPDATE conv_members SET last_read_id = ? WHERE conv_id = ? AND user_id = ?').run(msg.id, c.id, me.id);
+        // read at the conversation's newest message: its side-track replies after it are read too (they show
+        // on their parent's reply count there). Apps from before replies counted send only that message.
+        let upTo = msg.id;
+        if (!msg.parent_id && !this.db.prepare('SELECT 1 FROM messages WHERE conv_id = ? AND parent_id IS NULL AND id > ? LIMIT 1').get(c.id, msg.id)) {
+          const reply = this.db.prepare('SELECT MAX(id) AS id FROM messages INDEXED BY idx_messages_conv_id WHERE conv_id = ? AND id > ? AND parent_id IS NOT NULL').get(c.id, msg.id) as { id: string | null };
+          if (reply.id) upTo = reply.id;
+        }
+        if (!cur || upTo > cur) {
+          this.db.prepare('UPDATE conv_members SET last_read_id = ? WHERE conv_id = ? AND user_id = ?').run(upTo, c.id, me.id);
           // read receipts for everyone, refreshed unread counts for the reader's other devices
           const share = this.receiptsOn(me.id);
-          this.deliver(this.members(c.id).filter((u) => u === me.id || (share && this.receiptsOn(u))), 'read', () => ({ convId: c.id, userId: me.id, messageId: msg.id }));
+          this.deliver(this.members(c.id).filter((u) => u === me.id || (share && this.receiptsOn(u))), 'read', () => ({ convId: c.id, userId: me.id, messageId: upTo }));
           this.pushConv(c.id, [me.id]);
         }
         return this.view(c, me.id);
