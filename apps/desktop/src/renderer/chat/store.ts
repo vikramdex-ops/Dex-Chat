@@ -96,11 +96,15 @@ let retryTimer: ReturnType<typeof setTimeout> | null = null;
 let retryAt = 0;
 
 export async function startChat(meId: string, users: () => PublicUser[]): Promise<void> {
+  // another account on this PC: nothing of the last one's stays (counts, conversations, what was marked unread)
+  if (state.meId && state.meId !== meId) clearChat();
   state.meId = meId;
   directory = users;
   if (!wired) {
     wired = true;
     window.dex.onHubEvent((name, data) => onEvent(name, data));
+  }
+  if (!typingTimer) {
     typingTimer = setInterval(() => {
       const now = Date.now();
       let dirty = false;
@@ -118,9 +122,21 @@ export async function startChat(meId: string, users: () => PublicUser[]): Promis
   startLocalSearch(meId);
 }
 
+/** Signed out: the conversations, their counts and the taskbar count go. */
 export function stopChat(): void {
-  if (typingTimer) clearInterval(typingTimer);
+  if (typingTimer) { clearInterval(typingTimer); typingTimer = null; }
   if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+  if (state.meId) clearChat();
+  state.meId = '';
+}
+
+function clearChat(): void {
+  state.ready = false;
+  state.conversations = new Map();
+  state.timelines = new Map();
+  state.typing = new Map();
+  held.clear();
+  changed();
 }
 
 export async function refreshConversations(): Promise<void> {
@@ -180,6 +196,7 @@ function onEvent(name: string, data: unknown): void {
       const m = data as Message;
       upsertMessage(m);
       if (name === 'msg.new') { notifyIncoming(m); if (m.authorId !== state.meId) ackDelivered(m.convId, m.id); }
+      else updatedObserver?.({ convId: m.convId, messageId: m.id, deleted: m.deleted, short: m.deleted ? '' : summaryOf(m).short });
       // a message from someone clears their typing indicator
       const writing = state.typing.get(tlKey(m.convId, m.parentId));
       if (writing?.has(m.authorId)) { const next = new Map(writing); next.delete(m.authorId); state.typing.set(tlKey(m.convId, m.parentId), next); }
@@ -343,15 +360,21 @@ function ackDelivered(convId: string, messageId: string): void {
   }, 400);
 }
 
+/**
+ * The conversation is read at its newest message: its side-track replies too (they count as unread
+ * like any message, and each shows on its parent's reply count in the conversation).
+ */
 export function markRead(convId: string): void {
   if (held.has(convId)) return;
   const c = state.conversations.get(convId);
   const tl = state.timelines.get(convId);
   const last = tl?.messages.filter((m) => !('pending' in m)).at(-1);
-  if (!c || !last || (c.unread === 0 && c.lastReadId && c.lastReadId >= last.id)) return;
-  putConversation({ ...c, unread: 0, mentions: 0, lastReadId: last.id });
+  if (!c || !last) return;
+  const upTo = c.lastReplyId && c.lastReplyId > last.id ? c.lastReplyId : last.id;
+  if (c.unread === 0 && c.mentions === 0 && c.lastReadId && c.lastReadId >= upTo) return;
+  putConversation({ ...c, unread: 0, mentions: 0, lastReadId: upTo });
   changed();
-  void window.dex.request('conv.read', { convId, messageId: last.id }).catch(() => {});
+  void window.dex.request('conv.read', { convId, messageId: upTo }).catch(() => {});
 }
 
 /**
@@ -402,6 +425,22 @@ export function attentionCount(): number {
   return n;
 }
 
+/** The words for a message, as its notification and "While you were away" say them. */
+function summaryOf(m: Message, users = new Map(directory().map((u) => [u.id, u] as const))) {
+  return summarize(m, { preview: (b) => plainPreview(b, users), nameOf: (id) => users.get(id)?.displayName ?? 'Someone' });
+}
+
+/** A conversation's last message as the hub previews it (no message loaded), in the words of "While you were away". */
+export function previewShort(body: string): string {
+  const users = new Map(directory().map((u) => [u.id, u] as const));
+  const text = plainPreview(body, users).split(/\r?\n/)[0].trim();
+  if (!text) return 'sent a message';
+  if (text.startsWith('🔒')) return 'sent an encrypted message';
+  if (text.startsWith('📎')) return `shared ${text.slice(2).trim()}`;
+  if (text.startsWith('📊')) return `started a poll: ${text.slice(2).trim().slice(0, 60)}`;
+  return `“${text.length > 80 ? `${text.slice(0, 79)}…` : text}”`;
+}
+
 function notifyIncoming(m: Message): void {
   if (m.authorId === state.meId || m.system) return;
   // Nib's card about someone in a lobby: the knock's own notification has told you already (meet/knocks.ts)
@@ -415,9 +454,9 @@ function notifyIncoming(m: Message): void {
   const who = users.get(m.authorId)?.displayName ?? 'Someone';
   const personal = mentioned || c?.kind === 'direct' || (!!m.parentId && !!state.timelines.get(tlKey(m.convId))?.messages.some((p) => p.id === m.parentId && p.authorId === state.meId));
   // the words for every kind of message (a file, a voice note, a Nib card…): never a blank notification
-  const summary = summarize(m, { preview: (b) => plainPreview(b, users), nameOf: (id) => users.get(id)?.displayName ?? 'Someone' });
+  const summary = summaryOf(m, users);
   // "While you were away", the reminder and the count in the title (attention.tsx)
-  const count = incomingObserver?.({ convId: m.convId, who, short: summary.short, at: m.createdAt, personal, focused, sideTrack: !!m.parentId }) ?? 1;
+  const count = incomingObserver?.({ convId: m.convId, messageId: m.id, who, short: summary.short, at: m.createdAt, personal, focused, sideTrack: !!m.parentId }) ?? 1;
   if (directory().find((u) => u.id === state.meId)?.availability === 'dnd') return; // no interruptions
   // "parthiban.M", "parthiban.M in P-12 Piping", "parthiban.M mentioned you in P-12 Piping · 3 new"
   const title = notifyTitle({ who, where: c?.kind === 'space' ? c.name ?? 'a Space' : '', group: !!c && c.kind !== 'space' && c.members.length > 2, mentioned, sideTrack: !!m.parentId, count });
@@ -428,6 +467,11 @@ function notifyIncoming(m: Message): void {
 }
 
 /** What arrived, for attention.tsx; returns how many are new in that conversation since it was read. */
-export interface Incoming { convId: string; who: string; short: string; at: number; personal: boolean; focused: boolean; /** A reply in a side-track: the conversation's unread count does not include it. */ sideTrack: boolean }
+export interface Incoming { convId: string; messageId: string; who: string; short: string; at: number; personal: boolean; focused: boolean; /** A reply in a side-track (counted as unread like any message). */ sideTrack: boolean }
 let incomingObserver: ((i: Incoming) => number) | null = null;
 export function observeIncoming(f: ((i: Incoming) => number) | null): void { incomingObserver = f; }
+
+/** A message changed (edited, deleted): "While you were away" shows its current words. */
+export interface Updated { convId: string; messageId: string; deleted: boolean; short: string }
+let updatedObserver: ((u: Updated) => void) | null = null;
+export function observeUpdated(f: ((u: Updated) => void) | null): void { updatedObserver = f; }

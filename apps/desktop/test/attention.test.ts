@@ -65,8 +65,9 @@ test('while you were away: one row per unread conversation, things for you first
   list = addAway(list, { convId: 'd1', title: 'parthiban.M', who: 'parthiban.M', short: 'shared Local Element Forces.xlsx', at: 20, personal: true });
   list = addAway(list, { convId: 's2', title: 'Piping', who: 'Ravi', short: '“ok”', at: 30, personal: false });
   list = addAway(list, { convId: 'gone', title: 'Read since', who: 'X', short: 'y', at: 40, personal: true });
-  const rows = awayRows(list, (id) => id !== 'gone');
+  const rows = awayRows(list, (id) => (id === 'gone' ? 0 : id === 's2' ? 2 : 1));
   assert.deepEqual(rows.map((r) => [r.convId, r.count, r.who]), [['d1', 1, 'parthiban.M'], ['s2', 2, 'Ravi']]);
+  assert.equal(awayRows(list, (id) => (id === 's2' ? 5 : 0))[0].count, 5, '"N new" is the unread count from the hub, not what was announced live');
   assert.equal(addAway(Array.from({ length: 5 }, (_, i) => ({ ...list[0], at: i })), list[0], 5).length, 5);
 });
 
@@ -75,32 +76,31 @@ test('a notification is taken back only once its conversation was seen unread an
   const b = toastBook();
   const unread = new Set<string>();
   const is = (id: string) => unread.has(id);
-  assert.equal(toastShown(b, 'd1', false), 1);
+  assert.equal(toastShown(b, 'd1'), 1);
   assert.deepEqual(toastsRead(b, is), [], 'announced before the unread count arrives: not read');
   unread.add('d1');
   assert.deepEqual(toastsRead(b, is), []);
-  assert.equal(toastShown(b, 'd1', false), 2, 'the title counts what is new');
+  assert.equal(toastShown(b, 'd1'), 2, 'the title counts what is new');
   unread.delete('d1');
   assert.deepEqual(toastsRead(b, is), ['d1'], 'read: taken back');
-  assert.equal(toastShown(b, 'd1', false), 1, 'and the count starts again');
+  assert.equal(toastShown(b, 'd1'), 1, 'and the count starts again');
   // read on another device before its count ever arrived: gone on coming back
   assert.deepEqual(toastsOnReturn(b, is), ['d1']);
   assert.equal(b.fresh.size, 0);
 });
 
-test('a side-track reply (never unread to the hub) does not inflate the count and goes on coming back', async () => {
+test('a side-track reply counts like any message: in the title, and its notification stays until read, not merely until coming back', async () => {
   const { toastBook, toastShown, toastsRead, toastsOnReturn } = await import('../src/renderer/attention-logic.ts');
   const b = toastBook();
   const unread = new Set<string>();
   const is = (id: string) => unread.has(id);
-  assert.equal(toastShown(b, 's1', true), 1);
-  assert.equal(toastShown(b, 's1', true), 1, 'no "2 new" for replies the conversation does not count');
-  assert.deepEqual(toastsRead(b, is), [], 'nothing to read it by');
-  assert.equal(toastShown(b, 's1', false), 1, 'a later message in the conversation counts from one');
+  assert.equal(toastShown(b, 's1'), 1);
   unread.add('s1');
-  assert.deepEqual(toastsOnReturn(b, is), [], 'still unread in the conversation: its notification stays');
-  toastShown(b, 's2', true);
-  assert.deepEqual(toastsOnReturn(b, is), ['s2'], 'only a side-track reply: taken back on coming back');
+  assert.equal(toastShown(b, 's1'), 2, '"2 new": the hub counts both');
+  assert.deepEqual(toastsRead(b, is), []);
+  assert.deepEqual(toastsOnReturn(b, is), [], 'back in the app on another conversation: still unread, so it stays');
+  unread.delete('s1');
+  assert.deepEqual(toastsRead(b, is), ['s1'], 'read (the conversation opened at its newest): taken back');
   assert.deepEqual(toastsOnReturn(b, is), [], 'once');
 });
 
@@ -114,12 +114,41 @@ test('the reminder: its own notification is taken back when its batch ends; leav
   assert.equal(withdrawsReminder(s, { type: 'cleared' }), true, 'all read on another device');
   assert.equal(withdrawsReminder(s, { type: 'personal', at: 1, focused: false }), false);
   // a Direct message while the app is in front on another conversation, then the person leaves
-  s = nextReminder(REMINDER_IDLE, { type: 'personal', at: 0, focused: true });
+  s = nextReminder(REMINDER_IDLE, { type: 'personal', at: 0, focused: true, convId: 'd1' });
   assert.equal(s.since, null);
-  assert.equal(nextReminder(s, { type: 'blur', at: min, pending: 0 }).since, null, 'read before leaving: nothing to remind about');
-  s = nextReminder(s, { type: 'blur', at: min, pending: 1 });
+  assert.equal(nextReminder(s, { type: 'blur', at: min, pendingIn: [] }).since, null, 'read before leaving: nothing to remind about');
+  s = nextReminder(s, { type: 'blur', at: min, pendingIn: ['d1'] });
   assert.equal(s.since, min, 'the wait counts from leaving');
   assert.equal(reminderDue(s, { now: 6 * min, minutes: 5, focused: false, silenced: false, pending: 1 }), true);
   // leaving with nothing new since the last visit does not start another
-  assert.equal(nextReminder(REMINDER_IDLE, { type: 'blur', at: 0, pending: 3 }).since, null);
+  assert.equal(nextReminder(REMINDER_IDLE, { type: 'blur', at: 0, pendingIn: ['d1', 's1'] }).since, null);
+  // a fresh Direct message read in the app while an older mention is still unread: leaving does not start a batch for the old one
+  s = nextReminder(REMINDER_IDLE, { type: 'personal', at: 0, focused: true, convId: 'd2' });
+  assert.equal(nextReminder(s, { type: 'blur', at: min, pendingIn: ['s-old'] }).since, null);
+  assert.equal(nextReminder(s, { type: 'blur', at: min, pendingIn: ['s-old', 'd2'] }).since, min, 'the fresh one still unread: it does');
+});
+
+test('while you were away follows the hub: edits and deletions, and what came while this PC slept', async () => {
+  const { awayUpdated, awayFromHub, idTime } = await import('../src/renderer/attention-logic.ts');
+  const { ulid } = await import('@dex/core');
+  const item = { convId: 'd1', title: 'Asha', who: 'Asha', short: '“rev B”', at: 10, personal: true, messageId: 'm1' };
+  assert.equal(awayUpdated([item], { messageId: 'mX', deleted: false, short: 'x' }).length, 1);
+  assert.equal(awayUpdated([item], { messageId: 'm1', deleted: false, short: '“rev C”' })[0].short, '“rev C”');
+  assert.deepEqual(awayUpdated([item], { messageId: 'm1', deleted: true, short: '' }), []);
+  // a message id made at a known moment reads back as that moment
+  assert.equal(idTime(ulid(1_765_000_000_123)), 1_765_000_000_123);
+  assert.equal(idTime('not-an-id'), 0);
+  const since = 1_765_000_000_000; // after the side-track reply below (made in 2016)
+  const conv = { title: 'Piping', unread: 2, mentions: 0, muted: false, direct: false, lastReplyId: null };
+  const synced = awayFromHub([item], [
+    { ...conv, id: 's1', last: { id: 'x', at: since + 5, mine: false, who: 'Ravi', short: '“ok”' } },
+    { ...conv, id: 's2', last: { id: 'y', at: since - 5, mine: false, who: 'Ravi', short: '“old”' } },
+    { ...conv, id: 's3', muted: true, last: { id: 'z', at: since + 5, mine: false, who: 'Ravi', short: '“hush”' } },
+    { ...conv, id: 's4', last: { id: 'w', at: since + 5, mine: true, who: 'Me', short: '“mine”' }, lastReplyId: '01ARZ3NDEKTSV4RRFFQ69G5FAV' },
+    { ...conv, id: 'd1', direct: true, last: { id: 'v', at: since + 9, mine: false, who: 'Asha', short: '“dup”' } },
+  ], since);
+  assert.deepEqual(synced.map((i) => [i.convId, i.who, i.short]), [['d1', 'Asha', '“rev B”'], ['s1', 'Ravi', '“ok”']],
+    'new since leaving and never announced; not before leaving, not muted, not my own, not already listed');
+  const reply = awayFromHub([], [{ ...conv, id: 's5', last: null, lastReplyId: '01ARZ3NDEKTSV4RRFFQ69G5FAV' }], 0);
+  assert.deepEqual(reply.map((i) => [i.who, i.short]), [['Piping', 'new side-track replies']]);
 });

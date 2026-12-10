@@ -6,9 +6,10 @@
 import { useSyncExternalStore } from 'react';
 import type { Conversation, PublicUser } from '@dex/core';
 import { alertPrefs, alertUser, inQuietHours, isPopout, watchAlertPrefs } from './alerts.ts';
-import { AWAY_MIN_MS, AWAY_SHOWN, REMINDER_IDLE, REMINDER_TAG, addAway, attentionItems, attentionTotal, awayRows, badgeLabel, nextReminder, reminderDue, reminderText, remindMinutes, toastBook, toastShown, toastsOnReturn, toastsRead, trayTooltip, withdrawsReminder } from './attention-logic.ts';
-import type { AttentionConv, AwayItem, ReminderEvent, ReminderState } from './attention-logic.ts';
-import { badgeHandledElsewhere, chatState, markReadUpTo, meUser, observeIncoming, useChat, watchChat } from './chat/store.ts';
+import { AWAY_MIN_MS, AWAY_SHOWN, REMINDER_IDLE, REMINDER_TAG, addAway, awayFromHub, awayUpdated, attentionItems, attentionTotal, awayRows, badgeLabel, nextReminder, reminderDue, reminderText, remindMinutes, toastBook, toastShown, toastsOnReturn, toastsRead, trayTooltip, withdrawsReminder } from './attention-logic.ts';
+import type { AttentionConv, AwayItem, AwaySource, ReminderEvent, ReminderState } from './attention-logic.ts';
+import { badgeHandledElsewhere, chatState, markReadUpTo, meUser, observeIncoming, observeUpdated, previewShort, useChat, watchChat } from './chat/store.ts';
+import { newestId } from './chat/deliver.ts';
 import { convTitle } from './chat/Switchboard.tsx';
 import { callState } from './rooms/engine.ts';
 import { formatTime } from './time.ts';
@@ -41,33 +42,61 @@ function attentionNow() {
   })));
 }
 const unreadNow = (id: string) => { const c = chatState().conversations.get(id); return !!c && (c.unread > 0 || c.mentions > 0); };
+/** What "N new" says: the hub's unread count (a mention is at least one). */
+const unreadCount = (c: Conversation | undefined) => (c ? Math.max(c.unread, c.mentions) : 0);
+const countNow = (id: string) => unreadCount(chatState().conversations.get(id));
+
+/** Away: what the hub counts that was never announced here (this PC slept, or the connection dropped) gets a row too. */
+function syncAway(): void {
+  if (blurredAt === null) return;
+  const people = users();
+  const convs = [...chatState().conversations.values()].filter((c) => c.joined && c.unread > 0).map((c): AwaySource => ({
+    id: c.id, title: titleOf(c, people), unread: c.unread, mentions: c.mentions, muted: c.muted, direct: c.kind === 'direct',
+    last: c.lastMessage ? { id: c.lastMessage.id, at: c.lastMessage.createdAt, mine: c.lastMessage.authorId === meId, who: people.get(c.lastMessage.authorId)?.displayName ?? 'Someone', short: previewShort(c.lastMessage.body) } : null,
+    lastReplyId: c.lastReplyId ?? null,
+  }));
+  away = awayFromHub(away, convs, blurredAt);
+}
 
 let started = false;
+/** Nothing of the last account's is counted, listed or reminded about: its notifications go, the taskbar and tray are drawn again. */
+function resetAttention(): void {
+  for (const id of new Set([...book.fresh.keys(), REMINDER_TAG])) window.dex.notifyClear?.(id);
+  book = toastBook(); reminder = REMINDER_IDLE; away = []; showingAway = false; lastLook = '';
+  blurredAt = document.hasFocus() ? null : Date.now();
+  bump();
+}
+
+/** Signed out (this PC left the hub, or the account was turned away): the same clean slate, and the taskbar count goes at once. */
+export function stopAttention(): void {
+  if (!started || !meId) return;
+  meId = '';
+  resetAttention();
+  onChatChange();
+}
+
 export function startAttention(me: string, people: () => Map<string, PublicUser>): void {
-  // another account on this PC: nothing of the last one's is counted, listed or reminded about
-  if (started && meId && me !== meId) {
-    for (const id of new Set([...book.fresh.keys(), ...book.loose, REMINDER_TAG])) window.dex.notifyClear?.(id);
-    book = toastBook(); reminder = REMINDER_IDLE; away = []; showingAway = false; lastLook = '';
-    blurredAt = document.hasFocus() ? null : Date.now();
-    bump();
-  }
+  // another account on this PC (chat state already emptied by startChat): redrawn at once, not at the next chat change
+  if (started && meId && me !== meId) { resetAttention(); meId = me; users = people; onChatChange(); }
   meId = me;
   users = people;
   if (started || isPopout) return;
   started = true;
   badgeHandledElsewhere(true);
   observeIncoming((i) => {
-    const n = toastShown(book, i.convId, i.sideTrack);
-    if (!i.focused) { away = addAway(away, { convId: i.convId, title: titleOf(chatState().conversations.get(i.convId)), who: i.who, short: i.short, at: i.at, personal: i.personal }); bump(); }
-    if (i.personal) remind({ type: 'personal', at: Date.now(), focused: i.focused });
+    const n = toastShown(book, i.convId);
+    if (!i.focused) { away = addAway(away, { convId: i.convId, title: titleOf(chatState().conversations.get(i.convId)), who: i.who, short: i.short, at: i.at, personal: i.personal, messageId: i.messageId }); bump(); }
+    if (i.personal) remind({ type: 'personal', at: Date.now(), focused: i.focused, convId: i.convId });
     return n;
   });
+  // an edited or deleted message: "While you were away" shows it as it is now
+  observeUpdated((u) => { const next = awayUpdated(away, u); if (next !== away) { away = next; bump(); } });
   watchChat(onChatChange);
   // the tray's words follow "Show message text" at once
   watchAlertPrefs(() => onChatChange());
   window.addEventListener('blur', () => {
     // leaving with something for you that came while the app was in front: the reminder counts from now
-    remind({ type: 'blur', at: Date.now(), pending: attentionTotal(attentionNow()) });
+    remind({ type: 'blur', at: Date.now(), pendingIn: attentionNow().map((i) => i.convId) });
     // already away (focus moved again without coming back here): the same absence
     if (blurredAt !== null) return;
     // a new absence starts a new list, unless the last one is still on screen
@@ -76,11 +105,12 @@ export function startAttention(me: string, people: () => Map<string, PublicUser>
   });
   window.addEventListener('focus', () => {
     remind({ type: 'focus' });
-    // a side-track reply's notification (never "unread" to the hub) goes once the person is back
+    // a notification for something read elsewhere before its count arrived goes; anything still unread (side-track replies too) stays until read
     for (const id of toastsOnReturn(book, unreadNow)) window.dex.notifyClear?.(id);
+    syncAway();
     const long = blurredAt !== null && Date.now() - blurredAt >= AWAY_MIN_MS;
     blurredAt = null;
-    if (long && alertPrefs().awayList !== false && awayRows(away, unreadNow).length) { showingAway = true; bump(); }
+    if (long && alertPrefs().awayList !== false && awayRows(away, countNow).length) { showingAway = true; bump(); }
   });
   // started hidden at sign-in to Windows: no blur ever came, yet the person is away
   if (!document.hasFocus()) blurredAt = Date.now();
@@ -93,6 +123,8 @@ let lastLook = '';
 function onChatChange(): void {
   // a read conversation: its count starts again and its notification leaves the Action Center
   for (const id of toastsRead(book, unreadNow)) window.dex.notifyClear?.(id);
+  // counts from the hub after a reconnect: what came meanwhile joins the list
+  syncAway();
   const items = attentionNow();
   const total = attentionTotal(items);
   if (!total) remind({ type: 'cleared' });
@@ -105,7 +137,7 @@ function onChatChange(): void {
   }
   if (showingAway) {
     // everything on the list was read (here or elsewhere): the list is done
-    if (!awayRows(away, unreadNow).length) { showingAway = false; away = []; }
+    if (!awayRows(away, countNow).length) { showingAway = false; away = []; }
     bump();
   }
 }
@@ -157,12 +189,12 @@ export function AwayList({ open }: { open: (convId: string) => void }) {
   useSyncExternalStore((cb) => { subs.add(cb); return () => { subs.delete(cb); }; }, () => version);
   const conversations = useChat((s) => s.conversations);
   if (!showingAway) return null;
-  const rows = awayRows(away, (id) => { const c = conversations.get(id); return !!c && (c.unread > 0 || c.mentions > 0); });
+  const rows = awayRows(away, (id) => unreadCount(conversations.get(id)));
   if (!rows.length) return null;
   const shown = rows.slice(0, AWAY_SHOWN);
   // only what is on screen is marked; the rest of a long list comes up next
   const markAll = () => {
-    for (const r of shown) { const last = conversations.get(r.convId)?.lastMessage; if (last) markReadUpTo(r.convId, last.id); }
+    for (const r of shown) { const c = conversations.get(r.convId); const last = c && newestId(c); if (last) markReadUpTo(r.convId, last); }
     if (rows.length === shown.length) hideAway();
   };
   return (

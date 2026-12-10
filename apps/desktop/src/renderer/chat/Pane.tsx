@@ -760,13 +760,14 @@ function Timeline({ ctx, onTrack, activeTrack }: { ctx: Ctx; onTrack: (id: strin
     return () => ro.disconnect();
   }, []);
 
-  // read state follows what is visible at the bottom while the window has focus
+  // read state follows what is visible at the bottom while the window has focus; a new side-track
+  // reply (on its parent's reply count) is read the same way
   useEffect(() => {
     const tryRead = () => { if (stick.current && document.hasFocus()) markRead(convId); };
     tryRead();
     window.addEventListener('focus', tryRead);
     return () => window.removeEventListener('focus', tryRead);
-  }, [convId, messages.length]);
+  }, [convId, messages.length, ctx.conv.lastReplyId]);
 
   const onScroll = () => {
     const el = scroller.current!;

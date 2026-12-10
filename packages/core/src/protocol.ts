@@ -355,6 +355,12 @@ export interface Conversation {
   createdAt: number;
   members: string[];
   lastMessage: MessagePreview | null;
+  /**
+   * The newest side-track reply (missing on older hubs). Side-track replies count as unread like any
+   * message; reading the conversation reads up to here (conv.read with the newer of this and the
+   * last message seen).
+   */
+  lastReplyId?: string | null;
   /** For the viewer: */
   joined: boolean;
   unread: number;
