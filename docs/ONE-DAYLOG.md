@@ -251,7 +251,10 @@ status, calendar block, leads told, cover and handover) follows One's leave; it 
   still to answer. When One answers with the request's number, it is cancelled in One too (`leave/cancel`, as the
   person) and they are told; if One will not cancel it (decided already), they are told that it stands in One. One
   away: tried again at each read, for a week. If One already had the number, cancelling goes to One first, as for any
-  leave.
+  leave. Only a number One answers under the request's own name is cancelled there: a request merely found in One's
+  list for the same days (it may be one the person made in One themselves) is left as it is, and the person is told.
+  A listed request counts as "the request" only with the same type and days, and not when One shows it as rejected,
+  cancelled or withdrawn.
 - **A withdrawn token and waiting day sheets.** The run stops at the first refused day; all waiting days back off
   together. One refused call a run, not one set for each day. One person's refusal in One's words backs off that
   day alone.

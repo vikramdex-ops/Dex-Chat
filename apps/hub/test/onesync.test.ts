@@ -1441,3 +1441,38 @@ test('One refuses the hub’s token: the administrators get one line from Nib, n
     assert.equal(told(me(owner)), 2);
   } finally { hub.nib.setClock(null); one.close(); }
 });
+
+test('a cancelled ask never cancels a request the person made in One themselves: only an id One answers under the request name is cancelled there', async () => {
+  const { hub, priya, one, live, lines } = await setup();
+  try {
+    one.state.drop = true;
+    assert.deepEqual((await priya.request('nib.leave', { viaOne: true, kind: 'annual', from: plus(3), to: plus(3) })).done, ['one-sent']);
+    // One never recorded it
+    one.state.drop = false; one.leaves.length = 0; one.refs.clear();
+    one.state.status = 503;
+    hub.nib.setClock(Date.now() + 11 * 60_000);
+    await hub.nib.oneSync(true);
+    assert.equal(live(me(priya)).length, 1, 'noted in Connect meanwhile');
+    // she applies for the same days in Dexterity One itself, then cancels the Connect note
+    const direct = one.add({ email: EMAIL.priya, from_date: plus(3), to_date: plus(3), status: 'Pending' });
+    await priya.request('nib.leave.cancel', { id: live(me(priya))[0].id });
+    one.state.status = 200;
+    hub.nib.setClock(Date.now() + 14 * 60_000);
+    await hub.nib.oneSync(true);
+    assert.deepEqual(one.leaves.map((l) => l.id), [direct.id], 'her own request in One is left as it is');
+    assert.equal(one.state.bodies.filter((b) => b.path === 'leave/cancel').length, 0, 'nothing was cancelled in One');
+    assert.ok(lines(me(priya)).some((x) => x.startsWith('one-ask-left:')), 'she is told it was left');
+    assert.ok(!lines(me(priya)).some((x) => x.startsWith('one-ask-cancelled:')));
+    assert.deepEqual(askRows(hub), []);
+
+    // a request of another type for the same days, or one One shows as cancelled, is not "One has your request"
+    one.leaves.length = 0;
+    one.state.drop = true;
+    assert.deepEqual((await priya.request('nib.leave', { viaOne: true, kind: 'annual', from: plus(6), to: plus(6) })).done, ['one-sent']);
+    one.state.drop = false; one.leaves.length = 0; one.refs.clear();
+    one.add({ email: EMAIL.priya, type: 'Sick', from_date: plus(6), to_date: plus(6), status: 'Pending' });
+    await hub.nib.oneSync(true);
+    assert.ok(!lines(me(priya)).some((x) => x.startsWith('one-ask:')), 'not told One has her request');
+    assert.ok(lines(me(priya)).some((x) => x.startsWith('one-ask-end:')), 'told to check in Dexterity One');
+  } finally { hub.nib.setClock(null); one.close(); }
+});

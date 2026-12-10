@@ -928,9 +928,12 @@ export class Nib {
   private async oneHas(uid: number, what: 'leave' | 'permission', b: Record<string, unknown>): Promise<number | null> {
     try {
       const day = await this.d.one!.person(uid, this.today());
-      const hit = day.requests.find((r) => r.kind === what && r.status !== 'Rejected' && (what === 'permission'
+      // One's list carries no request name: the same kind, type and days is the nearest there is. A request One shows as
+      // rejected, cancelled or withdrawn is not "One has it"
+      const same = [b.type, b.half].filter((x) => typeof x === 'string' && x).join(' · ').toLowerCase();
+      const hit = day.requests.find((r) => r.kind === what && !/reject|cancel|withdraw/i.test(r.status) && (what === 'permission'
         ? r.from === b.day && r.what.startsWith(b.kind === 'early' ? 'Early' : 'Late')
-        : r.from === b.from_date && r.to === b.to_date));
+        : r.from === b.from_date && r.to === b.to_date && r.what.toLowerCase() === same));
       return hit?.id ?? 0;
     } catch { return null; }
   }
@@ -1020,6 +1023,14 @@ export class Nib {
         if (err instanceof Refused && !tokenRefused(err) && !this.oneUnlinked(me, err)) {
           // this was a repeat: One may be refusing it because of the very request it made the first time. One is asked what it lists
           const has = await this.oneHas(uid, what, b);
+          if (has && cancelled) {
+            // found by its days, not by its name: it may be one the person made in One themselves. Only a request One
+            // answers under this name (`apply` above) is cancelled there; this one is left as it is
+            done();
+            this.note(me.id, `one-ask-left:${a.ref}`, `About your ${name}, which you cancelled here: Dexterity One has a request for these days that was not made from here; it was left as it is. Cancel it in Dexterity One if you do not want it.`);
+            this.pushMe([me.id]);
+            continue;
+          }
           if (has) { await got(has); continue; }
           const clash = err.status === 409 || /already|overlap/i.test(err.said ?? '');
           if (clash && has === 0) {
