@@ -15,7 +15,11 @@ export function setAlertPrefs(s: Partial<Settings>, platform?: string): void {
     sound: s.sound ?? prefs.sound, notifyFor: s.notifyFor ?? prefs.notifyFor, showPreviews: s.showPreviews ?? prefs.showPreviews, quietFrom: s.quietFrom ?? null, quietTo: s.quietTo ?? null,
     remindAfter: s.remindAfter ?? prefs.remindAfter, awayList: s.awayList ?? prefs.awayList,
   };
+  prefsWatcher?.();
 }
+let prefsWatcher: (() => void) | null = null;
+/** Told when the choices change (attention.tsx redraws the tray's words). */
+export function watchAlertPrefs(f: () => void): void { prefsWatcher = f; }
 /** The person's notification choices as they stand (attention.tsx reads them). */
 export const alertPrefs = (): Readonly<AlertPrefs> => prefs;
 
@@ -40,9 +44,10 @@ export interface AlertMessage { convId: string; messageId: string; parentId: str
 
 /**
  * `privateBody`: what to say instead of the body when message text is hidden (default "New
- * message"). Returns whether a notification was shown.
+ * message"); `tag`: a name to take the notification back by (notifyClear), for one that belongs to
+ * no conversation. Returns whether a notification was shown.
  */
-export function alertUser(kind: 'message' | 'personal' | 'reminder', title: string, body: string, link?: string, msg?: AlertMessage, opts?: { privateBody?: string }): boolean {
+export function alertUser(kind: 'message' | 'personal' | 'reminder', title: string, body: string, link?: string, msg?: AlertMessage, opts?: { privateBody?: string; tag?: string }): boolean {
   if (isPopout) return false;
   if (kind !== 'reminder') {
     if (prefs.notifyFor === 'none' || inQuietHours()) return false;
@@ -53,7 +58,7 @@ export function alertUser(kind: 'message' | 'personal' | 'reminder', title: stri
     ? { convId: msg.convId, messageId: msg.messageId, parentId: msg.parentId, reply: prefs.showPreviews, ...(prefs.showPreviews && msg.imageId ? { imageId: msg.imageId } : {}) }
     : undefined;
   // a reminder's title is the app's own words (translated); a message's title is a name or conversation, kept as written
-  window.dex.notify(kind === 'reminder' ? tr(title) : title, prefs.showPreviews || kind === 'reminder' ? body : opts?.privateBody ?? tr('New message'), link, m);
+  window.dex.notify(kind === 'reminder' ? tr(title) : title, prefs.showPreviews || kind === 'reminder' ? body : opts?.privateBody ?? tr('New message'), link, m, opts?.tag);
   if (!nativeSound) playSound(prefs.sound);
   return true;
 }

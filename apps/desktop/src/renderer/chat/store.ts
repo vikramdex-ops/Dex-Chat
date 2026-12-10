@@ -417,7 +417,7 @@ function notifyIncoming(m: Message): void {
   // the words for every kind of message (a file, a voice note, a Nib card…): never a blank notification
   const summary = summarize(m, { preview: (b) => plainPreview(b, users), nameOf: (id) => users.get(id)?.displayName ?? 'Someone' });
   // "While you were away", the reminder and the count in the title (attention.tsx)
-  const count = incomingObserver?.({ convId: m.convId, who, short: summary.short, at: m.createdAt, personal, focused }) ?? 1;
+  const count = incomingObserver?.({ convId: m.convId, who, short: summary.short, at: m.createdAt, personal, focused, sideTrack: !!m.parentId }) ?? 1;
   if (directory().find((u) => u.id === state.meId)?.availability === 'dnd') return; // no interruptions
   // "parthiban.M", "parthiban.M in P-12 Piping", "parthiban.M mentioned you in P-12 Piping · 3 new"
   const title = notifyTitle({ who, where: c?.kind === 'space' ? c.name ?? 'a Space' : '', group: !!c && c.kind !== 'space' && c.members.length > 2, mentioned, sideTrack: !!m.parentId, count });
@@ -428,6 +428,6 @@ function notifyIncoming(m: Message): void {
 }
 
 /** What arrived, for attention.tsx; returns how many are new in that conversation since it was read. */
-export interface Incoming { convId: string; who: string; short: string; at: number; personal: boolean; focused: boolean }
+export interface Incoming { convId: string; who: string; short: string; at: number; personal: boolean; focused: boolean; /** A reply in a side-track: the conversation's unread count does not include it. */ sideTrack: boolean }
 let incomingObserver: ((i: Incoming) => number) | null = null;
 export function observeIncoming(f: ((i: Incoming) => number) | null): void { incomingObserver = f; }

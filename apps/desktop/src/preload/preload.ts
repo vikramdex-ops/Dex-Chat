@@ -34,7 +34,7 @@ const bridge: DexBridge = {
     return r.data as never;
   },
   setSettings: (patch) => ipcRenderer.invoke('app:setSettings', patch),
-  notify: (title, body, link, msg) => ipcRenderer.send('app:notify', title, body, link, msg),
+  notify: (title, body, link, msg, tag) => ipcRenderer.send('app:notify', title, body, link, msg, tag),
   onNotifyReply: (cb) => subscribe('app:notifyReply', cb),
   onNotifyRead: (cb) => subscribe('app:notifyRead', cb),
   notifyClear: (convId) => ipcRenderer.send('app:notifyClear', convId),

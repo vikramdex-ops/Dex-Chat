@@ -44,7 +44,7 @@ try {
   await owner.request('msg.send', { convId: dm.id, body: 'Can you check line 101?', clientId: 'a1' }); await sleep(500);
   await owner.request('msg.send', { convId: dm.id, body: '', clientId: 'a2', files: [file.id] }); await sleep(500);
   await owner.request('msg.send', { convId: sp.id, body: 'ordinary update', clientId: 'a3' }); await sleep(500);
-  await owner.request('msg.send', { convId: sp.id, body: `<@${priya.id}> please look`, clientId: 'a4' }); await sleep(1500);
+  const mention = await owner.request('msg.send', { convId: sp.id, body: `<@${priya.id}> please look`, clientId: 'a4' }) as any; await sleep(1500);
   let s = await seen();
   console.log('notes', JSON.stringify(s.notes)); console.log('badges', JSON.stringify(s.badges)); console.log('flashes', s.flashes);
   assert.deepEqual(s.notes.map((n: any) => n[0]), ['Vikram Shah', 'Vikram Shah · 2 new', 'Vikram Shah in P-12 Piping', 'Vikram Shah mentioned you in P-12 Piping · 2 new']);
@@ -95,6 +95,19 @@ try {
   assert.ok(s.badges.at(-1)[0] <= base, 'nothing more needs you once all is read');
   assert.ok(s.clears.includes(dm.id), 'opened from the list, the Direct conversation is read');
   assert.ok(s.clears.includes(sp.id), 'a read conversation takes its notification back');
+
+  // a side-track reply is not in the conversation's unread count: its notification says so, counts nothing, and goes on coming back
+  await page.evaluate(() => { (document as any).hasFocus = () => false; window.dispatchEvent(new Event('blur')); });
+  const before = s.clears.length;
+  await owner.request('msg.send', { convId: sp.id, parentId: mention.id ?? mention.message?.id, body: 'one more point on that', clientId: 'a5' }); await sleep(1500);
+  s = await seen(); console.log('side-track', JSON.stringify(s.notes.at(-1)), 'clears', s.clears.length - before);
+  assert.equal(s.notes.at(-1)[0], 'Vikram Shah replied in a side-track in P-12 Piping');
+  assert.equal(s.notes.at(-1)[1], 'one more point on that');
+  assert.equal(s.clears.length, before, 'not taken back while away');
+  await page.evaluate(() => { delete (document as any).hasFocus; window.dispatchEvent(new Event('focus')); });
+  await sleep(800);
+  s = await seen();
+  assert.deepEqual(s.clears.slice(before), [sp.id], 'taken back on coming back');
 
   // Preferences
   await page.keyboard.press('Control+,');

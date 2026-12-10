@@ -69,3 +69,57 @@ test('while you were away: one row per unread conversation, things for you first
   assert.deepEqual(rows.map((r) => [r.convId, r.count, r.who]), [['d1', 1, 'parthiban.M'], ['s2', 2, 'Ravi']]);
   assert.equal(addAway(Array.from({ length: 5 }, (_, i) => ({ ...list[0], at: i })), list[0], 5).length, 5);
 });
+
+test('a notification is taken back only once its conversation was seen unread and then read', async () => {
+  const { toastBook, toastShown, toastsRead, toastsOnReturn } = await import('../src/renderer/attention-logic.ts');
+  const b = toastBook();
+  const unread = new Set<string>();
+  const is = (id: string) => unread.has(id);
+  assert.equal(toastShown(b, 'd1', false), 1);
+  assert.deepEqual(toastsRead(b, is), [], 'announced before the unread count arrives: not read');
+  unread.add('d1');
+  assert.deepEqual(toastsRead(b, is), []);
+  assert.equal(toastShown(b, 'd1', false), 2, 'the title counts what is new');
+  unread.delete('d1');
+  assert.deepEqual(toastsRead(b, is), ['d1'], 'read: taken back');
+  assert.equal(toastShown(b, 'd1', false), 1, 'and the count starts again');
+  // read on another device before its count ever arrived: gone on coming back
+  assert.deepEqual(toastsOnReturn(b, is), ['d1']);
+  assert.equal(b.fresh.size, 0);
+});
+
+test('a side-track reply (never unread to the hub) does not inflate the count and goes on coming back', async () => {
+  const { toastBook, toastShown, toastsRead, toastsOnReturn } = await import('../src/renderer/attention-logic.ts');
+  const b = toastBook();
+  const unread = new Set<string>();
+  const is = (id: string) => unread.has(id);
+  assert.equal(toastShown(b, 's1', true), 1);
+  assert.equal(toastShown(b, 's1', true), 1, 'no "2 new" for replies the conversation does not count');
+  assert.deepEqual(toastsRead(b, is), [], 'nothing to read it by');
+  assert.equal(toastShown(b, 's1', false), 1, 'a later message in the conversation counts from one');
+  unread.add('s1');
+  assert.deepEqual(toastsOnReturn(b, is), [], 'still unread in the conversation: its notification stays');
+  toastShown(b, 's2', true);
+  assert.deepEqual(toastsOnReturn(b, is), ['s2'], 'only a side-track reply: taken back on coming back');
+  assert.deepEqual(toastsOnReturn(b, is), [], 'once');
+});
+
+test('the reminder: its own notification is taken back when its batch ends; leaving with something unread starts one', async () => {
+  const { withdrawsReminder } = await import('../src/renderer/attention-logic.ts');
+  const min = 60_000;
+  let s: ReminderState = nextReminder(REMINDER_IDLE, { type: 'personal', at: 0, focused: false });
+  assert.equal(withdrawsReminder(s, { type: 'focus' }), false, 'nothing was shown yet');
+  s = nextReminder(s, { type: 'fired' });
+  assert.equal(withdrawsReminder(s, { type: 'focus' }), true);
+  assert.equal(withdrawsReminder(s, { type: 'cleared' }), true, 'all read on another device');
+  assert.equal(withdrawsReminder(s, { type: 'personal', at: 1, focused: false }), false);
+  // a Direct message while the app is in front on another conversation, then the person leaves
+  s = nextReminder(REMINDER_IDLE, { type: 'personal', at: 0, focused: true });
+  assert.equal(s.since, null);
+  assert.equal(nextReminder(s, { type: 'blur', at: min, pending: 0 }).since, null, 'read before leaving: nothing to remind about');
+  s = nextReminder(s, { type: 'blur', at: min, pending: 1 });
+  assert.equal(s.since, min, 'the wait counts from leaving');
+  assert.equal(reminderDue(s, { now: 6 * min, minutes: 5, focused: false, silenced: false, pending: 1 }), true);
+  // leaving with nothing new since the last visit does not start another
+  assert.equal(nextReminder(REMINDER_IDLE, { type: 'blur', at: 0, pending: 3 }).since, null);
+});

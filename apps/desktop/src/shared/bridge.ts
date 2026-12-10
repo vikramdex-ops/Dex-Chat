@@ -287,10 +287,11 @@ export interface DexBridge {
   /** A system notification; for a message, `msg` lets it be answered and marked read from the notification (Windows). */
   /**
    * A message notification is one per conversation (a newer one replaces it in the Action Center);
-   * `imageId` is a single picture the notification may show.
+   * `imageId` is a single picture the notification may show. `tag` names a notification that
+   * belongs to no conversation, so notifyClear(tag) can take it back.
    */
-  notify(title: string, body: string, link?: string, msg?: { convId: string; messageId: string; parentId: string | null; reply: boolean; imageId?: string }): void;
-  /** The conversation was read: its notification leaves the Action Center (Windows). */
+  notify(title: string, body: string, link?: string, msg?: { convId: string; messageId: string; parentId: string | null; reply: boolean; imageId?: string }, tag?: string): void;
+  /** The conversation was read (or a tagged notification is done with): it leaves the Action Center (Windows). */
   notifyClear?(convId: string): void;
   /** Flash the taskbar button until the window is in front (a Direct message, mention or file while away). */
   flash?(): void;

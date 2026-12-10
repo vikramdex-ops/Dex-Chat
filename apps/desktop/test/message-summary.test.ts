@@ -86,3 +86,13 @@ test('titles say who and where', () => {
   assert.equal(notifyTitle({ who: 'parthiban.M', where: '', group: true, sideTrack: true }), 'parthiban.M replied in a side-track in a group');
   assert.equal(notifyTitle({ who: 'parthiban.M', where: '', count: 3 }), 'parthiban.M · 3 new');
 });
+
+test('a guest (not in the directory) takes the same path: a name of some kind, and words', () => {
+  const guestCtx = { ...ctx, nameOf: (id: string) => ({ g1: 'Anita Rao (guest)' } as Record<string, string>)[id] ?? 'Someone' };
+  const said = summarize(msg({ authorId: 'g1', body: 'Drawings attached', files: [file('GA.pdf', 'application/pdf', 2_400_000)] }), guestCtx);
+  assert.equal(said.body, 'Drawings attached\nAttached: GA.pdf · PDF document · 2.4 MB');
+  assert.equal(notifyTitle({ who: guestCtx.nameOf('g1'), where: 'P-12 Piping' }), 'Anita Rao (guest) in P-12 Piping');
+  // a guest the directory has not caught up with yet
+  assert.equal(notifyTitle({ who: guestCtx.nameOf('g9'), where: 'P-12 Piping', mentioned: true }), 'Someone mentioned you in P-12 Piping');
+  assert.equal(summarize(msg({ authorId: 'g9', system: { kind: 'joined', users: ['g9'] } }), guestCtx).body, 'Someone joined');
+});

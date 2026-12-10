@@ -69,13 +69,14 @@ export function reminderText(items: AttentionItem[], showNames: boolean): { titl
  * while the app is not in front, and ends when the person comes back to the app or reads them all.
  * A batch is reminded about at most once.
  */
-export interface ReminderState { since: number | null; fired: boolean }
+export interface ReminderState { since: number | null; fired: boolean; /** Something for you came while the app was in front: a batch starts if the person leaves with it unread. */ waiting?: boolean }
 export const REMINDER_IDLE: ReminderState = { since: null, fired: false };
-export type ReminderEvent = { type: 'personal'; at: number; focused: boolean } | { type: 'focus' } | { type: 'cleared' } | { type: 'fired' };
+export type ReminderEvent = { type: 'personal'; at: number; focused: boolean } | { type: 'blur'; at: number; pending: number } | { type: 'focus' } | { type: 'cleared' } | { type: 'fired' };
 
 export function nextReminder(s: ReminderState, e: ReminderEvent): ReminderState {
   switch (e.type) {
-    case 'personal': return e.focused || s.since !== null ? s : { since: e.at, fired: false };
+    case 'personal': return s.since !== null ? s : e.focused ? { ...s, waiting: true } : { since: e.at, fired: false };
+    case 'blur': return s.since === null && s.waiting && e.pending > 0 ? { since: e.at, fired: false } : s;
     case 'focus': case 'cleared': return REMINDER_IDLE;
     case 'fired': return s.since === null ? s : { ...s, fired: true };
   }
@@ -123,3 +124,52 @@ export function awayRows(list: AwayItem[], stillUnread: (convId: string) => bool
   }
   return [...by.values()].sort((a, b) => Number(b.personal) - Number(a.personal) || b.at - a.at);
 }
+
+// ------------------------------------------------------------------ notifications out
+/**
+ * Which conversations have a notification out. `fresh`: new messages per conversation since it was
+ * read (the count in the title). `seenUnread`: of those, the ones already seen unread (a message is
+ * announced before its conversation's unread count arrives, and must not pass for read meanwhile).
+ * `loose`: conversations with a side-track reply announced; the hub counts unread only in the
+ * conversation itself, so such a notification is never "read" and goes on coming back to the app.
+ */
+export interface ToastBook { fresh: Map<string, number>; seenUnread: Set<string>; loose: Set<string> }
+export const toastBook = (): ToastBook => ({ fresh: new Map(), seenUnread: new Set(), loose: new Set() });
+
+/** A message was announced; returns how many are new in its conversation, for the title. */
+export function toastShown(b: ToastBook, convId: string, sideTrack: boolean): number {
+  if (sideTrack) { b.loose.add(convId); return 1; }
+  const n = (b.fresh.get(convId) ?? 0) + 1;
+  b.fresh.set(convId, n);
+  return n;
+}
+
+/** After any change of the chat state: the conversations read since, whose notification is taken back. */
+export function toastsRead(b: ToastBook, unread: (convId: string) => boolean): string[] {
+  const out: string[] = [];
+  for (const id of [...b.fresh.keys()]) {
+    if (unread(id)) { b.seenUnread.add(id); continue; }
+    if (!b.seenUnread.has(id)) continue;
+    b.seenUnread.delete(id); b.fresh.delete(id); b.loose.delete(id);
+    out.push(id);
+  }
+  return out;
+}
+
+/** Back in the app: what is no longer unread goes (a side-track reply, something read elsewhere before its count arrived). */
+export function toastsOnReturn(b: ToastBook, unread: (convId: string) => boolean): string[] {
+  const out = new Set<string>();
+  for (const id of [...b.fresh.keys()]) if (!unread(id)) { b.fresh.delete(id); b.seenUnread.delete(id); out.add(id); }
+  for (const id of b.loose) if (!b.fresh.has(id)) out.add(id);
+  b.loose.clear();
+  return [...out];
+}
+
+/** The reminder's own notification (not a conversation's): taken back when its batch ends. */
+export const REMINDER_TAG = 'reminder';
+export function withdrawsReminder(s: ReminderState, e: ReminderEvent): boolean {
+  return s.fired && (e.type === 'focus' || e.type === 'cleared');
+}
+
+/** Rows of "While you were away" on screen at once; Mark all read marks these. */
+export const AWAY_SHOWN = 6;

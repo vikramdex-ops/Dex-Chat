@@ -228,22 +228,28 @@ async function picture(fileId: string | undefined): Promise<string | null> {
     return img.isEmpty() ? null : p;
   } catch { return null; }
 }
-function notify(title: string, body: string, link?: string, msg?: NotifyMessage): void {
+/** The newest notification asked for per conversation: one that waited for its picture is dropped if a newer came or the conversation was read meanwhile. */
+const latestAsked = new Map<string, number>();
+let askedSeq = 0;
+function notify(title: string, body: string, link?: string, msg?: NotifyMessage, tag?: string): void {
   if (!Notification.isSupported()) return;
+  const seq = ++askedSeq;
+  if (msg) latestAsked.set(msg.convId, seq);
   // a single picture shows in the notification, if it arrives quickly (otherwise the words alone)
-  if (msg?.imageId) { void picture(msg.imageId).then((p) => showNotification(title, body, link, msg, p)); return; }
-  showNotification(title, body, link, msg, null);
+  if (msg?.imageId) { void picture(msg.imageId).then((p) => { if (latestAsked.get(msg.convId) === seq) showNotification(title, body, link, msg, p); }); return; }
+  showNotification(title, body, link, msg, null, tag);
 }
-function showNotification(title: string, body: string, link: string | undefined, msg: NotifyMessage | undefined, pictureAt: string | null): void {
+function showNotification(title: string, body: string, link: string | undefined, msg: NotifyMessage | undefined, pictureAt: string | null, tag?: string): void {
   const onWindows = process.platform === 'win32';
   const n = new Notification({
     title, body, icon: pictureAt ?? iconPath(), silent: false,
     ...(msg && onWindows ? {
       hasReply: msg.reply, replyPlaceholder: 'Reply', actions: [{ type: 'button' as const, text: 'Mark read' }],
       id: `c-${msg.convId}`, groupId: 'messages',
-    } : {}),
+    } : tag && onWindows ? { id: `t-${tag}` } : {}),
   });
-  if (msg) byConversation.set(msg.convId, n);
+  // (a tag is lower case, a conversation's id is not: one map serves both)
+  if (msg) byConversation.set(msg.convId, n); else if (tag) byConversation.set(tag, n);
   shownNotifications.add(n); // keep a reference so the click handler survives garbage collection
   n.on('click', () => { showWindow(); if (link) routeDeepLink(link); });
   n.on('close', () => shownNotifications.delete(n));
@@ -262,6 +268,7 @@ function showNotification(title: string, body: string, link: string | undefined,
 
 /** The conversation was read (here or on another device): its notification leaves the Action Center. */
 function clearNotification(convId: string): void {
+  latestAsked.delete(convId);
   const n = byConversation.get(convId);
   if (!n) return;
   byConversation.delete(convId);
@@ -535,7 +542,7 @@ function wireIpc(c: Controller): void {
   ipcMain.handle('update:download', () => updater?.download());
   ipcMain.handle('update:install', () => { updater?.install(true); });
   ipcMain.handle('update:dismissWhatsNew', () => updater?.dismissWhatsNew());
-  ipcMain.on('app:notify', (_e, title: unknown, body: unknown, link: unknown, msg: unknown) => {
+  ipcMain.on('app:notify', (_e, title: unknown, body: unknown, link: unknown, msg: unknown, tag: unknown) => {
     if (typeof title === 'string' && typeof body === 'string') {
       const m = msg as Partial<NotifyMessage> | null | undefined;
       const message = m && typeof m.convId === 'string' && /^[0-9A-Za-z_-]{1,40}$/.test(m.convId) && typeof m.messageId === 'string'
@@ -544,7 +551,7 @@ function wireIpc(c: Controller): void {
           ...(typeof m.imageId === 'string' && /^[0-9A-Z]{26}$/.test(m.imageId) ? { imageId: m.imageId } : {}),
         }
         : undefined;
-      notify(title.slice(0, 120), body.slice(0, 400), typeof link === 'string' && link.startsWith(`${PROTOCOL}://`) ? link : undefined, message);
+      notify(title.slice(0, 120), body.slice(0, 400), typeof link === 'string' && link.startsWith(`${PROTOCOL}://`) ? link : undefined, message, typeof tag === 'string' && /^[a-z]{1,20}$/.test(tag) ? tag : undefined);
     }
   });
   ipcMain.on('app:notifyClear', (_e, convId: unknown) => { if (typeof convId === 'string') clearNotification(convId); });
