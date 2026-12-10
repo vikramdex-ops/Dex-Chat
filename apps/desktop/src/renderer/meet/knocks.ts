@@ -30,7 +30,7 @@ export function openKnocks(open = true): void { set({ open }); }
 export function laterKnock(id: string): void { set({ later: new Set(state.later).add(id) }); }
 
 /** "Dana Wright (guest, name not verified)" in the person's language: guests type their own names. */
-export const knockName = (k: Pick<KnockView, 'name' | 'guest'>): string => (k.guest ? tr(`${k.name} (guest, name not verified)`) : k.name);
+export const knockName = (k: Pick<KnockView, 'name' | 'guest' | 'position'>): string => (k.guest ? (k.position ? tr(`${k.name} (${k.position}, guest, name not verified)`) : tr(`${k.name} (guest, name not verified)`)) : k.name);
 
 /** You are looking at that meeting's Room now: its own lobby strip shows the knock. */
 function watchingRoom(meetingId: string): boolean {
@@ -44,7 +44,7 @@ function knocked(k: KnockView): void {
   set({ said: tr(`${who} is waiting to join ${where}`), later: state.later });
   if (watchingRoom(k.meetingId)) return;
   // the title is the app's words; the guest's name is theirs (kept as typed)
-  alertUser('personal', `${tr('Waiting in the lobby')} · ${where}`, k.guest ? tr(`${k.name} (guest, name not verified) asks to join`) : tr(`${k.name} asks to join`), `dexconnect://lobby/${k.id}`);
+  alertUser('personal', `${tr('Waiting in the lobby')} · ${where}`, k.guest ? tr(`${who} asks to join`) : tr(`${k.name} asks to join`), `dexconnect://lobby/${k.id}`);
 }
 
 function joined(n: JoinedNotice): void {

@@ -1,7 +1,9 @@
 // The speech models this app can run on the PC (ONNX, through transformers.js on the native ONNX
 // runtime, in a process of their own). Speeds are measured on an office PC's CPU: how long the
 // model takes per second of speech. One ships with the app; the others download once from Hugging
-// Face into this PC's app data, and nothing said ever leaves the PC to be written down.
+// Face into this PC's app data, and nothing said ever leaves the PC to be written down. Indic
+// Transcribe Flex is the exception in where it comes from: the office's hub holds its files and
+// each PC takes them over the office network (see docs/SPEECH-FLEX.md).
 
 export interface SpeechModel {
   id: string;
@@ -25,13 +27,25 @@ export interface SpeechModel {
   multilingual?: boolean;
   /** Generation needs a token budget (encoder–decoder models that stop early otherwise). */
   budget?: boolean;
+  /** Runs on its own loop (main/speech-flex.ts), not through transformers.js. */
+  engine?: 'flex';
+  /** Its files come from the office's hub, not from Hugging Face. */
+  fromHub?: boolean;
+  /** Who made it, where the licence asks for the credit to be shown. */
+  credit?: string;
 }
+
+/** The hub's address for a model's files: its list (names, sizes, checksums) and each file. */
+export const hubModelPath = (id: string, file = 'manifest.json') => `/speech-models/${id}/${file}`;
 
 export const SPEECH_MODELS: SpeechModel[] = [
   { id: 'moonshine-base', name: 'Moonshine Base', repo: 'onnx-community/moonshine-base-ONNX', dtype: 'q8', sizeMb: 67, languages: 'English', rtf: 0.11,
     blurb: 'Writes while you talk, so the text is ready when you stop', featured: true, recommended: true, bundled: true },
   { id: 'cohere-transcribe', name: 'Cohere Transcribe', repo: 'onnx-community/cohere-transcribe-03-2026-ONNX', dtype: 'q4', sizeMb: 2130, languages: '14 languages', rtf: 0.43,
     blurb: 'The fewest wrong words, in 14 languages. A big download', featured: true, multilingual: true, budget: true },
+  { id: 'indic-flex', name: 'Indic Transcribe Flex', repo: 'dexterity/indic-transcribe-flex-int8', dtype: 'int8', sizeMb: 1230, languages: 'English, Hindi, Tamil and other Indian languages', rtf: 0.38,
+    blurb: 'Indian English, Hindi and Tamil, with English words kept in English inside a sentence', featured: true, multilingual: true, engine: 'flex', fromHub: true,
+    credit: 'Built with Indic-Transcribe-Flex from Bodhan AI / AI4Bharat (Indic Open Model License), on NVIDIA Canary 1B v2 (CC BY 4.0)' },
   { id: 'whisper-large-v3-turbo', name: 'Whisper large-v3-turbo', repo: 'onnx-community/whisper-large-v3-turbo', dtype: 'q4', sizeMb: 762, languages: '99 languages', rtf: 0.89,
     blurb: 'Almost any language, Hindi included. Slower on an older PC', featured: true, multilingual: true },
   { id: 'whisper-small', name: 'Whisper Small', repo: 'onnx-community/whisper-small', dtype: 'q8', sizeMb: 252, languages: '99 languages', rtf: 0.3,

@@ -95,6 +95,8 @@ POL1_ISOLATED=1 TZ=Asia/Kolkata xvfb-run -a -s "-screen 0 2000x1000x24 -noreset"
 - The three pictures of the guest's meeting page, `fig-meet-landing-1.png` to `-3.png`, are not made
   here: they are the 1440 px light screenshots `ml-05`, `ml-08` and `ml-11` of
   `apps/desktop/e2e/meetlink.mts`, which runs the meeting site in Cloudflare's local runtime.
+- The picture of the join form, `fig-meet-join-form.png`, is not made here either: it is
+  `guesttile-fig-join-form.png` of `apps/desktop/e2e/guesttile.mts` (the form alone, at 1440 px and twice the density).
 - Each part catches its own failure, saves `guide-FAIL-<part>-<who>.png` in `apps/desktop/e2e/out/`,
   and carries on; the run ends with the list of parts that failed and exits with 1.
 - The run takes about 20 minutes. Every run starts from an empty hub, so it can be repeated at any time.

@@ -34,7 +34,7 @@ npm run e2e -- --isolated             # each hub on its own free port (when some
 - `tourlib.mts`: screenshot tours and layout checks used by the meetings and gateway scripts.
 - **One script per area:**
   - messaging: `nav`, `msgacts`, `search`, `format`, `links`, `polish`
-  - meetings: `meet`, `m2-*`, `m3-webinar`, `lounge`, `pointers`, `meetrecap` (threads, action points, recaps; a browser guest through the gateway; a hub restart mid-meeting), `lobby` (who is waiting: a browser guest at a personal room while the host's app is elsewhere, the notification, indicator, corner card and Nib card, Decline and Admit from them, the meeting chat's count and background notification, End for everyone from every tab and the folded chip, an instant meeting's lobby, Hindi; uses the system Chrome when Playwright's Chromium is not installed; screenshots in `LOBBY_OUT`)
+  - meetings: `meet`, `m2-*`, `m3-webinar`, `lounge`, `pointers`, `writedown` (a Direct call that everyone agrees to make a meeting written down: nothing before the switch is written, a third person rung in, the recap; needs the voice files of `transcript`), `writedown-phone` (the same ask at a phone's size: the prompt fits the screen, Not now, asking from the phone), `meetrecap` (threads, action points, recaps; a browser guest through the gateway; a hub restart mid-meeting), `lobby` (who is waiting: a browser guest at a personal room while the host's app is elsewhere, the notification, indicator, corner card and Nib card, Decline and Admit from them, the meeting chat's count and background notification, End for everyone from every tab and the folded chip, an instant meeting's lobby, Hindi; uses the system Chrome when Playwright's Chromium is not installed; screenshots in `LOBBY_OUT`)
   - files: `files`, `pdf`, `media`, `ocr`, `dmsearch`
   - bots: `bots-*`, `botmaker`, `flows`, `templates`, `botnet` (bots talking to bots: a handoff with its relay card, a query in a flow, an event, a refusal, a loop stopped; scheduled jobs in plain words, a dry run, runs with the hub's clock moved, missed runs, the job sheet and the network sheet)
   - org chart: `org`, `orgscape`
@@ -50,3 +50,30 @@ npm run e2e -- --isolated             # each hub on its own free port (when some
 ## Timing
 
 A full run takes about an hour, much of it waiting for calls and the webinar stream. When a script fails, look at its log and screenshots in `out/` first. On a busy machine some steps can time out; run the script again on its own before treating it as a bug.
+
+## The packaged program
+
+`packaged-meeting` drives the packaged app, not the built one, because some faults exist only in the package (a file the
+package leaves out, a module the model's process cannot find). It is not part of `npm run e2e`:
+
+```bash
+cd apps/desktop
+npx electron-builder --win dir --publish never -c.directories.output=release-test -c.extraMetadata.version=9.9.9
+cd e2e
+DEX_E2E_EXE="../release-test/win-unpacked/Dexterity Connect.exe" POL1_ISOLATED=1   DEX_E2E_MODELS="<folder with the hub's .gguf files>" DEX_LLAMA_SERVER="<llama-server.exe>" node packaged-meeting.mts
+```
+
+The version 9.9.9 keeps the test copy from updating itself to the published build. Two copies (both the Windows account,
+each a device) hold a meeting with recorded voices; the speech model in the package must write the lines; captions,
+chapters, heard action points, the office model's minutes, a recorded decision and Office memory follow; then a copy
+whose `resources/ort` is missing must say NOT WRITING and recover when it returns. Without `DEX_E2E_MODELS` the rules
+write the minutes. Run it before a release that touches speech, packaging or the model's process.
+
+`decisions-real` is minutes and decisions from start to end with the office language model for real: three meetings
+(agreed, turned down, left open; a later meeting that replaces the first decision; the model switched off), minutes
+asked for again, and someone who was in none of them. It needs the model files and llama-server, and more time than the
+runner's eight minutes on a PC without a graphics card:
+
+```
+DEX_E2E_MINUTES=40 DEX_E2E_MODELS="<folder with the hub's .gguf files>" DEX_LLAMA_SERVER="<llama-server.exe>" npm run e2e -- --isolated decisions-real
+```

@@ -128,6 +128,12 @@ declare module './protocol.ts' {
   interface RoomInfo {
     /** Speech in this Room is written down for its recap (the office allows it, and it is a meeting). */
     transcribe?: boolean;
+    /** The office language model on the hub is ready and will write this meeting's minutes when it ends (the rules write them otherwise). */
+    aiMinutes?: boolean;
+    /** Someone in a Direct call asks to make it a meeting that is written down: who, when, and who has agreed so far. */
+    writeAsk?: { by: string; at: number; agreed: string[] };
+    /** This Room began as a Direct call that was not written down; it became a meeting at this moment. Nothing before it is written. */
+    writtenFrom?: number;
   }
   interface OfficePolicy {
     /** Meetings are written down as text on the office's PCs, for their recap and minutes (on unless an administrator turns it off). */
@@ -140,6 +146,10 @@ declare module './protocol.ts' {
     'room.captions': { req: { roomId: string; on: boolean }; res: { ok: true } };
     /** Lines heard in a Room: this device's own person, or (the scribe) people with no desktop app. */
     'room.heard': { req: { roomId: string; lines: HeardLine[] }; res: { ok: true; saved: number } };
+    /** In a Direct call (never written down): ask everyone else in it to make it a meeting that is written down from then on. */
+    'room.write.ask': { req: { roomId: string }; res: RoomInfo };
+    /** Answer that ask. When everyone has agreed the call goes on as an instant meeting; one "no" leaves it as it was. */
+    'room.write.answer': { req: { roomId: string; agree: boolean }; res: RoomInfo };
     /** A page of an occurrence's transcript (search by words or speaker). */
     'meet.transcript': { req: { occurrenceId: string; after?: string; q?: string }; res: { lines: TranscriptLine[]; next: string | null; total: number } };
     /** The occurrence's minutes, written from its transcript, chat, agenda and register. */
@@ -156,6 +166,8 @@ declare module './protocol.ts' {
   interface Events {
     /** To a device with captions on: a line was written. */
     'room.caption': { roomId: string; line: TranscriptLine };
+    /** To everyone in a Direct call: the ask to write it down was declined (by: null, nobody answered in time), so nothing changed. */
+    'room.write.declined': { roomId: string; by: string | null };
     /** To the host, co-hosts and note-taker in the Room: an action point was heard. */
     'meet.suggestion': SpokenSuggestion;
     /** A suggestion was logged or dismissed (the others' cards go). */

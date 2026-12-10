@@ -17,7 +17,7 @@ the rest of the app.
   Nothing is polled faster than once a second. Targets: join in under 1.5 s on the office network,
   first remote frame in under 2 s, and under 15% CPU for a 6-person gallery on an office PC.
 - **Our look.** The Room is a drawing sheet. Its controls sit in the title block, people are tiles
-  with zone captions, and the speaker gets a revision cloud. Every new panel uses the same
+  with zone captions, and the speaker's name gets a highlighter stroke. Every new panel uses the same
   vocabulary: sheet tabs, ruled cells and mono captions.
 - **Works where people are.** In the office, media goes PC to PC, or through the hub's relay for
   more than 8 people. From outside it goes through TURN. Guests without the app join from a browser
@@ -591,6 +591,101 @@ work as in any Room. Nobody watching does not close it: it stays until the prese
 the other side's ON HOLD, call waiting with Hold and answer, swap, end; Show screen watched with no
 microphone).
 
+### Joining from a browser with no app, and a guest's position (December 2026)
+
+**The https link beside the app link.** Every meeting has two links: `dexconnect://meet/<ID>`,
+which opens the app, and its page on the office's meeting site,
+`https://dexterity-meet.pages.dev/<ID or name>`. Pasted into a browser, the first only asks to open
+an app; the second is a page. The app shows both wherever it offers a meeting's link: the Meet lens
+(your personal room, On now, Upcoming), the Calendar's meeting dialog (**Copy app link** and the
+page), and now the Room's title block, where **ID 482-913-207** copies the app link and **Browser
+link** beside it copies the https one.
+
+- For the host or a co-host, **Browser link** copies the page with the passcode
+  (`…/482-913-207#Hx7kP2qR`). If the meeting's browser link was off, it is turned on first, and
+  the notice says so. When the office has turned guest links off, or the gateway is not set up,
+  nothing is copied and the notice says why.
+- For anyone else in the meeting it copies the page without the passcode: only hosts see a
+  meeting's passcode. The page then asks for it.
+
+**The page: two ways in.** Every meeting's page (with the passcode, before it, and for an ID that
+shows nothing) offers **Open in the app** (the `dexconnect://` link) and **Join in this browser**,
+which leads to the name (or to the passcode first).
+
+**How a colleague is identified in the browser: a named guest, through the lobby.** A person at
+Dexterity with no app on the computer in front of them joins exactly as a guest from outside does:
+they type their name, wait in the lobby, and a host lets them in. They are shown as a guest, they
+get the meeting and nothing else (no Directory, no conversations), and their name is marked as not
+verified where the host decides. The other choice, signing in to their account in the browser, was
+not taken:
+
+- A browser can only sign in to the office with a code made on a device that is already signed in
+  (docs/REMOTE-ACCESS.md). Someone with no app has no such device, so it would not work for the
+  person this is for; and a password typed into a page on the internet is what pairing avoids.
+- The guest path exists, is rate-limited and audited, and the host stays in charge: the lobby is
+  the check, by a person who knows who they expect.
+- Someone who has paired the web app (apps/web, the iPhone app) is signed in there already and
+  joins from it as themselves.
+
+**A call started in a Direct chat.** Its Room is held under a meeting like any other (kind
+`conversation`, the person who started it is the host), so it has an ID, an app link and a page.
+**Browser link** in its title block turns the browser link on and copies it. Whoever joins that
+way is in the call only: a browser guest never becomes a member of the Direct conversation, whose
+messages stay end-to-end encrypted between the two people. Before the passcode the page shows no
+title and no host for such a call.
+
+**Position.** Beside **Your name**, the page has an optional **Position** field (for example
+*Piping Lead*). It is the guest's own claim, like the name: nobody verifies it.
+
+- *Checked twice.* The page checks it, and the hub checks it again (`positionProblem` in
+  `packages/core/src/meet-position.ts`): up to 60 characters; letters, digits and spaces of any
+  language and `. , & / ' + # -`; no brackets, quotes, colons, line breaks or markup. A position
+  that fails is refused with a message and the guest is not put in the lobby. It is always put on
+  screens as text.
+- *Kept with the attendance.* It travels in the join frame through the gateway (which passes
+  guest frames as they are) to the guest's session on the hub, and is stored with the guest's
+  attendance (`meeting_attendance.position`), so it outlasts the meeting. The audit trail's
+  `meeting.guestKnocked` and `meeting.guestJoined` entries carry it.
+- *Shown.* In the Room's lobby list and the knock (*Asha Rao (Piping Lead, guest, name not
+  verified)*), beside the name in the People list, in the meeting's report, and in the recap's
+  attendance. Other guests see it on the guest's tile flag.
+- *In minutes, decisions and Office memory.* The office model's list of people names a guest as
+  *Asha Rao (Piping Lead, guest)*; a decision's proposer and approver are written that way in the
+  minutes, in the decision drafts and the register (so in Office memory, which reads the register).
+  Transcript lines keep the plain name, so lines still match their speakers.
+
+**Company.** Beside Position the page has an optional **Company** field (for example *Acme
+Engineering*), also the guest's own claim.
+
+- *Checked like the position* (`companyProblem`, same file): up to 60 characters, the same
+  characters; a company that fails is refused and the guest is not put in the lobby.
+- *One line with the position.* It travels in the join frame as `company`. The hub joins the two
+  with a comma (`guestLine`: *Piping Lead, Acme Engineering*; either alone if only one was typed)
+  and keeps that one line as the guest's position. So everything above that shows or stores a
+  position shows this line (*Asha Rao (Piping Lead, Acme Engineering, guest)*), and there is no
+  separate company column: `meeting_attendance.position` holds up to 122 characters
+  (`GUEST_LINE_MAX`). The two cannot be told apart again once the hub has them.
+- A webinar speaker's page has neither field.
+- Checked by `packages/core/test/meet-position.test.ts`, `apps/hub/test/meet-position.test.ts`
+  and the e2e `guesttile.mts` (the host's lobby row, and the form at phone width).
+
+**Deploying.** The page's changes are part of the gateway and meeting site, which the agent cannot
+deploy: an owner clicks **Update the gateway** in Control room ▸ Outside the office. Until then the
+old page is served (no Position field, the small *Open in Dexterity Connect* line); the hub and
+app changes work with either page.
+
+**Code.** `packages/core/src/meet-position.ts`, `meet.ts` (`GuestUp` join, `RoomVisitor`,
+`GuestSeat`, `MeetingReportPerson`), `meet-lobby.ts` (`KnockView`, `knockWho`), `meet-threads.ts`
+(`RecapPerson`); `apps/hub/src/meet-guests.ts`, `meet-reports.ts`, `meet-threads.ts`,
+`meet-lobby.ts`, `meet-ai.ts`, `hub.ts` (`occPeople`, the register's `findPerson`);
+`apps/gateway/meet/landing.ts` (`waysIn`, `joinPanel`), `room.ts`;
+`apps/desktop/src/renderer/meet/GuestLink.tsx` (`BrowserLinkButton`), `rooms/Stage.tsx`,
+`meet/Recap.tsx`, `Report.tsx`, `knocks.ts`.
+**Tests.** `packages/core/test/meet-position.test.ts`; `apps/hub/test/meet-position.test.ts` (a
+Direct chat's call joined from a browser, the hub's validation, the report, the recap and a
+decision's proposer); end to end `apps/desktop/e2e/m2-guest.mts` (Browser link, the two ways in,
+the position in the lobby, the People list and the report).
+
 ## Meeting threads, action points and recaps
 
 *Delivered (November 2026): designed first, described here as built.* After any meeting, everyone
@@ -826,25 +921,42 @@ Delivered December 2026. Meetings are written down on the office's own PCs; noth
 - The models (`shared/speech-models.ts`): Moonshine Base ships with the app (67 MB, English, about 0.11 s per second of speech on an office PC's processor). Cohere Transcribe, Whisper large-v3-turbo, Whisper small and base.en, and Moonshine Tiny download once from Preferences ▸ Speech. Parakeet was tried and left out: its output in this runtime ran words together.
 - Speech is cut where the speaker pauses (`speech/segment.ts`, 0.7 s of quiet, at most 20 s, cut at the quietest moment). Vocabulary (the office's list, each person's own, colleagues' names) puts names the office's way (`core/vocab.ts`).
 - Two people in one cabin: each PC hears both voices. The same words from another person at the same moment are kept once, the fuller line (`meet-transcript.ts`, `bleed`).
-- It is invisible in the meeting: no banner, no switch for participants. Administrators turn it off for the office (Control room ▸ Policies ▸ Rooms). Encrypted Direct calls are never written down. Lines follow message retention and legal holds.
+- The stage says whether the meeting is written down, beside the meeting's kind (`meet/Captions.tsx`, `WrittenTag`): WRITING (this PC writes its person's voice), LOADING SPEECH MODEL, WRITTEN BY ANOTHER PC, NOT WRITING (the speech model did not start; the reason is in the tag's tooltip and in the captions strip, and it is tried again every 20 seconds), or NOT WRITTEN DOWN (an encrypted Direct call, or the office turned it off). There is no switch for participants. Until 8 December 2026 it was invisible, and the installed app's speech model never loaded (the ONNX runtime in `resources/ort` was not found by the model's process; only the built app found it, through the repository's `node_modules`), so no meeting was written and nothing said so. `e2e/packaged-meeting.mts` runs the packaged program to catch that kind of fault.
+- Control room ▸ Policies ▸ Rooms shows the office model's latest job under "In use" (writing now, last written, or why it failed); a recap whose model minutes failed says why. Administrators turn it off for the office (Control room ▸ Policies ▸ Rooms). Encrypted Direct calls are never written down, unless everyone in one agrees to make it a meeting (below). Lines follow message retention and legal holds.
 
 ### 2. Minutes
 - The rules (`core/minutes.ts`): fillers and false starts removed, sentences ranked (TextRank over TF-IDF plus decisions, work, numbers, concerns), topics from the agenda or from where the chair moves on ("let's start with…", "next is…") or where the subject changes, reworded as minutes ("Ravi will send…", "It was agreed…", "Meera raised a concern that…"), decisions said outright or a proposal others agreed to, open questions nobody answered.
 - The office language model (`apps/hub/src/llm.ts`, `meet-ai.ts`): llama.cpp's llama-server beside the hub runs a small open model (default Qwen3 4B Instruct 2507, Apache-2.0) when a meeting ends. It answers JSON that must match a schema. Every item is checked (`core/ai-minutes.ts`): it must cite a transcript line whose words support it; people must be in the meeting or named in those lines; a date must have been said; "approved" needs agreement nearby, and a proposal someone said no to is never shown as approved. What fails is dropped and counted. The rules' minutes stay one click away and are what shows while the model writes or when it is off.
 - Action points said aloud reach the host, co-hosts and note-taker as cards to log or dismiss; in the recap anyone in the thread can.
-- Lines can be deleted from a saved transcript (anyone their own words; the organiser, note-taker and administrators any); the minutes are written again from what is left.
+- Lines can be deleted from a saved transcript (anyone their own words; the organiser, note-taker and administrators any); the minutes are written again from what is left, and the deleted words leave the decision drafts and records that quoted them (the decision itself stays).
 
 ### 3. Measured
 Three piping-office meetings with known answers (two traps: a rejected proposal, a person only mentioned), on an i7-6700 with no graphics card used. Qwen3 4B Instruct 2507: every decision found with its proposer and approver, every action point with its owner and due date, nothing invented; about 28 tokens a second reading and 5 writing, one to two minutes for a short meeting. Gemma 3 1B through transformers.js: 4.5 tokens a second and a rejected proposal shown as approved, so the language model runs on llama.cpp.
+
+## A Direct call that becomes a meeting
+
+Delivered December 2026. A call in a Direct conversation is not written down. People in one can change their mind: "Write it down" on the room sheet asks everyone else in the call, and when all agree the same call goes on as an instant meeting with its own meeting ID and Space. Nobody hangs up and no one's sound or picture stops.
+
+- **Asking.** Any member of the office in the call asks (`room.write.ask`). Everyone else in the call sees "Priya asks to make this a meeting that is written down" with Agree and Not now (`room.write.answer`). One "Not now", or no answer from someone within a minute, leaves the call as it was: encrypted, not written down, and everyone is told who declined. The ask is refused when the office has turned writing off, or in anything that is not a plain call in a Direct conversation.
+- **The switch.** When the last person agrees the hub makes an instant meeting (the asker hosts, the others in the call are co-hosts and members of its Space), moves the Room to it and opens a new occurrence that starts at that moment (`rooms.ts`, `writeDown`). The Room keeps its ID, so every connection stays. The Direct conversation gets its call record as if the call had ended there; the Room is no longer shown in it.
+- **Nothing earlier is written.** No PC listens before the switch (`room.transcribe` is off until then), the hub keeps no line whose time is before it (`room.heard`), the occurrence starts at the switch, and the meeting chat of the Room starts empty for the meeting. What was typed in the call before stays where it was, in the Direct conversation.
+- **Everyone sees it.** Each person gets a notice ("This call is now a meeting. From now it is written down."), the stage tag goes from NOT WRITTEN DOWN to WRITING, the kind from DIRECT to INSTANT, and the ID on the sheet becomes the meeting's own.
+- **More people.** The meeting ID and link work like any meeting's (the lobby rule of the office applies). The ID the Direct call showed before the switch still leads to the same Room while it runs, in case someone copied it then. The host and co-hosts can also ring any colleague from "Ring someone"; someone rung comes straight in and joins the Space. Adding a third person does not by itself need the switch: in a Direct call that is not written down, "Ring someone" still moves everyone to a group Direct, which stays encrypted and unwritten. The switch is only for being written down, because that is the part each person has to agree to.
+- **Afterwards.** It ends like any meeting: recap card in the meeting's Space, minutes by the office model (or the rules), heard action points, draft decisions, Office memory. There is no second pipeline. The register shows the first people from when they joined the call; the transcript starts at the switch.
+- **Limits.** There is no way back to an unwritten call (leave and call again). The recap of the Direct call's own part lists no attendance, since the Room's register moved with it.
+
+- **On a phone.** The phone app runs the same Room screen, so the ask, the prompt and the notices are the same there; a phone writes nothing itself, a desktop in the meeting writes its voice.
+
+Tests: `apps/hub/test/write-down.test.ts`; end to end `apps/desktop/e2e/writedown.mts` and `writedown-phone.mts` (the prompt at a phone's size).
 
 ## Decision DNA
 
 Delivered December 2026 (`apps/hub/src/decision-dna.ts`, `core/decisions.ts`, `meet/Decisions.tsx`).
 
-- Every recorded decision has a permanent number, DEC-2026-001, counted per office per year, with what was decided, approved or turned down, who proposed and approved it, the meeting and the moment it was settled (the transcript lines), documents, the action points that carry it out (its implementation follows them: pending, in progress, done), and links to decisions on the same subject (same subject, replaces, conflicts). A decision replaced by a newer one shows as superseded.
-- Decisions in a meeting's minutes become drafts. Nothing gets a number until a member of the meeting's thread records it (the Record dialog lets them correct the words, the people, the action points and documents, and confirm links).
+- Every recorded decision has a permanent number, DEC-2026-001, counted per office per year, with what was decided, approved or turned down, who proposed and approved it, the meeting and the moment it was settled (the transcript lines), documents, the action points that carry it out (its implementation follows them: pending, in progress, done), and links to decisions on the same subject (same subject, replaces, conflicts). A decision replaced by a newer one shows as superseded; only a decision that stands replaces another (a proposal turned down or put off, linked the same way, changes nothing).
+- Decisions in a meeting's minutes become drafts. Nothing gets a number until a member of the meeting's thread records it (the Record dialog lets them correct the words, the people, the action points and documents, and confirm links). Drafts appear a little after the minutes: each is first compared with earlier decisions. When the minutes are written again (asked for, or after lines were deleted) the drafts nobody answered are replaced; recorded and dismissed ones stay answered. If writing them again fails, the model's earlier minutes stand.
 - Same subject: subject words (codes and numbers count more) find the closest earlier decisions; the office model, when on, says whether the new one is the same subject, replaces it or conflicts with it. Meetings that take a subject up again are noted on its decisions ("The subject over time").
-- Who reads a decision: members of its thread, those who attended its meeting, and owners and administrators. Who changes one: whoever recorded it, the meeting's organiser, administrators.
+- Who reads a decision: members of its thread, those who attended its meeting, and owners and administrators. Who changes one: whoever recorded it, the meeting's organiser, administrators. Links and "earlier decisions" only ever show decisions the reader may read, and a link can only be made to one its maker may read.
 - Where: the recap's Decisions section, a decision's own page, the office register (search by words, number, person, meeting or document; filter by outcome or "being carried out"), and the Meet lens.
 
 ## Follow-up meetings

@@ -120,6 +120,11 @@ export interface GuestInvite {
   createdBy: string;
   createdAt: number;
   revoked: boolean;
+  /** Made from a Space (People ▸ Invite a guest, docs/SPACE-GUESTS.md): that Space's id; null from the Control room. */
+  createdInSpace?: string | null;
+  /** Who it is for, as its maker wrote it (a Space invite asks for them). */
+  guestName?: string | null;
+  company?: string | null;
 }
 
 export interface CompliancePolicy {
@@ -228,6 +233,8 @@ export interface OfficePolicy {
   assistFiles?: boolean;
   /** a support session survives a network drop or a reboot for a few minutes and resumes by itself. */
   assistReconnect?: boolean;
+  /** A Space's creator and moderators may invite guests to that Space (docs/SPACE-GUESTS.md). Off unless turned on. */
+  spaceGuestInvites?: boolean;
   /**
    * IT staff may use office PCs through the Dexterity Connect IT Support service (installed by an
    * administrator): administrator windows, UAC prompts, Ctrl+Alt+Del, the lock and sign-in screens.
@@ -700,6 +707,9 @@ export interface SavedMessage {
 export const MENTION_RE = /<@([0-9A-Z]{26}|all)>/g;
 
 // ---------------------------------------------------------------- rooms (calls)
+/** What a person chose to have behind them, shown on their tile while their camera is off. */
+export const TILE_BACKDROPS = ['drafting', 'blueprint', 'studio', 'custom'] as const;
+export type TileBackdrop = (typeof TILE_BACKDROPS)[number];
 export interface RoomParticipant {
   userId: string;
   deviceId: string;
@@ -707,6 +717,11 @@ export interface RoomParticipant {
   muted: boolean;
   camera: boolean;
   screen: boolean;
+  /**
+   * The background this person chose (none when "as it is" or blurred). Tiles draw it while the camera
+   * is off; `custom` is their own picture, which their device sends to each person in the Room itself.
+   */
+  backdrop?: TileBackdrop;
   /** This person is recording the call (everyone is shown that). */
   recording?: boolean;
   /** Speaking now (lounges only: shown to the Space on the lounge's row). */
@@ -881,6 +896,9 @@ export interface Ops extends FlowOps, BotOps, MessageKindOps, NibOps {
   'pair.create': { req: { kind: 'phone' | 'laptop' }; res: { code: string; link: string; expiresAt: number } };
   /** Your own devices. */
   'me.devices': { req: void; res: Array<DeviceRecord & { current: boolean; paired: boolean }> };
+  /** Groups of notices office tools sent me through Nib (docs/TOOL-NOTICES.md "Groups"), and which I turned off. */
+  'me.toolNotices': { req: void; res: Array<{ botId: string; tool: string; group: string; muted: boolean; lastAt: number }> };
+  'me.toolNotices.mute': { req: { botId: string; group: string; muted: boolean }; res: { ok: true } };
   /** Remove one of your own devices (it is signed out at once). */
   'me.devices.remove': { req: { deviceId: string }; res: { ok: true } };
   'admin.decide': { req: { deviceId: string; approve: boolean }; res: DeviceRecord };
@@ -938,6 +956,8 @@ export interface Ops extends FlowOps, BotOps, MessageKindOps, NibOps {
     res: GuestInvite & { code: string; outside: { code: string; link: string } | null };
   };
   'admin.guests.revokeInvite': { req: { id: string }; res: { ok: true } };
+  /** Invite a guest to one Space, from that Space (its creator or moderators when the office allows it, or an administrator). Same result as the Control room's invite. */
+  'guests.inviteToSpace': { req: { convId: string; name: string; company?: string; days: number; note?: string }; res: Ops['admin.guests.invite']['res'] };
   'admin.guests.list': { req: void; res: Array<{ user: PublicUser; until: number | null }> };
   'admin.guests.extend': { req: { userId: string; days: number }; res: { until: number } };
   'admin.guests.end': { req: { userId: string }; res: { ok: true } };
@@ -1055,7 +1075,7 @@ export interface Ops extends FlowOps, BotOps, MessageKindOps, NibOps {
   'room.leave': { req: { roomId: string }; res: { ok: true } };
   'room.decline': { req: { roomId: string }; res: { ok: true } };
   'room.signal': { req: { roomId: string; toDevice: string; data: unknown }; res: { ok: true } };
-  'room.media': { req: { roomId: string; muted: boolean; camera: boolean; screen: boolean; /** remote control: see meet-control.ts */ controllable?: boolean; controlOff?: 'mac' | 'window' | 'unavailable' | null; desktop?: boolean; /** this device writes down its own person's voice (transcript.ts) */ stt?: boolean }; res: { ok: true } };
+  'room.media': { req: { roomId: string; muted: boolean; camera: boolean; screen: boolean; /** the chosen background, for the tile with the camera off */ backdrop?: TileBackdrop; /** remote control: see meet-control.ts */ controllable?: boolean; controlOff?: 'mac' | 'window' | 'unavailable' | null; desktop?: boolean; /** this device writes down its own person's voice (transcript.ts) */ stt?: boolean }; res: { ok: true } };
   'room.list': { req: void; res: RoomInfo[] };
   /** The hub's relay for large Rooms (mediasoup); parameters are mediasoup's, passed through. */
   'relay.caps': { req: { roomId: string }; res: { rtpCapabilities: unknown } };

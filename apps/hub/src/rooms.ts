@@ -2,7 +2,7 @@
 // signalling (who is in the call, offers, answers and ICE candidates) and the meeting's rules
 // (lobby, lock, host and co-hosts, hands, reactions, spotlight, mute requests). Audio and video
 // travel directly between the PCs on the LAN, or through the hub's relay for large Rooms.
-import { MEETING_REACTIONS, ROOM_CHAT_MAX, isWebGuest, ulid } from '@dex/core';
+import { MEETING_REACTIONS, ROOM_CHAT_MAX, TILE_BACKDROPS, isWebGuest, ulid } from '@dex/core';
 import type { LobbyEntry, MeetingInfo, PublicUser, RaisedHand, RoomChatLine, RoomInfo, RoomPurpose, RoomVisitor } from '@dex/core';
 import { MeetingError, Meetings } from './meetings.ts';
 import type { Meeting } from './meetings.ts';
@@ -19,6 +19,8 @@ const RELAY_CAPACITY = 50; // through the hub's relay
 const MAX_LOBBY = 100;
 const REACTION_GAP_MS = 250;
 const REACTIONS_PER_10S = 12;
+/** How long the others in a Direct call have to answer an ask to write it down. */
+export const WRITE_ASK_MS = 60_000;
 
 export interface Room extends RoomInfo {
   ringTimer: NodeJS.Timeout | null;
@@ -40,6 +42,11 @@ export interface Room extends RoomInfo {
   /** The meeting thread's occurrence this Room is part of, and its note-taker. */
   occurrenceId?: string | null;
   noteTaker?: string | null;
+  /** The person whose ask to write a Direct call down is waiting (writeAsk), and when it lapses. */
+  writeAsker?: PublicUser;
+  /** The ID the Direct call had before it became a meeting: a link copied then still leads here. */
+  formerMeetingId?: string;
+  writeTimer?: NodeJS.Timeout | null;
 }
 
 /** What breakout rooms (breakouts.ts) use of the Rooms. */
@@ -54,6 +61,8 @@ export interface RoomsCore {
 
 export interface RoomHost {
   members(convId: string): string[];
+  /** A conversation's kind (a call in a Direct one is never written down, unless everyone in it agrees to make it a meeting). */
+  convKind?(convId: string): 'direct' | 'space' | null;
   deliverToUsers(userIds: string[], name: string, data: unknown): void;
   deliverToDevice(deviceId: string, name: string, data: unknown): void;
   broadcast(name: string, data: unknown): void;
@@ -111,6 +120,10 @@ export interface ThreadHooks {
   noteTaker(mainRoomId: string, userId: string | null): void;
   /** Speech in this occurrence's Rooms is written down (meet-transcript.ts). */
   transcribes?(occurrenceId: string): boolean;
+  /** The office allows meetings to be written down. */
+  writingAllowed?(): boolean;
+  /** The office language model is on and ready to write minutes. */
+  aiMinutes?(): boolean;
   /** Lines heard in a Room of the occurrence; `speakerOf` names a device's voice; `notify` hears of spoken action points. */
   heard?(occurrenceId: string, roomId: string, me: PublicUser, deviceId: string, lines: unknown, speakerOf: (deviceId: string) => { userId: string; name: string } | null, notify: string[]): number;
 }
@@ -194,7 +207,9 @@ export class Rooms {
       ...(r.share ? { share: true } : {}),
       ...(this.control.view(r.id) ? { control: this.control.view(r.id) } : {}),
       ...(this.breakouts.main(r).occurrenceId ? { occurrenceId: this.breakouts.main(r).occurrenceId, noteTakerId: this.breakouts.main(r).noteTaker ?? null } : {}),
-      ...(this.transcribes(r) ? { transcribe: true } : {}),
+      ...(r.writeAsk ? { writeAsk: { ...r.writeAsk, agreed: [...r.writeAsk.agreed] } } : {}),
+      ...(r.writtenFrom ? { writtenFrom: r.writtenFrom } : {}),
+      ...(this.transcribes(r) ? { transcribe: true, ...(this.host.threads?.aiMinutes?.() ? { aiMinutes: true } : {}) } : {}),
     };
   }
 
@@ -284,6 +299,7 @@ export class Rooms {
     for (const x of this.breakouts.family(r)) this.control.closed(x);
     if (r.breakouts) this.breakouts.endedWith(r);
     if (r.ringTimer) clearTimeout(r.ringTimer);
+    if (r.writeTimer) clearTimeout(r.writeTimer);
     this.rooms.delete(r.id);
     this.host.track?.closed(r.id);
     if (r.meeting) this.host.audit?.(endedBy ?? null, 'meeting.ended', r.meeting.id, { roomId: r.id, durationMs: Date.now() - r.startedAt, people: r.everJoined.size, endedForEveryone: !!endedBy });
@@ -344,7 +360,7 @@ export class Rooms {
       } catch (err) { this.host.audit?.(null, 'meeting.threadError', meeting?.id ?? null, { error: (err as Error).message }); }
     }
     this.host.track?.opened(room);
-    this.host.track?.joined(room.id, me.id, deviceId, me.displayName);
+    this.host.track?.joined(room.id, me.id, deviceId, me.displayName, isWebGuest(me.id) ? me.title : null);
     if (meeting) this.host.audit?.(me.id, 'meeting.started', meeting.id, { roomId: room.id, title: meeting.title, mode: room.mode });
     if (room.ringing.length) {
       room.ringTimer = setTimeout(() => {
@@ -494,7 +510,7 @@ export class Rooms {
     r.ringing = r.ringing.filter((u) => u !== me.id);
     r.everJoined.add(me.id);
     r.lobbyList = r.lobbyList.filter((l) => l.deviceId !== deviceId);
-    this.host.track?.joined(this.breakouts.main(r).id, me.id, deviceId, me.displayName);
+    this.host.track?.joined(this.breakouts.main(r).id, me.id, deviceId, me.displayName, isWebGuest(me.id) ? me.title : null);
     const hostCame = this.isHost(r, me.id);
     this.publish(r);
     this.setBusy(me.id);
@@ -558,7 +574,7 @@ export class Rooms {
   }
 
   private runningFor(m: Meeting): Room | undefined {
-    return [...this.rooms.values()].find((r) => !r.parentId && (r.meeting?.id === m.id || (!!m.convId && r.convId === m.convId)));
+    return [...this.rooms.values()].find((r) => !r.parentId && (r.meeting?.id === m.id || r.formerMeetingId === m.id || (!!m.convId && r.convId === m.convId)));
   }
 
   /** The meeting's main Room while it runs (for browser guests: is it on the relay?). */
@@ -694,6 +710,8 @@ export class Rooms {
         if (r.purpose) throw new RoomError(r.purpose.kind === 'lounge' ? 'Come into a lounge from its Space.' : 'Join a support session from its ticket.');
         if (r.locked && !this.isHost(r, me.id)) throw new RoomError('The host has locked this meeting. Ask them to unlock it.');
         if (this.mustWait(r, me)) throw new RoomError('This meeting has a lobby: join it with its meeting ID so the host can let you in.');
+        // rung into an instant meeting by its host: they join its Space, like someone who came by its ID
+        if (r.meeting && r.admittedUsers.has(me.id) && !this.host.members(r.convId).includes(me.id)) this.host.meetings?.admitted(r.meeting, me.id);
         return this.enter(r, me, deviceId, fromOutside);
       }
 
@@ -730,8 +748,10 @@ export class Rooms {
         if (!r.participants.some((p) => p.userId === me.id)) throw new RoomError('Join the call first.');
         if (r.locked && !this.isHost(r, me.id)) throw new RoomError('The host has locked this meeting.');
         const members = this.host.members(r.convId);
+        // an instant meeting's Space is whoever came: its host and co-hosts may ring any colleague into it
+        const store = r.meeting?.kind === 'instant' && this.isHost(r, me.id) ? this.host.meetings : undefined;
         const ids = (Array.isArray(d.userIds) ? d.userIds.map(String) : [])
-          .filter((u) => members.includes(u) && !r.participants.some((p) => p.userId === u) && !r.ringing.includes(u)).slice(0, this.capacity(r));
+          .filter((u) => (members.includes(u) || !!store?.colleague(u)) && !r.participants.some((p) => p.userId === u) && !r.ringing.includes(u)).slice(0, this.capacity(r));
         if (!ids.length) throw new RoomError('Everyone you chose is already in the call or being rung.');
         if (r.participants.length + ids.length > this.capacity(r)) throw new RoomError(`A Room holds up to ${this.capacity(r)} people.`);
         r.ringing.push(...ids);
@@ -758,6 +778,9 @@ export class Rooms {
         if (!p) throw new RoomError('Not in this call.');
         p.muted = d.muted === true; p.camera = d.camera === true; p.screen = d.screen === true && !p.held;
         if (p.muted) p.speaking = false;
+        // the background they chose: their tile shows it while the camera is off
+        const backdrop = TILE_BACKDROPS.find((b) => b === d.backdrop);
+        if (backdrop) p.backdrop = backdrop; else delete p.backdrop;
         // what this device can do about remote control: be controlled (Windows, Linux with xdotool), or control another's screen (the desktop app)
         p.controllable = d.controllable === true && !isWebGuest(me.id);
         if (d.controlOff === 'mac' || d.controlOff === 'window' || d.controlOff === 'unavailable') p.controlOff = d.controlOff; else delete p.controlOff;
@@ -980,8 +1003,42 @@ export class Rooms {
         // the host, co-hosts and the note-taker in the meeting hear of action points said aloud
         const inRoom = new Set(family.flatMap((x) => x.participants.map((p) => p.userId)));
         const notify = [...new Set([main.hostId, ...main.coHostSet, main.noteTaker ?? null].filter((u): u is string => !!u && inRoom.has(u) && !isWebGuest(u)))];
-        const saved = this.host.threads.heard(main.occurrenceId, r.id, me, deviceId, d.lines, speakerOf, notify);
+        // a Direct call that became a meeting: nothing said before that moment is kept, whatever a PC sends
+        const from = main.writtenFrom;
+        const lines = from && Array.isArray(d.lines) ? d.lines.filter((l) => !(typeof (l as { at?: unknown } | null)?.at === 'number' && (l as { at: number }).at < from)) : d.lines;
+        const saved = this.host.threads.heard(main.occurrenceId, r.id, me, deviceId, lines, speakerOf, notify);
         return { ok: true, saved };
+      }
+
+      // ------------------------------------------------------------ a Direct call that becomes a meeting
+      case 'room.write.ask': {
+        const r = this.mine(d.roomId, me, deviceId);
+        if (r.writtenFrom || this.transcribes(r)) throw new RoomError('This meeting is already written down.');
+        if (r.purpose || r.parentId || (r.meeting && r.meeting.kind !== 'conversation') || this.host.convKind?.(r.convId) !== 'direct') throw new RoomError('Only a call in a Direct conversation is made a meeting this way.');
+        if (me.role === 'guest' || me.role === 'bot') throw new RoomError('Only members of the office can ask for a call to be written down.');
+        if (!this.host.meetings || !this.host.threads?.writingAllowed?.()) throw new RoomError('The office has turned off writing meetings down.');
+        if (r.writeAsk) throw new RoomError('Everyone in the call has been asked already. Wait for their answers.');
+        if (!r.participants.some((p) => p.userId !== me.id)) throw new RoomError('Wait until someone else is in the call.');
+        if (!this.limits.allow(`${r.id}:write:${me.id}`, 3, 10 * 60_000)) throw new RoomError('You have asked a few times already. Leave it for a while.');
+        r.writeAsk = { by: me.id, at: Date.now(), agreed: [] };
+        r.writeAsker = me;
+        r.writeTimer = setTimeout(() => { if (this.rooms.has(r.id) && r.writeAsk) this.writeDeclined(r, null); }, WRITE_ASK_MS);
+        r.writeTimer.unref?.();
+        this.host.audit?.(me.id, 'room.writeAsked', r.id, {});
+        this.publish(r);
+        return this.view(r, this.isHost(r, me.id));
+      }
+      case 'room.write.answer': {
+        const r = this.mine(d.roomId, me, deviceId);
+        const ask = r.writeAsk;
+        if (!ask) throw new RoomError('Nobody is asking any more.');
+        if (ask.by === me.id) throw new RoomError('The others in the call answer this.');
+        if (d.agree !== true) this.writeDeclined(r, me.id);
+        else {
+          if (!ask.agreed.includes(me.id)) ask.agreed.push(me.id);
+          if (!this.writeCheck(r)) this.publish(r);
+        }
+        return this.view(r, this.isHost(r, me.id));
       }
 
       // ------------------------------------------------------------ the meeting chat
@@ -1022,6 +1079,78 @@ export class Rooms {
         return this.breakouts.handle(op, me, deviceId, d, this.mine(d.roomId, me, deviceId));
     }
     return undefined;
+  }
+
+  /** The ask to write a Direct call down was declined (by: null, it lapsed or the asker left): the call stays as it was. */
+  private writeDeclined(r: Room, by: string | null): void {
+    if (r.writeTimer) clearTimeout(r.writeTimer);
+    r.writeTimer = null;
+    const asker = r.writeAsk?.by ?? null;
+    delete r.writeAsk; delete r.writeAsker;
+    this.host.audit?.(by, 'room.writeDeclined', r.id, { askedBy: asker });
+    for (const p of r.participants) this.host.deliverToDevice(p.deviceId, 'room.write.declined', { roomId: r.id, by });
+    this.publish(r);
+  }
+
+  /** An ask is waiting: it lapses if its asker left, and the call becomes a meeting once everyone else in it has agreed. True when it was settled. */
+  private writeCheck(r: Room): boolean {
+    const ask = r.writeAsk;
+    if (!ask) return false;
+    const rest = [...new Set(r.participants.map((p) => p.userId))].filter((u) => u !== ask.by);
+    if (!rest.length || !r.participants.some((p) => p.userId === ask.by)) { this.writeDeclined(r, null); return true; }
+    if (!rest.every((u) => ask.agreed.includes(u))) return false;
+    this.writeDown(r);
+    return true;
+  }
+
+  /**
+   * Everyone in a Direct call agreed: the same Room goes on as an instant meeting with its own ID
+   * and Space, written down from this moment. The Direct side ends as a call that ended; nothing
+   * said or typed before now reaches the meeting (the occurrence starts now, room.heard drops
+   * earlier lines, the meeting chat starts empty). The Room keeps its ID, so no connection drops.
+   */
+  private writeDown(r: Room): void {
+    const asker = r.writeAsker!;
+    const store = this.meetings();
+    const people = [...new Set(r.participants.map((p) => p.userId))];
+    const meeting = store.createInstant(asker, '', people, undefined);
+    if (r.writeTimer) clearTimeout(r.writeTimer);
+    r.writeTimer = null;
+    delete r.writeAsk; delete r.writeAsker;
+    const now = Date.now();
+    const old = this.view(r);
+    const was = this.audience(r);
+    // the Direct side: a call that ended there
+    this.host.ended?.(old, false, now - r.startedAt);
+    if (r.occurrenceId) { try { this.host.threads?.ended(old); } catch (err) { this.host.audit?.(null, 'meeting.threadError', null, { error: (err as Error).message }); } }
+    if (r.ringTimer) clearTimeout(r.ringTimer);
+    r.ringTimer = null;
+    r.ringing = [];
+    // members of a group Direct who are not in the call: the Room is no longer theirs to join from there
+    const gone = was.filter((u) => !people.includes(u));
+    if (gone.length) this.host.deliverToUsers(gone, 'room.ended', { roomId: r.id, convId: old.convId, missed: false, startedBy: r.startedBy, durationMs: now - r.startedAt });
+    // the same Room, the meeting's from now on
+    const coHosts = people.filter((u) => u !== asker.id && store.colleague(u));
+    store.setCoHosts(meeting, coHosts);
+    if (r.meeting) r.formerMeetingId = r.meeting.id;
+    r.convId = meeting.convId!;
+    r.meeting = meeting;
+    r.hostId = asker.id;
+    r.coHostSet = new Set(coHosts);
+    for (const u of people) r.admittedUsers.add(u);
+    r.chat = [];
+    r.writtenFrom = now;
+    r.occurrenceId = null;
+    r.noteTaker = null;
+    try {
+      const occ = this.host.threads?.opened({ ...this.view(r), startedAt: now }, meeting);
+      r.occurrenceId = occ?.id ?? null;
+      r.noteTaker = occ?.noteTakerId ?? null;
+    } catch (err) { this.host.audit?.(null, 'meeting.threadError', meeting.id, { error: (err as Error).message }); }
+    this.host.track?.moved?.(r);
+    this.host.audit?.(asker.id, 'meeting.started', meeting.id, { roomId: r.id, title: meeting.title, mode: r.mode, from: 'a Direct call', agreed: people.length - 1 });
+    this.publish(r);
+    this.lobbyNote(meeting);
   }
 
   /**
@@ -1095,6 +1224,7 @@ export class Rooms {
     const plainCall = (!r.meeting || r.meeting.kind === 'conversation') && !r.purpose;
     const oneToOne = plainCall && this.host.members(r.convId).length === 2 && r.everJoined.size > 1;
     if (!r.participants.length || (oneToOne && r.participants.length === 1)) this.end(r);
+    else if (this.writeCheck(r)) { /* the ask was settled by this person leaving; the Room was published */ }
     else {
       // the host and every co-host left: the longest-present member of the office runs it now
       if (!r.participants.some((x) => this.isHost(r, x.userId))) {

@@ -7,6 +7,7 @@ import { REPEAT_LABEL, describeWhen, toLocalInput, whenPresets } from '../desk/s
 import { plainPreview, renderBody } from './format.tsx';
 import { holdUnread, useChat } from './store.ts';
 import { ConvTile, convTitle } from './Switchboard.tsx';
+import { kindLabel } from './spaceKind.ts';
 
 // ------------------------------------------------------------------ poll card
 export function PollCard({ m, meId, users }: { m: Message; meId: string; users: Map<string, PublicUser> }) {
@@ -204,7 +205,7 @@ export function ForwardDialog({ message, more = [], users, meId, online, onClose
             <input type="checkbox" checked={picked.includes(c.id)} disabled={!picked.includes(c.id) && picked.length >= 10}
               onChange={() => setPicked(picked.includes(c.id) ? picked.filter((x) => x !== c.id) : [...picked, c.id])} />
             <ConvTile c={c} users={users} meId={meId} online={online} size="sm" />
-            <span className="sb-main"><span className="sb-name">{title}</span><span className="sb-preview">{c.kind === 'space' ? 'Space' : 'Direct'}</span></span>
+            <span className="sb-main"><span className="sb-name">{title}</span><span className="sb-preview">{kindLabel(c) ?? 'Direct'}</span></span>
           </label>
         ))}
       </div>

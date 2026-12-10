@@ -1,0 +1,83 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { flexDetect, flexFeatures, flexLoop, flexPieces, flexPrompt, flexText } from '../src/main/speech-flex.ts';
+import { SPEECH_MODELS, DEFAULT_SPEECH_MODEL, hubModelPath } from '../src/shared/speech-models.ts';
+
+const tone = (seconds: number, hz = 440, amp = 0.3) => Float32Array.from({ length: Math.round(seconds * 16000) }, (_, i) => amp * Math.sin((2 * Math.PI * hz * i) / 16000));
+
+test('features: one column per hundredth of a second, each band levelled over the stretch', () => {
+  const { mel, frames } = flexFeatures(tone(2));
+  assert.equal(frames, 201);
+  assert.equal(mel.length, 128 * 201);
+  for (const band of [0, 40, 127]) {
+    let mean = 0;
+    for (let t = 0; t < frames; t++) mean += mel[band * frames + t];
+    assert.ok(Math.abs(mean / frames) < 1e-3, `band ${band} is centred`);
+  }
+  assert.ok(mel.every(Number.isFinite));
+});
+
+test('features: a tone lands in the band for its pitch', () => {
+  const peak = (hz: number) => {
+    // before levelling every band is flat for a steady tone, so compare two tones: the band that differs most
+    const a = flexFeatures(Float32Array.from([...tone(1, hz), ...tone(1, 100, 0.0001)]));
+    let best = 0, top = -Infinity;
+    for (let m = 0; m < 128; m++) { const v = a.mel[m * a.frames + 20] - a.mel[m * a.frames + 180]; if (v > top) { top = v; best = m; } }
+    return best;
+  };
+  assert.ok(peak(300) < peak(1000) && peak(1000) < peak(4000));
+});
+
+test('features: under a second of speech is set in a second of quiet', () => {
+  assert.equal(flexFeatures(tone(0.3)).frames, 101);
+});
+
+test('a phrase said four times running is caught, three times is not', () => {
+  assert.equal(flexLoop([5, 9, 9, 9, 9]), 1);
+  assert.equal(flexLoop([5, 9, 9, 9]), 0);
+  assert.equal(flexLoop([1, 2, 3, 2, 3, 2, 3, 2, 3]), 2);
+  assert.equal(flexLoop([1, 2, 3, 4, 5, 6, 7, 8]), 0);
+  assert.equal(flexLoop([]), 0);
+});
+
+test('the prompt carries the language twice and the script choice; an unknown language is English', () => {
+  const vocab = Array.from({ length: 200 }, (_, i) => `t${i}`);
+  vocab[66] = '<|en|>'; vocab[89] = '<|hi|>'; vocab[185] = '<|ta|>';
+  assert.deepEqual(flexPrompt(vocab, 'hi', false), [7, 4, 18, 89, 89, 5, 9, 11, 13, 15]);
+  assert.deepEqual(flexPrompt(vocab, 'ta', true), [7, 4, 18, 185, 185, 5, 8, 11, 13, 15]);
+  assert.deepEqual(flexPrompt(vocab, 'de', true), [7, 4, 18, 66, 66, 5, 8, 11, 13, 15]);
+});
+
+test('long speech is cut at the quietest place near each half minute, and nothing is lost', () => {
+  const pcm = tone(70);
+  pcm.fill(0, 27 * 16000, 27 * 16000 + 3200);   // a pause at 27 s
+  const pieces = flexPieces(pcm);
+  assert.equal(pieces.length, 3);
+  assert.equal(pieces.reduce((a, p) => a + p.length, 0), pcm.length);
+  assert.ok(Math.abs(pieces[0].length / 16000 - 27.1) < 0.11, 'the first cut is in the pause');
+  assert.ok(pieces.every((p) => p.length <= 30 * 16000));
+  assert.equal(flexPieces(tone(12)).length, 1);
+});
+
+test('word-pieces join into words', () => {
+  assert.equal(flexText(['▁pump', '▁sk', 'id', '▁है'], [0, 1, 2, 3]), 'pump skid है');
+});
+
+test('Flex is offered from the hub; the model that ships with the app is still the default', () => {
+  const flex = SPEECH_MODELS.find((m) => m.engine === 'flex')!;
+  assert.ok(flex.fromHub && flex.multilingual && flex.credit);
+  assert.equal(DEFAULT_SPEECH_MODEL, 'moonshine-base');
+  assert.equal(hubModelPath(flex.id), '/speech-models/indic-flex/manifest.json');
+  assert.equal(hubModelPath(flex.id, 'encoder.onnx'), '/speech-models/indic-flex/encoder.onnx');
+});
+
+test('Detect takes the likeliest of English, Hindi and Tamil, never a language outside them', () => {
+  const vocab = Array.from({ length: 200 }, (_, i) => `t${i}`);
+  vocab[66] = '<|en|>'; vocab[89] = '<|hi|>'; vocab[185] = '<|ta|>'; vocab[120] = '<|ur|>';
+  const logits = new Float32Array(200);
+  logits[120] = 9; logits[89] = 7; logits[66] = 2; logits[185] = 1;   // Urdu scores highest, but is not offered
+  assert.equal(flexDetect(vocab, logits), 'hi');
+  logits[185] = 8;
+  assert.equal(flexDetect(vocab, logits), 'ta');
+  assert.equal(flexDetect(vocab, logits, ['en']), 'en');
+});

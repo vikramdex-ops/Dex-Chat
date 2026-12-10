@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { ulid } from '@dex/core';
 import type { GuestInvite, Ops, PublicUser } from '@dex/core';
+import { GUEST_NAME_LIMIT, SPACE_GUEST_DAYS, SPACE_INVITE_VALID_DAYS } from '@dex/core/spaceguests';
 import type { Store } from './store.ts';
 import type { Messaging } from './messaging.ts';
 
@@ -32,7 +33,7 @@ CREATE TABLE IF NOT EXISTS guest_access (
 );
 `;
 
-interface InviteRow { id: string; code_hash: string; hint: string; space_ids: string; access_days: number; expires_at: number; uses: number; max_uses: number; note: string | null; created_by: string; created_at: number; revoked: number }
+interface InviteRow { id: string; code_hash: string; hint: string; space_ids: string; access_days: number; expires_at: number; uses: number; max_uses: number; note: string | null; created_by: string; created_at: number; revoked: number; created_in_space: string | null; guest_name: string | null; company: string | null }
 
 const DAY = 86400_000;
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -58,12 +59,15 @@ export class Guests {
     this.messaging = messaging;
     this.cutOff = cutOff;
     this.db.exec(SCHEMA);
+    // invites made from a Space (docs/SPACE-GUESTS.md)
+    const cols = new Set((this.db.prepare('PRAGMA table_info(guest_invites)').all() as Array<{ name: string }>).map((c) => c.name));
+    for (const col of ['created_in_space', 'guest_name', 'company']) if (!cols.has(col)) this.db.exec(`ALTER TABLE guest_invites ADD COLUMN ${col} TEXT`);
   }
 
   private view(r: InviteRow): GuestInvite {
     let spaceIds: string[] = [];
     try { spaceIds = JSON.parse(r.space_ids) as string[]; } catch { /* none */ }
-    return { id: r.id, hint: r.hint, spaceIds, accessDays: r.access_days, expiresAt: r.expires_at, uses: r.uses, maxUses: r.max_uses, note: r.note, createdBy: r.created_by, createdAt: r.created_at, revoked: !!r.revoked };
+    return { id: r.id, hint: r.hint, spaceIds, accessDays: r.access_days, expiresAt: r.expires_at, uses: r.uses, maxUses: r.max_uses, note: r.note, createdBy: r.created_by, createdAt: r.created_at, revoked: !!r.revoked, createdInSpace: r.created_in_space, guestName: r.guest_name, company: r.company };
   }
 
   /** A usable invite for this code, or a reason it cannot be used. */
@@ -112,6 +116,37 @@ export class Guests {
     for (const d of this.store.devices().filter((x) => x.userId === userId && x.status === 'approved')) this.store.setDeviceStatus(d.id, 'revoked', actor);
     this.store.audit(actor, action, userId, null);
     this.cutOff(userId);
+  }
+
+  /**
+   * Invite a guest to one Space, from that Space (docs/SPACE-GUESTS.md). An administrator always may;
+   * the Space's creator and moderators may when the office allows it (Control room ▸ Policies ▸
+   * Guests). One guest, for 7, 30 or 90 days; the code can be used for two weeks.
+   */
+  inviteToSpace(me: PublicUser, d: Record<string, unknown>, allowed: boolean): Ops['guests.inviteToSpace']['res'] {
+    if (me.role === 'guest' || me.role === 'bot') throw new GuestError('Only people in the office can invite guests.');
+    const convId = typeof d.convId === 'string' ? d.convId : '';
+    const c = this.messaging.memberConv(convId, me.id) as { id: string; kind: string; everyone: number; archived: number };
+    if (c.kind !== 'space' || c.everyone) throw new GuestError('Guests can be invited to Spaces other than Office.');
+    if (c.archived) throw new GuestError('This Space is archived. Restore it before inviting anyone.');
+    const admin = me.role === 'owner' || me.role === 'admin';
+    if (!admin && !(allowed && this.messaging.moderates(convId, me))) {
+      throw new GuestError(allowed ? 'Only the person who created this Space, its moderators or an administrator can invite guests to it.' : 'Ask an administrator to invite guests: the office has not turned on guest invites from Spaces.');
+    }
+    const name = typeof d.name === 'string' ? d.name.trim().slice(0, GUEST_NAME_LIMIT) : '';
+    if (!name) throw new GuestError('Write the guest’s name.');
+    const company = typeof d.company === 'string' ? d.company.trim().slice(0, GUEST_NAME_LIMIT) || null : null;
+    if (!(SPACE_GUEST_DAYS as readonly number[]).includes(d.days as number)) throw new GuestError(`Choose ${SPACE_GUEST_DAYS.join(', ')} days.`);
+    const accessDays = d.days as number;
+    const note = typeof d.note === 'string' ? d.note.trim().slice(0, 120) || null : null;
+    const code = newCode();
+    const id = ulid();
+    const now = Date.now();
+    this.db.prepare(`INSERT INTO guest_invites (id, code_hash, hint, space_ids, access_days, expires_at, max_uses, note, created_by, created_at, created_in_space, guest_name, company) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)`)
+      .run(id, hash(code), code.slice(-4), JSON.stringify([convId]), accessDays, now + SPACE_INVITE_VALID_DAYS * DAY, note, me.id, now, convId, name, company);
+    this.store.audit(me.id, 'guest.invite', null, { hint: code.slice(-4), spaces: 1, accessDays, uses: 1, fromSpace: convId });
+    const r = this.db.prepare('SELECT * FROM guest_invites WHERE id = ?').get(id) as unknown as InviteRow;
+    return { ...this.view(r), code } satisfies Ops['guests.inviteToSpace']['res'];
   }
 
   handle(op: string, me: PublicUser, d: Record<string, unknown>): unknown {

@@ -68,6 +68,10 @@ h1[tabindex="-1"]:focus { outline: none; }
 .field-label { font: 600 13px/1.3 var(--font-body); }
 .join-row { display: flex; gap: 10px; }
 .join-row .input { flex: 1; min-width: 0; }
+.who-row { align-items: flex-end; flex-wrap: wrap; }
+.who-field { flex: 1 1 200px; min-width: 0; display: grid; gap: 6px; }
+.who-field .input { width: 100%; }
+.ways .actions { align-items: center; }
 .join .btn.join { min-width: 200px; }
 .check-grid, .lobby-grid { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 20px; align-items: start; }
 .check-side, .lobby-side { display: grid; gap: 10px; align-content: start; }
@@ -218,6 +222,8 @@ h1[tabindex="-1"]:focus { outline: none; }
   .state .cell b { font-size: 26px; }
   .check-grid, .lobby-grid { grid-template-columns: minmax(0, 1fr); }
   .join-row { flex-direction: column; }
+  .who-row { align-items: stretch; }
+  .who-field { flex: none; }
   .join .btn.join { width: 100%; min-width: 0; }
   .cal-row { display: grid; grid-template-columns: 1fr 1fr 1fr; }
   .cal-row > .label { grid-column: 1 / -1; padding: 8px 12px; border-bottom: 1px solid var(--stroke-strong); place-items: start; }
@@ -239,7 +245,7 @@ h1[tabindex="-1"]:focus { outline: none; }
 }
 @media print {
   body { background: none; }
-  .top-tools, .skip, .join, .check, .staff, .cal-row, .foot p:first-child { display: none; }
+  .top-tools, .skip, .join, .check, .staff, .ways, .cal-row, .foot p:first-child { display: none; }
 }
 
 /* approved for entry: a stamp plotted over the opening meeting for a moment */

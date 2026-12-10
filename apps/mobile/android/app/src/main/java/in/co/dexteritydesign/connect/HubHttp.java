@@ -21,17 +21,35 @@ final class HubHttp {
     private HubHttp() {}
 
     static OkHttpClient.Builder pinnedBuilder() throws Exception {
-        X509TrustManager acceptAll = new X509TrustManager() {
-            @Override public void checkClientTrusted(X509Certificate[] chain, String authType) {}
-            @Override public void checkServerTrusted(X509Certificate[] chain, String authType) {}
-            @Override public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
-        };
+        X509TrustManager acceptAll = PinnedTrust.INSTANCE;
         SSLContext ctx = SSLContext.getInstance("TLS");
         ctx.init(null, new TrustManager[] { acceptAll }, new SecureRandom());
         return new OkHttpClient.Builder()
             .sslSocketFactory(ctx.getSocketFactory(), acceptAll)
             .hostnameVerifier((host, session) -> true)
+            .addNetworkInterceptor(pinCheck())
             .followRedirects(false);
+    }
+
+    /** A request header naming the certificate fingerprint the hub must present (taken off before sending). */
+    static final String PIN = "X-Dex-Pin";
+
+    /**
+     * Checks the pinned fingerprint once the TLS connection is up and before anything of the request
+     * (the bearer token, a file) is written, so a look-alike on the network never receives them.
+     */
+    static okhttp3.Interceptor pinCheck() {
+        return chain -> {
+            okhttp3.Request req = chain.request();
+            String pin = req.header(PIN);
+            if (pin == null) return chain.proceed(req);
+            okhttp3.Connection c = chain.connection();
+            okhttp3.Handshake h = c == null ? null : c.handshake();
+            String got = "";
+            try { if (h != null && !h.peerCertificates().isEmpty()) got = fingerprint(h.peerCertificates().get(0)); } catch (Exception ignored) { }
+            if (!pin.equals(got)) throw new java.io.IOException("The hub presented an unexpected certificate.");
+            return chain.proceed(req.newBuilder().removeHeader(PIN).build());
+        };
     }
 
     /** Same format as Node's X509Certificate.fingerprint256: upper-case hex pairs joined by ':'. */

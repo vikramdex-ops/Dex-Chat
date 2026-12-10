@@ -14,8 +14,8 @@ export const STAGE_W = 1280;
 export const STAGE_H = 720;
 const FPS = 25;
 const STRIP = 56;
-const MONO = '"Cascadia Mono", "JetBrains Mono", Consolas, monospace';
-const DISPLAY = '"Outfit Variable", "Segoe UI", sans-serif';
+const MONO = '"Martian Mono Variable", "Cascadia Mono", Consolas, monospace';
+const DISPLAY = '"Chakra Petch", "Segoe UI", sans-serif';
 
 export interface StageScene {
   title: string;

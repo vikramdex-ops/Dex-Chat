@@ -6,6 +6,7 @@
 import { useEffect, useState } from 'react';
 import type { AiStatus, OfficePolicy } from '@dex/core';
 import { Icon, Toggle } from '../ui.tsx';
+import { formatTime } from '../time.ts';
 import './officeai.css';
 
 /** What the benchmark found for each model (docs/MEETINGS.md, "Measured"). */
@@ -68,6 +69,13 @@ export function OfficeAi({ p, save }: { p: OfficePolicy; save: (patch: Partial<O
             {step(s.engine, null, 'The engine beside the hub', s.engine ? 'llama.cpp (llama-server), installed with the hub' : 'Not found beside the hub: reinstall the hub with this version')}
             {step(s.ready, dl, `${s.models.find((m) => m.id === chosen)?.name ?? 'The model'}`, s.ready ? (s.running ? `Ready · running${s.queued ? ` · ${s.queued} waiting` : ''}` : 'Ready · starts when a meeting ends, stops after 10 minutes unused') : dl ? `Downloading ${gb(dl.total)} from Hugging Face, checked against its SHA-256` : 'Not downloaded yet')}
             {step(!!s.embed?.ready, edl, 'Search by meaning', s.embed?.ready ? 'nomic-embed-text v1.5 · Office memory finds subjects said in other words' : edl ? 'Downloading 146 MB' : 'nomic-embed-text v1.5, 146 MB, Apache-2.0 · downloads with the model')}
+            {s.ready && step(s.last?.state === 'done', null, 'In use',
+              !s.last ? 'No meeting has been written by it yet. It writes when a meeting that was written down ends.'
+                : s.last.state === 'running' ? `Writing the minutes of "${s.last.title}" now (${s.last.lines ?? 0} lines)`
+                  : s.last.state === 'queued' ? `The minutes of "${s.last.title}" are waiting for it`
+                    : s.last.state === 'done' ? `Last wrote the minutes of "${s.last.title}" at ${formatTime(s.last.at)} (${s.last.lines ?? 0} lines)`
+                      : s.last.state === 'failed' ? `Could not write the minutes of "${s.last.title}": ${s.last.error ?? 'no reason given'}. The rules wrote them.`
+                        : `"${s.last.title}" was written by rules: the model was off or not ready when it ended`)}
           </ol>
           {s.engine && (!s.ready || !s.embed?.ready) && !dl && !edl && (
             <div className="oai-act"><button className="btn primary" onClick={download}><Icon name="download" size={14} />{`Download (${gb((s.ready ? 0 : (s.models.find((m) => m.id === chosen)?.size ?? 0)) + (s.embed?.ready ? 0 : 146e6))})`}</button><span className="faint small">Once, to this hub. The office's PCs need nothing.</span></div>

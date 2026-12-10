@@ -20,6 +20,8 @@ export interface KnockView {
   userId: string;
   /** From a browser, through the meeting link: the name is not verified. */
   guest: boolean;
+  /** A browser guest's position as they typed it (not verified either). */
+  position?: string;
   /** When they started waiting. */
   at: number;
   state: KnockState;
@@ -73,6 +75,6 @@ declare module './protocol.ts' {
 }
 
 /** "Dana Wright (guest, name not verified)": how a knock names a person everywhere it is shown. */
-export function knockWho(k: Pick<KnockView, 'name' | 'guest'>): string {
-  return k.guest ? `${k.name} (guest, name not verified)` : k.name;
+export function knockWho(k: Pick<KnockView, 'name' | 'guest' | 'position'>): string {
+  return k.guest ? `${k.name} (${k.position ? `${k.position}, ` : ''}guest, name not verified)` : k.name;
 }

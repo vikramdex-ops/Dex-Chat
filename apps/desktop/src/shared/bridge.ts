@@ -128,6 +128,10 @@ export interface Settings {
   /** Quiet hours: no message notifications or sounds between these times (HH:MM), every day. */
   quietFrom?: string | null;
   quietTo?: string | null;
+  /** Windows: "Dexterity Connect" in Explorer's Send to menu (docs/SEND-TO.md). Unset means on. */
+  sendTo?: boolean;
+  /** Windows: show No interruptions while Windows Focus assist / Do not disturb is on (docs/WINDOWS-FOCUS.md). Unset means off. */
+  followWindowsFocus?: boolean;
 }
 
 export type MessageSound = 'chime' | 'tick' | 'drop' | 'none';
@@ -273,7 +277,12 @@ export interface DexBridge {
   rescan(): Promise<void>;
   request<K extends OpName>(op: K, data?: Ops[K]['req']): Promise<Ops[K]['res']>;
   setSettings(patch: Partial<Settings>): Promise<Settings>;
-  notify(title: string, body: string, link?: string): void;
+  /** A system notification; for a message, `msg` lets it be answered and marked read from the notification (Windows). */
+  notify(title: string, body: string, link?: string, msg?: { convId: string; messageId: string; parentId: string | null; reply: boolean }): void;
+  /** A reply typed in a message notification (docs/NOTIFICATION-REPLY.md). */
+  onNotifyReply?(cb: (r: { convId: string; messageId: string; parentId: string | null; text: string }) => void): () => void;
+  /** Mark read pressed on a message notification. */
+  onNotifyRead?(cb: (r: { convId: string; messageId: string }) => void): () => void;
   /** Unread attention count for the taskbar / dock badge. */
   setBadge?(count: number): void;
   /** Files (desktop only; absent on phones for now). */
@@ -301,7 +310,12 @@ export interface DexBridge {
   /** Phones: a URL the page can show an image or play audio from (desktop uses the dexfile: scheme). */
   fileUrl?(id: string, name: string): Promise<string>;
   /** Desktop: name and size of a local file another tool asked to share. */
-  statFile?(path: string): Promise<{ name: string; size: number; isFile: boolean }>;
+  statFile?(path: string): Promise<{ name: string; size: number; isFile: boolean; isDir?: boolean }>;
+  /** The signed-in window takes a share that arrived before it was ready (on), or stops taking them (off). */
+  takeShare?(on: boolean): Promise<string | null>;
+  /** Windows focus as followed: on, off, or null when not followed or unknown; and its changes. */
+  windowsFocus?(): Promise<boolean | null>;
+  onWindowsFocus?(cb: (on: boolean | null) => void): () => void;
   /** Which office tools are installed (by their link schemes), and opening links for them. */
   installedTools?(): Promise<Record<'projectopener' | 'dexterity' | 'sleuth' | 'datum', boolean>>;
   openLink?(url: string): Promise<void>;
@@ -314,6 +328,8 @@ export interface DexBridge {
   onDriveMap?(cb: (map: import('@dex/core/sharepaths').DriveMap) => void): () => void;
   /** Desktop: can this person reach a share path from here (cached for a minute; 'unknown' off Windows). */
   checkPath?(path: string): Promise<'ok' | 'denied' | 'missing' | 'offline' | 'unknown'>;
+  /** The names of the files in a folder on a share or drive, read on this PC (at most 2000; none when it cannot be read). */
+  listFolder?(path: string): Promise<string[]>;
   /** Edit a note in Slate (or the default editor); saves there come back through onSlateChange. */
   editInSlate?(noteId: string, title: string, body: string): Promise<'slate' | 'default'>;
   onSlateChange?(cb: (noteId: string, text: string) => void): () => void;
@@ -348,7 +364,8 @@ export interface DexBridge {
     remove(id: string): Promise<import('./speech-models.ts').SpeechState>;
     setWords(vocabulary: string[] | null, language: string | null): Promise<import('./speech-models.ts').SpeechState>;
     /** Text for 16 kHz mono speech (0.1 to 120 s). */
-    transcribe(pcm: Float32Array): Promise<string>;
+    /** `sure`: for a meeting's record, a line the model was not sure of comes back empty. */
+    transcribe(pcm: Float32Array, sure?: boolean): Promise<string>;
   };
   /** The IT Support service on this PC (Windows): elevated control for IT, installed by an administrator. */
   supportService?: {

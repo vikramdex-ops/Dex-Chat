@@ -16,6 +16,8 @@ import { openRemoteSocket } from '@dex/core/remote';
 import { SETTINGS_EXTRA_DEFAULTS, type AppState, type DexBridge, type JoinRequest, type Phase, type Settings, type UpdateState, type WebPushState } from '../../desktop/src/shared/bridge.ts';
 import { codeFromHash, deviceName, deviceOf, openFromHash, webTarget } from './pair.ts';
 import { kv, persist } from './store.ts';
+import { dropSearchIndexKey, searchIndexKey } from './keys.ts';
+import { openLink } from './links.ts';
 
 declare const __APP_VERSION__: string;
 /** The app's version: the web app's build, named after its content (vite.config.ts). */
@@ -471,11 +473,17 @@ class WebApp {
         this.push();
       },
       rescan: async () => { /* nothing to look for: the gateway is the only way */ },
+      openLink: (url: string) => openLink(url),
+      openMailto: (url: string) => openLink(url),
       request: async <K extends OpName>(op: K, data?: Ops[K]['req']) => {
         const out = await this.e2e.outgoing(op, data) as Ops[K]['req'];
         return this.e2e.incoming(await this.session.request(op, out));
       },
       e2eStatus: (convId: string) => this.e2e.status(convId),
+      // the on-device search index of encrypted Direct messages, sealed with a key kept beside the device keys
+      searchIndexKey: (scope: string) => searchIndexKey(kv, scope, () => crypto.getRandomValues(new Uint8Array(32))),
+      dropSearchIndexKey: (scope: string) => dropSearchIndexKey(kv, scope),
+      // no onUploadProgress: the upload goes through the gateway's tunnel, which reports no progress
       uploadFile: async (_uploadId: string, src: { path?: string; data?: ArrayBuffer; name: string; mime?: string; convId?: string }) => {
         if (!src.data) throw new Error('Choose the file again.');
         if (src.data.byteLength > MAX_UPLOAD) throw new Error('Files from a phone can be up to 100 MB.');

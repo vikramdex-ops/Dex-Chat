@@ -8,7 +8,9 @@ import { Preferences } from '@capacitor/preferences';
 import { b64 as b64Chunked, createEncKeys } from '@dex/core/e2e';
 import type { EncKeyPair } from '@dex/core/e2e';
 import { DAMAGED_FILE } from '@dex/core/e2e-files';
-import { loadSecret } from './keys.ts';
+import { dropSearchIndexKey, loadSecret, searchIndexKey } from './keys.ts';
+import { goBack } from './back.ts';
+import { syncSystemBars } from './systembars.ts';
 import { networkKind, preferGateway, rememberRoute } from './route.ts';
 import type { RouteMemory } from './route.ts';
 import type { MissedNotice } from '@dex/core/protocol';
@@ -38,9 +40,10 @@ interface DexNativePlugin {
   updateResume(o: { file: string; size: number; sha512: string }): Promise<{ offset: number; path?: string }>;
   updateWrite(o: { file: string; size: number; sha512: string; offset: number; data: string; done?: boolean }): Promise<{ received: number; path?: string }>;
   installApk(o: { path: string }): Promise<void>;
-  deviceInfo(): Promise<{ model: string; manufacturer: string; androidVersion: string; appVersion: string }>;
+  deviceInfo(): Promise<{ model: string; manufacturer: string; androidVersion: string; appVersion: string; debug?: boolean }>;
   fileGet(o: { url: string; fingerprint: string; token: string; id: string; name: string }): Promise<{ path: string }>;
-  fileUpload(o: { url: string; fingerprint: string; token: string; data: string }): Promise<{ status: number; body: string }>;
+  fileUpload(o: { url: string; fingerprint: string; token: string; data: string; id?: string }): Promise<{ status: number; body: string }>;
+  addListener(event: 'uploadProgress', fn: (e: { id: string; sent: number; total: number }) => void): Promise<PluginListenerHandle>;
   openFile(o: { path: string; mime: string }): Promise<void>;
   saveToDownloads(o: { path: string; name: string; mime: string }): Promise<{ path: string }>;
   addListener(event: 'wsOpen', fn: (e: { id: string; fingerprint: string }) => void): Promise<PluginListenerHandle>;
@@ -71,6 +74,9 @@ interface DexNativePlugin {
   watchConfig(o: { on: boolean; url?: string; fingerprint?: string; token?: string; notifyFor?: string; showPreviews?: boolean; quietFrom?: string | null; quietTo?: string | null; silent?: boolean }): Promise<void>;
   setConnected(o: { connected: boolean; cursor?: string }): Promise<void>;
   watchCursor(): Promise<{ cursor: string | null }>;
+  moveToBack(): Promise<void>;
+  openExternal(o: { url: string }): Promise<void>;
+  systemBars(o: { top: string; bottom: string; darkTop: boolean; darkBottom: boolean }): Promise<void>;
 }
 
 const Native = registerPlugin<DexNativePlugin>('DexNative');
@@ -134,6 +140,17 @@ const MIME: Record<string, string> = {
 };
 const mimeOf = (name: string) => MIME[name.split('.').pop()?.toLowerCase() ?? ''] ?? '*/*';
 
+/** The office's Windows tools (their link schemes), which have no Android app. */
+const PC_TOOLS: Record<string, string> = { projectopener: 'Project Opener', dexterity: 'Dexterity Sheets', sleuth: 'Sleuth', datum: 'Datum' };
+
+/** A link from a message or card: our own to the app's router, the web, mail and phone numbers to their apps. */
+async function openLink(url: string): Promise<void> {
+  if (/^dexconnect:\/\//i.test(url)) { window.dispatchEvent(new CustomEvent('dex-deeplink', { detail: url })); return; }
+  const scheme = url.match(/^([a-z][\w+.-]*):/i)?.[1]?.toLowerCase() ?? '';
+  if (PC_TOOLS[scheme]) throw new Error(`${PC_TOOLS[scheme]} links open on your PC.`);
+  await Native.openExternal({ url });
+}
+
 interface MobileConfig {
   hub: HubTarget | null;
   displayName: string | null;
@@ -180,6 +197,7 @@ class MobileApp {
   private events: Promise<void> = Promise.resolve();
   private account!: WindowsAccount;
   private version = '0.0.0';
+  private debugBuild = false;
   private readonly hubs = new Map<string, DiscoveredHub>();
   private readonly listeners = { state: new Set<(s: AppState) => void>(), event: new Set<(n: string, d: unknown) => void>() };
   private update: UpdateState = { phase: 'idle', currentVersion: '0.0.0', lastCheck: null, available: null, progress: null, error: null, justUpdated: null };
@@ -197,8 +215,9 @@ class MobileApp {
       nameOf: (id) => (this.session.state.kind === 'ready' ? this.session.state.session.users.find((u) => u.id === id)?.displayName : undefined),
     });
     this.config = await loadConfig();
-    const info = await Native.deviceInfo().catch(() => ({ model: 'Phone', manufacturer: '', androidVersion: '', appVersion: '0.0.0' }));
+    const info: { model: string; manufacturer: string; appVersion: string; debug?: boolean } = await Native.deviceInfo().catch(() => ({ model: 'Phone', manufacturer: '', androidVersion: '', appVersion: '0.0.0' }));
     this.version = info.appVersion;
+    this.debugBuild = !!info.debug;
     this.update.currentVersion = info.appVersion;
     const hostname = `${info.manufacturer} ${info.model}`.trim().slice(0, 60) || 'Phone';
     const office = this.config.officeAccount;
@@ -299,6 +318,8 @@ class MobileApp {
   }
 
   private readonly fileCache = new Map<string, Promise<{ path: string }>>();
+  /** Uploads in progress: their file sizes, by upload id. */
+  private readonly uploadSizes = new Map<string, number>();
   private async fetchViaGateway(id: string, name: string): Promise<{ path: string }> {
     const session = this.session.state.kind === 'ready' ? this.session.state.session : null;
     if (!session) throw new Error('The office hub is not connected.');
@@ -362,6 +383,18 @@ class MobileApp {
     return p;
   }
 
+  /** Bytes the page made (a marked-up PDF) as a file in the app's cache, under an id of its own. */
+  private async writeCopy(name: string, data: ArrayBuffer): Promise<{ path: string }> {
+    const id = `COPY${Array.from(crypto.getRandomValues(new Uint8Array(22)), (b) => '0123456789ABCDEFGHJKMNPQRSTVWXYZ'[b % 32]).join('')}`;
+    const bytes = new Uint8Array(data);
+    let first = true;
+    for (let o = 0; o < bytes.length || first; o += 512 * 1024) {
+      await Native.fileWrite({ id, name, data: b64Chunked(bytes.subarray(o, o + 512 * 1024)), first });
+      first = false;
+    }
+    return { path: (await Native.fileWrite({ id, name, data: '', done: true })).path! };
+  }
+
   /** Remember the current office among the others. */
   private stashOffice(): void {
     const cur = this.config.hub;
@@ -385,7 +418,8 @@ class MobileApp {
       }),
       open: (target, h) => {
         const id = `ws${++this.sockSeq}`;
-        this.sockets.set(id, h);
+        // a certificate the native side could not read is never pinned (as "")
+        this.sockets.set(id, { ...h, onOpen: (fp) => { if (fp) h.onOpen(fp); else { this.sockets.delete(id); void Native.wsClose({ id }); h.onClose("The hub's certificate could not be read."); } } });
         const host = target.host.includes(':') ? `[${target.host}]` : target.host;
         Native.wsOpen({ id, url: `wss://${host}:${target.port}/ws` }).catch((err: Error) => { this.sockets.delete(id); h.onClose(err.message); });
         return {
@@ -625,6 +659,8 @@ class MobileApp {
   }
 
   async checkForUpdates(manual: boolean, quiet = false): Promise<void> {
+    // a developer's build is never replaced by a release behind their back (only when asked)
+    if (!manual && this.debugBuild) return;
     const ph = this.update.phase;
     if (ph === 'checking' || ph === 'downloading' || ph === 'installing') return;
     if (quiet && this.update.lastCheck && Date.now() - this.update.lastCheck < 30 * 60 * 1000) return;
@@ -821,14 +857,27 @@ class MobileApp {
         this.push();
       },
       rescan: async () => { /* the discovery loop runs continuously */ },
+      openLink,
+      openMailto: openLink,
       readClipboard: async () => (await Native.clipboardText().catch(() => ({ text: null }))).text ?? '',
       request: async <K extends OpName>(op: K, data?: Ops[K]['req']) => {
         const out = await this.e2e.outgoing(op, data) as Ops[K]['req'];
         return this.e2e.incoming(await this.session.request(op, out));
       },
       e2eStatus: (convId: string) => this.e2e.status(convId),
+      // the on-device search index of encrypted Direct messages, sealed with a Keystore-wrapped key
+      searchIndexKey: (scope: string) => searchIndexKey(secure, scope, () => crypto.getRandomValues(new Uint8Array(32))),
+      dropSearchIndexKey: (scope: string) => dropSearchIndexKey(secure, scope),
       // files: downloaded once into the app's cache through the pinned connection
-      uploadFile: async (_uploadId: string, src: { path?: string; data?: ArrayBuffer; name: string; mime?: string; convId?: string }) => {
+      onUploadProgress: (cb) => {
+        const h = Native.addListener('uploadProgress', (e) => {
+          const size = this.uploadSizes.get(e.id);
+          // the encrypted body is a little larger than the file: shown against the file's size
+          if (size !== undefined) cb(e.id, Math.min(size, Math.round((e.sent / Math.max(1, e.total)) * size)), size);
+        });
+        return () => { void h.then((x) => x.remove()); };
+      },
+      uploadFile: async (uploadId: string, src: { path?: string; data?: ArrayBuffer; name: string; mime?: string; convId?: string }) => {
         if (!src.data) throw new Error('Choose the file again.');
         if (src.data.byteLength > 100 * 1024 * 1024) throw new Error('Files from a phone can be up to 100 MB.');
         // for an end-to-end encrypted Direct conversation the file is encrypted here, chunk by chunk
@@ -845,10 +894,20 @@ class MobileApp {
           return plan.done(json);
         }
         const hub = this.hubAccess();
-        const r = await Native.fileUpload({ url: `${hub.base}${q}`, fingerprint: hub.fp, token: hub.token, data: b64Chunked(body) });
+        this.uploadSizes.set(uploadId, src.data.byteLength);
+        const r = await Native.fileUpload({ url: `${hub.base}${q}`, fingerprint: hub.fp, token: hub.token, data: b64Chunked(body), id: uploadId }).finally(() => this.uploadSizes.delete(uploadId));
         const json = JSON.parse(r.body || '{}') as FileInfo & { error?: string };
         if (r.status !== 200) throw new Error(json.error ?? `Upload failed (${r.status}).`);
         return plan.done(json);
+      },
+      // the PDF viewer: its copy (with the markups drawn on it) or the hub's file, in another app or Downloads
+      openCopy: async (name: string, src: { id?: string; data?: ArrayBuffer }) => {
+        const f = src.data ? await this.writeCopy(name, src.data) : await this.fetchFile(src.id ?? '', name);
+        await Native.openFile({ path: f.path, mime: mimeOf(name) });
+      },
+      saveCopy: async (name: string, src: { id?: string; data?: ArrayBuffer }) => {
+        const f = src.data ? await this.writeCopy(name, src.data) : await this.fetchFile(src.id ?? '', name);
+        return (await Native.saveToDownloads({ path: f.path, name, mime: mimeOf(name) })).path;
       },
       fileUrl: async (id: string, name: string) => Capacitor.convertFileSrc((await this.fetchFile(id, name)).path),
       openFile: async (id: string, name: string) => { const f = await this.fetchFile(id, name); await Native.openFile({ path: f.path, mime: mimeOf(name) }); },
@@ -883,4 +942,31 @@ export async function installMobileBridge(): Promise<void> {
   const app = new MobileApp();
   await app.init();
   window.dex = app.bridge();
+  // Android's Back button and gesture (MainActivity)
+  window.addEventListener('dexback', () => void goBack(() => void Native.moveToBack().catch(() => {})));
+  syncSystemBars((o) => Native.systemBars(o));
+  routeExternalLinks();
+}
+
+/**
+ * Links in messages are ordinary <a target="_blank"> (the PC app hands them to the browser): here a
+ * tap on one, or window.open, goes to openLink, so web pages open in the browser, mail in the mail
+ * app, and dexconnect:// links in the app itself. A failure (an office tool's link) is said in a toast.
+ */
+function routeExternalLinks(): void {
+  const go = (url: string) => void openLink(url).catch((e: Error) => window.dispatchEvent(new CustomEvent('dex-toast', { detail: e.message })));
+  document.addEventListener('click', (e) => {
+    if (e.defaultPrevented || e.button !== 0) return;
+    const a = (e.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null;
+    if (!a) return;
+    const href = a.getAttribute('href') ?? '';
+    if (!/^(https?:|mailto:|tel:|dexconnect:)/i.test(href) && !(a.target === '_blank' && /^[a-z][\w+.-]*:/i.test(href))) return;
+    if (/^https?:\/\/localhost(\/|$)/i.test(href) || href.startsWith('blob:') || a.hasAttribute('download')) return;
+    e.preventDefault();
+    go(href);
+  });
+  window.open = ((url?: string | URL) => {
+    if (url) go(String(url));
+    return null;
+  }) as typeof window.open;
 }

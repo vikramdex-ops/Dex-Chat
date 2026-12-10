@@ -2,15 +2,22 @@
 // (speech-worker.ts). The window sends stretches of speech (16 kHz mono) and gets text back; one
 // stretch is written at a time, in the order they came. The choice and the person's own words are
 // kept in speech.json in the app's data folder; models download into speech-models beside it.
+// A model the office's hub holds (Indic Transcribe Flex) is taken from the hub over the office
+// network, each file checked against the hub's list before it is used.
 import path from 'node:path';
 import fs from 'node:fs';
+import os from 'node:os';
 import { app, BrowserWindow, ipcMain, utilityProcess } from 'electron';
 import type { UtilityProcess } from 'electron';
-import { DEFAULT_SPEECH_MODEL, SPEECH_MODELS, speechModel } from '../shared/speech-models.ts';
-import type { SpeechState } from '../shared/speech-models.ts';
+import { httpGet, downloadVerified, HttpError } from '@dex/core/updates';
+import { DEFAULT_SPEECH_MODEL, SPEECH_MODELS, hubModelPath, speechModel } from '../shared/speech-models.ts';
+import type { SpeechModel, SpeechState } from '../shared/speech-models.ts';
+import { FLEX_FILES } from './speech-flex.ts';
 import { appLog } from './applog.ts';
 
-interface Saved { model: string; installed: string[]; vocabulary: string[]; language: string }
+export type HubEndpoint = () => { host: string; port: number; fp: string } | null;
+
+interface Saved { model: string; installed: string[]; vocabulary: string[]; language: string; /** The person chose a model themself: the app does not change it for them. */ picked: boolean }
 
 const dataFile = () => path.join(app.getPath('userData'), 'speech.json');
 const cacheDir = () => path.join(app.getPath('userData'), 'speech-models');
@@ -24,6 +31,9 @@ function nodePath(): string {
   return app.isPackaged ? path.join(process.resourcesPath, 'ort', 'node_modules') : path.resolve(app.getAppPath(), '..', '..', 'node_modules');
 }
 
+/** Where a model's files are kept on this PC. */
+const modelDir = (m: SpeechModel) => path.join(cacheDir(), ...m.repo.split('/'));
+
 function load(): Saved {
   try {
     const s = JSON.parse(fs.readFileSync(dataFile(), 'utf-8')) as Partial<Saved>;
@@ -32,12 +42,16 @@ function load(): Saved {
       installed: Array.isArray(s.installed) ? s.installed.filter((id) => SPEECH_MODELS.some((m) => m.id === id)) : [],
       vocabulary: Array.isArray(s.vocabulary) ? s.vocabulary.map(String).slice(0, 500) : [],
       language: typeof s.language === 'string' ? s.language.slice(0, 8) : '',
+      // before this was kept: a model other than the one the app starts with was somebody's choice
+      picked: s.picked === true || (SPEECH_MODELS.some((m) => m.id === s.model) && s.model !== DEFAULT_SPEECH_MODEL),
     };
-  } catch { return { model: DEFAULT_SPEECH_MODEL, installed: [], vocabulary: [], language: '' }; }
+  } catch { return { model: DEFAULT_SPEECH_MODEL, installed: [], vocabulary: [], language: '', picked: false }; }
 }
 
 export class Speech {
   private saved = load();
+  private readonly hub: HubEndpoint;
+  constructor(hub: HubEndpoint = () => null) { this.hub = hub; }
   private proc: UtilityProcess | null = null;
   private seq = 0;
   private readonly waiting = new Map<number, { ok: (v: unknown) => void; fail: (e: Error) => void; progress?: (r: number, t: number) => void }>();
@@ -68,9 +82,11 @@ export class Speech {
       env: { ...process.env, NODE_PATH: nodePath(), ORT_DISABLE_TELEMETRY: '1' },
     });
     p.stderr?.on('data', (b: Buffer) => appLog.info('main', 'speech worker', { out: String(b).slice(0, 400) }));
-    p.on('message', (m: { type: string; id?: number; text?: string; message?: string; received?: number; total?: number }) => {
+    p.on('message', (m: { type: string; id?: number; text?: string; message?: string; received?: number; total?: number; sure?: number; asked?: boolean; dropped?: boolean; seconds?: number }) => {
       const w = m.id !== undefined ? this.waiting.get(m.id) : undefined;
       if (m.type === 'progress') { w?.progress?.(m.received ?? 0, m.total ?? 0); return; }
+      // how sure the model was, never what was said
+      if (m.type === 'text' && m.asked && (m.dropped || m.text)) appLog.info('main', m.dropped ? 'speech line not kept: the model was not sure of it' : 'speech line kept', { sure: Number((m.sure ?? 0).toFixed(2)), seconds: Number((m.seconds ?? 0).toFixed(1)) });
       if (!w) return;
       this.waiting.delete(m.id!);
       if (m.type === 'error') w.fail(new Error(m.message ?? 'The speech model failed.'));
@@ -83,7 +99,7 @@ export class Speech {
       this.waiting.clear();
       this.emit();
     });
-    p.postMessage({ type: 'init', cacheDir: cacheDir(), bundledDir: bundledDir() });
+    p.postMessage({ type: 'init', cacheDir: cacheDir(), bundledDir: bundledDir(), ortDir: nodePath() });
     this.proc = p;
     return p;
   }
@@ -105,7 +121,8 @@ export class Speech {
       const needsDownload = !this.state().installed.includes(m.id);
       if (needsDownload) { this.downloading = { id: m.id, received: 0, total: m.sizeMb * 1e6 }; this.emit(); }
       try {
-        await this.ask({ type: 'load', repo: m.repo, dtype: m.dtype, download: needsDownload }, (received, total) => {
+        if (m.fromHub && needsDownload) { this.hubShown = true; await this.fromHub(m).finally(() => { this.hubShown = false; }); }
+        await this.ask({ type: 'load', repo: m.repo, dtype: m.dtype, download: needsDownload, engine: m.engine, dir: modelDir(m) }, (received, total) => {
           if (!needsDownload) return;
           this.downloading = { id: m.id, received, total: total || m.sizeMb * 1e6 };
           this.emit();
@@ -116,6 +133,8 @@ export class Speech {
       } catch (err) {
         this.error = (err as Error).message;
         appLog.warn('main', 'speech model not loaded', { model: m.id, error: this.error });
+        // a library that failed while loading stays half-loaded in that process: the next try gets a new one
+        this.stop();
         throw err;
       } finally {
         this.downloading = null;
@@ -126,12 +145,79 @@ export class Speech {
     return this.loading;
   }
 
+  /** One download from the hub at a time, whoever asked for it (the person, or the app in the background). */
+  private hubJob: Promise<void> | null = null;
+  /** The person is waiting for the hub download: its progress is shown. A background one says nothing. */
+  private hubShown = false;
+  private fromHub(m: SpeechModel): Promise<void> {
+    this.hubJob ??= this.takeFromHub(m).finally(() => { this.hubJob = null; });
+    return this.hubJob;
+  }
+
+  /**
+   * The app, on its own, once the office's hub is reached on the office network: take the hub's
+   * speech model (Indic Transcribe Flex) quietly, and use it from then on unless the person chose
+   * a model themself. A hub that does not hold it, a PC too small for it (under 8 GB of memory or
+   * 4 processor threads) or a failed download changes nothing; the next connection tries again.
+   */
+  async background(): Promise<void> {
+    const m = SPEECH_MODELS.find((x) => x.fromHub);
+    // somebody who chose their model (or removed this one) is left alone
+    if (!m || this.saved.picked || this.hubJob || this.downloading || !this.hub() || this.saved.installed.includes(m.id)) return;
+    if (os.totalmem() < 7.5e9 || os.availableParallelism() < 4) return;
+    try {
+      await this.fromHub(m);
+      if (!this.saved.installed.includes(m.id)) this.saved.installed.push(m.id);
+      if (!this.saved.picked) this.saved.model = m.id;   // they may have chosen while it came
+      this.save();
+      appLog.info('main', 'speech model taken from the hub in the background', { model: m.id, inUse: this.saved.model === m.id });
+      this.emit();
+    } catch (err) {
+      appLog.info('main', 'speech model not taken from the hub', { model: m.id, error: (err as Error).message });
+    }
+  }
+
+  /** Take a model's files from the office's hub: its list first, then each file, checked (size and SHA-512) before it is kept. */
+  private async takeFromHub(m: SpeechModel): Promise<void> {
+    const hub = this.hub();
+    if (!hub) throw new Error("This model comes from your office's hub: connect on the office network to download it.");
+    const base = `https://${hub.host.includes(':') ? `[${hub.host}]` : hub.host}:${hub.port}`;
+    const pin = { pinnedFingerprint: hub.fp, timeoutMs: 60000 };
+    let list: { file: string; size: number; sha512: string }[];
+    try {
+      const res = await httpGet(`${base}${hubModelPath(m.id)}`, pin);
+      const chunks: Buffer[] = [];
+      for await (const c of res) chunks.push(c as Buffer);
+      list = (JSON.parse(Buffer.concat(chunks).toString('utf-8')) as { files: typeof list }).files;
+    } catch (err) {
+      if (err instanceof HttpError && err.status === 404) throw new Error("Your office's hub does not hold this model yet. Ask whoever looks after the hub to add it.");
+      throw err;
+    }
+    const want = new Set<string>(FLEX_FILES);
+    if (!Array.isArray(list) || [...want].some((f) => !list.some((x) => x.file === f))) throw new Error("The hub's copy of this model is incomplete.");
+    list = list.filter((x) => want.has(x.file));
+    const total = list.reduce((a, x) => a + x.size, 0);
+    fs.mkdirSync(modelDir(m), { recursive: true });
+    let before = 0, told = 0;
+    for (const f of list) {
+      await downloadVerified(`${base}${hubModelPath(m.id, f.file)}`, path.join(modelDir(m), f.file), f, {
+        ...pin,
+        onProgress: (p) => {
+          if (!this.hubShown) return;
+          this.downloading = { id: m.id, received: before + p.received, total };
+          if (Date.now() - told > 250) { told = Date.now(); this.emit(); }
+        },
+      });
+      before += f.size;
+    }
+  }
+
   /** Text for one stretch of speech (16 kHz mono samples). */
-  transcribe(pcm: Float32Array): Promise<string> {
+  transcribe(pcm: Float32Array, sure = false): Promise<string> {
     const run = this.chain.then(async () => {
       await this.ensure();
       const m = speechModel(this.saved.model);
-      return this.ask<string>({ type: 'run', pcm, budget: !!m.budget, language: this.saved.language, multilingual: !!m.multilingual });
+      return this.ask<string>({ type: 'run', pcm, budget: !!m.budget, language: this.saved.language, multilingual: !!m.multilingual, sure });
     });
     this.chain = run.catch(() => {});
     this.idleLater();
@@ -155,6 +241,7 @@ export class Speech {
   async choose(id: string): Promise<SpeechState> {
     if (!SPEECH_MODELS.some((m) => m.id === id)) throw new Error('That speech model is not offered.');
     this.saved.model = id;
+    this.saved.picked = true;
     this.save();
     this.emit();
     await this.ensure();
@@ -165,6 +252,7 @@ export class Speech {
   async remove(id: string): Promise<SpeechState> {
     const m = SPEECH_MODELS.find((x) => x.id === id);
     if (!m || m.bundled) throw new Error('That model ships with the app.');
+    this.saved.picked = true;   // removing is a choice too: the app does not bring it back by itself
     if (this.saved.model === id) { this.saved.model = DEFAULT_SPEECH_MODEL; if (this.loaded === id) { await this.ask({ type: 'unload' }).catch(() => {}); this.loaded = ''; } }
     fs.rmSync(path.join(cacheDir(), ...m.repo.split('/')), { recursive: true, force: true });
     this.saved.installed = this.saved.installed.filter((x) => x !== id);
@@ -184,17 +272,17 @@ export class Speech {
   stop(): void { this.proc?.kill(); this.proc = null; }
 }
 
-export function wireSpeech(): Speech {
-  const s = new Speech();
+export function wireSpeech(hub: HubEndpoint = () => null): Speech {
+  const s = new Speech(hub);
   const wrap = async <T>(fn: () => Promise<T> | T) => { try { return { ok: true, data: await fn() }; } catch (err) { return { ok: false, error: (err as Error).message }; } };
   ipcMain.handle('speech:state', () => s.state());
   ipcMain.handle('speech:ensure', () => wrap(async () => { await s.ensure(); return s.state(); }));
   ipcMain.handle('speech:choose', (_e, id: unknown) => wrap(() => s.choose(String(id))));
   ipcMain.handle('speech:remove', (_e, id: unknown) => wrap(() => s.remove(String(id))));
   ipcMain.handle('speech:words', (_e, vocabulary: unknown, language: unknown) => wrap(() => s.setWords(vocabulary, language)));
-  ipcMain.handle('speech:transcribe', (_e, pcm: unknown) => wrap(() => {
+  ipcMain.handle('speech:transcribe', (_e, pcm: unknown, sure: unknown) => wrap(() => {
     if (!(pcm instanceof Float32Array) || pcm.length < 1600 || pcm.length > 16000 * 120) throw new Error('Speech must be 0.1 to 120 seconds of 16 kHz samples.');
-    return s.transcribe(pcm);
+    return s.transcribe(pcm, sure === true);
   }));
   app.on('before-quit', () => s.stop());
   return s;

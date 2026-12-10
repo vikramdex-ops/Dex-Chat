@@ -6,6 +6,7 @@ import type { Conversation, FileInfo, Message, NoticeHit, PublicUser } from '@de
 import { Avatar, Icon, Popover } from '../ui.tsx';
 import { SheetTabs } from './People.tsx';
 import { convTitle } from '../chat/Switchboard.tsx';
+import { kindIcon, kindLabel } from '../chat/spaceKind.ts';
 import { plainPreview } from '../chat/format.tsx';
 import { formatSize } from '../chat/files.tsx';
 import { searchLocal } from '../localsearch/service.ts';
@@ -59,6 +60,7 @@ export function SearchView({ init, users, meId, conversations, onOpen }: {
   const [hits, setHits] = useState<Hit[]>([]);
   const [files, setFiles] = useState<FileHit[]>([]);
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
   const [more, setMore] = useState(false);
   const [menu, setMenu] = useState<null | 'from' | 'in' | 'when'>(null);
   const [pick, setPick] = useState('');
@@ -73,7 +75,7 @@ export function SearchView({ init, users, meId, conversations, onOpen }: {
     if (!ready) { setHits([]); setFiles([]); setNotices([]); setMore(false); return; }
     setBusy(true);
     const t = setTimeout(() => {
-      const hub = window.dex.request('search', { q: q.trim(), limit: 30, ...filters }).catch(() => null);
+      const hub = window.dex.request('search', { q: q.trim(), limit: 30, ...filters }).then((r) => { setFailed(null); return r; }, (e: Error) => { setFailed(e.message); return null; });
       void Promise.all([hub, onDevice()])
         .then(([r, mine]) => { setHits(merge(r?.messages ?? [], mine)); setFiles(r?.files ?? []); setNotices(r?.notices ?? []); setMore((r?.messages.length ?? 0) === 30 || mine.length === 30); })
         .finally(() => setBusy(false));
@@ -96,7 +98,7 @@ export function SearchView({ init, users, meId, conversations, onOpen }: {
     const last = hits[hits.length - 1];
     if (!last) return;
     setBusy(true);
-    const hub = window.dex.request('search', { q: q.trim(), limit: 30, olderThan: last.message.id, ...filters }).catch(() => null);
+    const hub = window.dex.request('search', { q: q.trim(), limit: 30, olderThan: last.message.id, ...filters }).then((r) => { setFailed(null); return r; }, (e: Error) => { setFailed(e.message); return null; });
     void Promise.all([hub, onDevice(last.message.id)])
       .then(([r, mine]) => { setHits((h) => [...h, ...merge(r?.messages ?? [], mine, h)]); setMore((r?.messages.length ?? 0) === 30 || mine.length === 30); })
       .finally(() => setBusy(false));
@@ -114,6 +116,7 @@ export function SearchView({ init, users, meId, conversations, onOpen }: {
         <Icon name="search" size={18} />
         <input ref={input} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search messages and files" aria-label="Search messages and files" maxLength={200} />
         {busy && <span className="spinner" />}
+        {failed && !busy && <span className="faint small" role="alert">{`The office's search did not answer (${failed}). Only what this PC holds is shown.`}</span>}
       </div>
       <div className="search-rule" role="group" aria-label="Filters">
         <div className={`sr-cell${from ? ' on' : ''}`}>
@@ -161,7 +164,7 @@ export function SearchView({ init, users, meId, conversations, onOpen }: {
         <Popover anchor={anchors.in.current} onClose={closeMenu} className="menu pick-menu" align="start">
           <input className="input" autoFocus placeholder="Conversation" value={pick} onChange={(e) => setPick(e.target.value)} />
           {pickConvs.map((c) => (
-            <button key={c.id} role="menuitem" onClick={() => { setConvId(c.id); closeMenu(); }}><Icon name={c.kind === 'space' ? 'grid' : 'chat'} size={15} />{convTitle(c, byId, meId)}</button>
+            <button key={c.id} role="menuitem" onClick={() => { setConvId(c.id); closeMenu(); }}><Icon name={c.kind === 'space' ? kindIcon(c) : 'chat'} size={15} /><span translate="no">{convTitle(c, byId, meId)}</span>{c.kind === 'space' && <span className="menu-note mono">{kindLabel(c)}</span>}</button>
           ))}
         </Popover>
       )}

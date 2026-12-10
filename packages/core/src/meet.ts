@@ -37,8 +37,8 @@ export interface GuestLinkView {
   relayOnly: boolean;
 }
 
-/** A browser guest in a Room or its lobby: only their name is known. */
-export interface RoomVisitor { userId: string; deviceId: string; name: string }
+/** A browser guest in a Room or its lobby: only their name is known, and the position they typed with it (neither is verified). */
+export interface RoomVisitor { userId: string; deviceId: string; name: string; position?: string }
 
 // ---------------------------------------------------------------- the meeting chat
 /** A line in a Room's meeting chat: everyone in the Room reads it, guests from a browser too. */
@@ -126,6 +126,8 @@ export interface MeetingReportPerson {
   userId: string;
   name: string;
   guest: boolean;
+  /** A browser guest's position as they typed it ("Piping Lead"), or null. */
+  position?: string | null;
   firstJoin: number;
   lastLeave: number;
   /** Time in the meeting, rejoins summed. */
@@ -162,7 +164,8 @@ export interface MeetingUsage {
 // ---------------------------------------------------------------- the guest page's frames
 /** From the browser guest, through the gateway, to the hub. */
 export type GuestUp =
-  | { t: 'join'; name: string; passcode: string }
+  /** `position` is optional ("Piping Lead"): checked on the hub (meet-position.ts), shown beside the name. */
+  | { t: 'join'; name: string; passcode: string; position?: string; /** Optional too ("Acme Engineering"): the hub keeps it with the position as one line. */ company?: string }
   | { t: 'signal'; to: string; data: unknown }
   | { t: 'media'; muted: boolean; camera: boolean; screen: boolean }
   | { t: 'hand'; up: boolean }
@@ -181,8 +184,12 @@ export type GuestUp =
 /** A participant as a guest sees them: a name and their media, nothing else about them. */
 export interface GuestSeat {
   deviceId: string; name: string; muted: boolean; camera: boolean; screen: boolean; host: boolean; guest: boolean; hand: number;
+  /** A guest's position as they typed it. */
+  position?: string;
   /** Their shared screen can be controlled (a whole screen, from a PC that allows it): a guest may ask. */
   controllable?: boolean;
+  /** The office background they chose, drawn on their tile while their camera is off (their own picture is not sent to a browser). */
+  backdrop?: 'drafting' | 'blueprint' | 'studio';
 }
 export interface GuestRoomView {
   roomId: string; meetingId: string; title: string; startedAt: number; seats: GuestSeat[]; locked: boolean; breakout: string | null; returningAt: number | null; note: { text: string; at: number } | null;

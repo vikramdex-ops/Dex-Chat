@@ -436,3 +436,52 @@ export function candidates(path: string, drives: DriveMapping[]): string[] {
   if (local) out.push(local);
   return [...new Set(out)];
 }
+
+
+// ---------------------------------------------------------------- revisions in file names (feature C2; docs/NEWER-REVISION.md)
+/** A revision read from a file name: the name without it (`key`), the revision as written, its order, the file type. */
+export interface FileRevision { key: string; rev: string; rank: number; ext: string }
+
+// "Rev B", "Rev.C", "_RevC", "REV 0", "Revision 2", "-R2": a revision token after a separator. A bare letter ("PUMP-A") is
+// never read as a revision, and "R" counts only with digits ("R2"), so part tags and names are not guessed at.
+const REV_TOKEN = /(^|[\s._-])(?:rev(?:ision)?[\s._-]?([0-9]{1,3}|[a-z]{1,2})|r([0-9]{1,3}))(?=$|[\s._()[\]-])/gi;
+
+/**
+ * Order of revisions: letters in order (A < B < … < Z < AA), then numbers (0 < 1 < 2), the usual sequence of
+ * A, B, C before issue and 0, 1, 2 after. Stated in docs/NEWER-REVISION.md so the office can correct it.
+ */
+function revRank(rev: string): number {
+  if (/^\d+$/.test(rev)) return 1000 + Number(rev);
+  let n = 0;
+  for (const ch of rev.toUpperCase()) n = n * 26 + (ch.charCodeAt(0) - 64);
+  return n;
+}
+
+/** The revision a file name carries (its last revision token), or null. */
+export function revisionOf(fileName: string): FileRevision | null {
+  const dot = fileName.lastIndexOf('.');
+  if (dot <= 0 || dot === fileName.length - 1) return null;
+  const stem = fileName.slice(0, dot);
+  const ext = fileName.slice(dot + 1).toLowerCase();
+  let last: RegExpExecArray | null = null;
+  for (const m of stem.matchAll(REV_TOKEN)) last = m as RegExpExecArray;
+  if (!last) return null;
+  const rev = (last[2] ?? last[3]).toUpperCase();
+  const without = stem.slice(0, last.index) + '~' + stem.slice(last.index + last[0].length);
+  const key = without.toLowerCase().replace(/[\s._-]+/g, '-').replace(/-?~-?/, '~');
+  return { key, rev, rank: revRank(rev), ext };
+}
+
+/** The highest revision of the same file, of the same type, among the names in its folder; null when there is none higher. */
+export function newerRevision(fileName: string, siblings: readonly string[]): { name: string; rev: string } | null {
+  const mine = revisionOf(fileName);
+  if (!mine) return null;
+  let best: { name: string; rev: string; rank: number } | null = null;
+  for (const name of siblings) {
+    if (name.toLowerCase() === fileName.toLowerCase()) continue;
+    const r = revisionOf(name);
+    if (!r || r.key !== mine.key || r.ext !== mine.ext || r.rank <= mine.rank) continue;
+    if (!best || r.rank > best.rank) best = { name, rev: r.rev, rank: r.rank };
+  }
+  return best && { name: best.name, rev: best.rev };
+}

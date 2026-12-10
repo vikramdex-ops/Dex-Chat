@@ -3,11 +3,13 @@
 // and who is missing), the follow-up, the week, and the leave, cover and welcome cards. Loaded with
 // the first Nib card on screen.
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import type { CellStatus, LeadCardView, LeadRow, Message, NibCard, NibItemLite, NibRegister, NibSheetView, NibWeek, PublicUser, RegisterCell, UnitTotal } from '@dex/core';
+import type { CellStatus, FirstWeekStep, LeadCardView, LeadRow, Message, NibCard, NibItemLite, NibRegister, NibSheetView, NibWeek, PublicUser, RegisterCell, UnitTotal } from '@dex/core';
 import { Avatar, Icon, useToast } from '../ui.tsx';
 import { NibTile } from './NibMark.tsx';
 import { DimBar, ItemQty, ProjectTag } from './parts.tsx';
 import { cardFor, forgetCard, nibSelfId, openTray, setCard, useCardVersion, useNib } from './store.ts';
+import { FIRST_WEEK_DAYS } from '@dex/core/nib';
+import { markWaiting } from '../desk/waiting.ts';
 import { LEAVE_WORD, STATUS_WORD, dayLabel, firstName, qtyWords } from './words.ts';
 import { formatTime } from '../time.ts';
 import { act } from './Tray.tsx';
@@ -46,6 +48,8 @@ export default function NibMessageCard({ m, meId, users }: { m: Message; meId: s
     case 'reply': return <ReplyCard c={card} users={users} />;
     case 'holidays': return <HolidayCircularCard v={card.view} users={users} onChange={(view) => setCard('holidays', ref.ref, { kind: 'holidays', view })} />;
     case 'holidaysDone': return <HolidaysDoneCard v={card.view} />;
+    case 'firstweek': return <FirstWeekCard c={card} />;
+    case 'waiting': return <WaitingOfferCard c={card} users={users} fallback={m.body} />;
   }
   return null;
 }
@@ -477,6 +481,64 @@ function JoinerCard({ c, users }: { c: Extract<NibCard, { kind: 'joiner' }>; use
     </Frame>
   );
 }
+// ------------------------------------------------------------------ the first week (docs/NIB.md §7)
+const FIRST_WEEK: Record<FirstWeekStep, { title: string; text: string; url?: string }> = {
+  path: { title: 'Share a drawing’s path', text: 'Paste or drop a file or folder path into any conversation. Everyone opens it with their own drive letter, and Open folder takes them straight to it.' },
+  reminder: { title: 'Put a reminder on a message', text: 'Point at a message and click the alarm clock (Remind me). It comes back when you need it; your reminders are on the Desk.', url: 'dexconnect://desk' },
+  got: { title: 'Tell me what came in', text: 'Type /got and the work in your own words in any conversation, like “/got 12 isos from Meera for P-12”. Your day sheet fills itself.', url: 'dexconnect://nib' },
+  search: { title: 'Find any message again', text: 'Ctrl+Shift+F opens Search, with filters for a person, a conversation, dates and files.', url: 'dexconnect://search' },
+  room: { title: 'Talk without booking a meeting', text: 'Start a Room, or Show screen, from any conversation’s header. Meet has your Rooms and meetings.', url: 'dexconnect://meet' },
+  popout: { title: 'Give a conversation its own window', text: 'A conversation’s menu ▸ Open in a new window. Keep it beside your model.' },
+};
+function FirstWeekCard({ c }: { c: Extract<NibCard, { kind: 'firstweek' }> }) {
+  const toast = useToast();
+  const s = c.step ? FIRST_WEEK[c.step] : null;
+  const done = !!c.step && c.done.includes(c.step);
+  const ask = (p: Promise<unknown>) => void p.then(() => forgetCard('firstweek')).catch((e: Error) => toast(e.message, true));
+  const tried = c.done.map((x) => FIRST_WEEK[x].title);
+  return (
+    <Frame caption="FIRST WEEK" title={c.step ? `${c.day} of ${FIRST_WEEK_DAYS}` : 'Done'} className="k-firstweek">
+      {s ? (
+        <>
+          <p className="nib-line"><b>{s.title}</b></p>
+          <p className="faint">{s.text}</p>
+        </>
+      ) : <p className="nib-line">That’s your first week. Ctrl+/ shows every shortcut, and Help has the user guide.</p>}
+      {c.last && tried.length > 0 && (
+        <ul className="nib-did">{tried.map((t) => <li key={t}><Icon name="check" size={14} /><span>{t}</span></li>)}</ul>
+      )}
+      <div className="nib-card-actions">
+        {s?.url && !done && !c.skipped && <button className="btn sm" onClick={() => go(s.url!)}>Show me</button>}
+        {c.step && (done ? <span className="faint">Done</span> : !c.skipped && <button className="btn ghost sm" onClick={() => ask(window.dex.request('nib.firstweek.did', { step: c.step! }))}>Done it</button>)}
+        {!c.last && !c.skipped && <button className="btn ghost sm" onClick={() => ask(window.dex.request('nib.firstweek.skip'))}>Skip the rest</button>}
+        {!c.step && <button className="btn ghost sm" onClick={() => go('dexconnect://help')}>Help</button>}
+      </div>
+    </Frame>
+  );
+}
+
+// ------------------------------------------------------------------ Waiting on (docs/WAITING.md)
+function WaitingOfferCard({ c, users, fallback }: { c: Extract<NibCard, { kind: 'waiting' }>; users: Map<string, PublicUser>; fallback: string }) {
+  const toast = useToast();
+  const a = c.ask;
+  if (!a) return <Frame caption="WAITING" title=""><p className="nib-line faint">{fallback}</p></Frame>;
+  const who = users.get(a.askedId);
+  const first = who ? firstName(who.displayName) : 'them';
+  const track = () => void window.dex.request('msg.get', { messageId: a.messageId })
+    .then((m) => markWaiting(m))
+    .then(() => { forgetCard('waiting'); toast('On your Desk under Waiting on'); })
+    .catch((e: Error) => toast(e.message, true));
+  return (
+    <Frame caption="WAITING" title={first} className="k-waiting">
+      <p className="nib-line">{a.tracked ? `Tracking your question to ${first} under Waiting on your Desk.` : `Still waiting on ${first}? I can keep your question under Waiting on your Desk until they answer.`}</p>
+      <div className="nib-card-actions">
+        {!a.tracked && <button className="btn sm" onClick={track}>Track it</button>}
+        <button className="btn ghost sm" onClick={() => go(`dexconnect://message/${a.convId}/${a.messageId}`)}>Open the question</button>
+      </div>
+    </Frame>
+  );
+}
+
 function HelloCard() {
   return (
     <Frame caption="NIB" title="Hello" className="k-hello">

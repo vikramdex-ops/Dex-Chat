@@ -26,6 +26,7 @@ import { pairCode } from '../../../packages/core/src/remote.ts';
 import { Hub } from '../../../apps/hub/src/hub.ts';
 import { appHeaders } from '../../../apps/meet-site/src/app-headers.ts';
 import { fileURLToPath } from 'node:url';
+import { killTree } from './harness.mts';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const OUT = process.env.IPHONE_OUT ?? path.join(import.meta.dirname, 'out');
@@ -39,7 +40,7 @@ if (!fs.existsSync(path.join(DIST, 'index.html'))) throw new Error('Build the we
 
 // ---- the gateway Worker in Cloudflare's local runtime
 const gwPort = await free();
-const gw = spawn(path.join(ROOT, 'node_modules/.bin/wrangler'), ['dev', '--ip', '127.0.0.1', '--port', String(gwPort), '--show-interactive-dev-session=false'],
+const gw = spawn(process.execPath, [path.join(ROOT, 'node_modules', 'wrangler', 'bin', 'wrangler.js'), 'dev', '--ip', '127.0.0.1', '--port', String(gwPort), '--show-interactive-dev-session=false'],
   { cwd: path.join(ROOT, 'apps/gateway'), detached: true, env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
 await new Promise<void>((res, rej) => {
   const t = setTimeout(() => rej(new Error('wrangler did not start')), 120_000);
@@ -364,5 +365,5 @@ try {
   owner.disconnect(); priya.disconnect();
   await hub.stop();
   site.close(); pushSvc.close();
-  try { process.kill(-gw.pid!, 'SIGKILL'); } catch { /* gone */ }
+  killTree(gw.pid);
 }

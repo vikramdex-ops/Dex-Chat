@@ -3,6 +3,7 @@
 import pw from 'playwright-core';
 const electron = pw._electron;
 import fs from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { createIdentity } from '../../../packages/core/src/index.ts';
 import { HubClient } from '../../../packages/core/src/hub-client.ts';
@@ -17,6 +18,9 @@ let isoPort = 0;
 fs.mkdirSync(OUT, { recursive: true });
 const DESKTOP = process.env.DEX_DESKTOP ?? path.join(ROOT, 'apps/desktop');
 const ELECTRON = createRequire(import.meta.url)('electron') as unknown as string;
+/** DEX_E2E_EXE: the packaged app's program (release/win-unpacked/Dexterity Connect.exe) instead of the built app under Electron.
+ *  A packaged app signs in as the Windows account, so every app launched is that one person on another device. */
+const PACKAGED = process.env.DEX_E2E_EXE ?? '';
 
 /** `extra`: hub options for one script (for example a pretend disk detector for the first start's backup folder,
  *  or `holidaySeed: true` for the built-in 2026 holiday circular; off by default so walks do not depend on the day they run). */
@@ -37,8 +41,8 @@ export async function startOffice(tag: string, extra: Partial<HubOptions> = {}) 
 export async function launch(username: string, displayName: string, opts: { width?: number; height?: number; invite?: string; noJoin?: boolean; video?: string; audio?: string; userData?: string; rejoin?: boolean; realCapture?: boolean; /** extra environment for this app (test hooks such as DEXCONNECT_TEST_DRIVES) */ env?: Record<string, string> } = {}) {
   const userData = opts.userData ?? fs.mkdtempSync(path.join(OUT, `ud-${username}-`));
   const app = await electron.launch({
-    executablePath: ELECTRON,
-    args: [DESKTOP, `--user-data-dir=${userData}`, '--no-sandbox', '--use-fake-ui-for-media-stream', ...(opts.realCapture ? [] : ['--use-fake-device-for-media-stream']), ...(opts.video ? [`--use-file-for-fake-video-capture=${opts.video}`] : []), ...(opts.audio ? [`--use-file-for-fake-audio-capture=${opts.audio}`] : [])],
+    executablePath: PACKAGED || ELECTRON,
+    args: [...(PACKAGED ? [] : [DESKTOP]), `--user-data-dir=${userData}`, '--no-sandbox', '--use-fake-ui-for-media-stream', ...(opts.realCapture ? [] : ['--use-fake-device-for-media-stream']), ...(opts.video ? [`--use-file-for-fake-video-capture=${opts.video}`] : []), ...(opts.audio ? [`--use-file-for-fake-audio-capture=${opts.audio}`] : [])],
     env: { ...process.env, DEXCONNECT_DEV_ACCOUNT: `${username}|${displayName}`, ELECTRON_DISABLE_SECURITY_WARNINGS: '1', ...opts.env },
   });
   const page = await app.firstWindow();
@@ -65,6 +69,11 @@ export async function launch(username: string, displayName: string, opts: { widt
 
 export const shot = (page: any, name: string) => page.screenshot({ path: path.join(OUT, `${name}.png`) });
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** End a program started with `detached: true` and everything it started (the gateway's wrangler starts workerd). Windows has no process groups to signal. */
+export function killTree(pid: number | undefined, signal: NodeJS.Signals = 'SIGKILL'): void {
+  if (!pid) return;
+  try { if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore' }); else process.kill(-pid, signal); } catch { /* gone */ }
+}
 
 /** A screenshot in the light theme and one in the dark theme. */
 export async function both(page: any, name: string) {

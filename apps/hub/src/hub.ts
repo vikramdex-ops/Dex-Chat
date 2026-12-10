@@ -16,6 +16,7 @@ import { HubAnnouncer } from '@dex/core/discovery';
 import type { HubBeacon } from '@dex/core/discovery';
 import { Store } from './store.ts';
 import { UpdateMirror } from './update-mirror.ts';
+import { SpeechMirror } from './speech-mirror.ts';
 import { HubUpdateError, HubUpdater, selfUpdateSupport, windowsLauncher } from './hub-update.ts';
 import type { HubUpdateHost } from './hub-update.ts';
 import { HUB_VERSION } from './version.ts';
@@ -58,7 +59,8 @@ import { MeetAi } from './meet-ai.ts';
 import { FollowUpError, FollowUps } from './meet-followup.ts';
 import { OfficeGraph } from './office-graph.ts';
 import { DecisionError as DnaError, Decisions as DecisionDna } from './decision-dna.ts';
-import { findPerson as findNibPerson } from '@dex/core';
+import { findPerson as findNibPerson, guestLabel } from '@dex/core';
+import type { NibPerson } from '@dex/core';
 import { Recordings, RecordingError } from './recordings.ts';
 import { Webinars, WebinarError } from './webinars.ts';
 import { MEET_ORG_DEFAULT, isWebGuest, isWebGuestDevice, normalizeSlug, siteBase, siteUrlProblem } from '@dex/core';
@@ -79,6 +81,7 @@ import { OffboardError, Offboarding } from './offboard.ts';
 import { CalFeedError, CalendarFeeds } from './calfeed.ts';
 import { ZohoError, ZohoSync } from './zoho.ts';
 import { SheetsError, SheetsLink } from './sheets.ts';
+import { OneError, OneLink } from './onelink.ts';
 import { ToolNotices } from './toolnotices.ts';
 import type { ZohoTestOptions } from './zoho.ts';
 import { MeetPublic, PublicPageError } from './meet-public.ts';
@@ -86,6 +89,7 @@ import { MissedNotices } from './missed.ts';
 import { WebPush, makeVapidKeys } from './webpush.ts';
 import { Nib, NibError } from './nib.ts';
 import { ToolLeaveReads } from './toolleave.ts';
+import { Waiting } from './waiting.ts';
 import { Holidays, HolidaysError } from './holidays.ts';
 import { NoticeBoard, NoticeError } from './notices.ts';
 import { Seating, SeatingError } from './seating.ts';
@@ -197,6 +201,8 @@ export class Hub {
   private readonly conns = new Set<Conn>();
   private announcer: HubAnnouncer | null = null;
   readonly mirror: UpdateMirror | null;
+  /** The speech models this hub holds for the office's PCs (<data>/speech-models). */
+  readonly speechModels: SpeechMirror;
   /** The hub's own updates: it finds, checks and installs newer versions itself (hub-update.ts). */
   readonly hubUpdate: HubUpdater | null;
   readonly messaging: Messaging;
@@ -246,6 +252,8 @@ export class Hub {
   readonly zoho: ZohoSync;
   /** Dexterity Sheets' read API for Nib (sheets.ts, docs/INTEGRATIONS.md). */
   readonly sheets: SheetsLink;
+  /** Dexterity One's daily log, written from Nib's day sheets (onelink.ts, docs/ONE-DAYLOG.md). */
+  readonly one: OneLink;
   /** The office's days off and compensatory working days, and the holiday circulars read (holidays.ts). */
   readonly holidays: Holidays;
   /** Nib, the office's companion: day sheets, the register, the leave note (nib.ts). */
@@ -254,6 +262,7 @@ export class Hub {
   readonly toolNotices: ToolNotices;
   /** Office tools reading who is on leave, when an administrator allows it (toolleave.ts). */
   readonly toolLeave: ToolLeaveReads;
+  readonly waiting: Waiting;
   /** Meeting threads, action points and recaps (meet-threads.ts). */
   readonly meetThreads: MeetThreads;
   readonly transcripts: MeetTranscripts;
@@ -425,6 +434,7 @@ export class Hub {
     this.meetings.pageUrl = (meetingId) => this.meetPublic.pageUrl(meetingId);
     this.rooms = new Rooms({
       members: (convId) => this.messaging.members(convId),
+      convKind: (convId) => this.messaging.convKind(convId),
       deliverToUsers: (userIds, name, data) => {
         // browser guests are not connections of the hub: their events go through the gateway
         const guests = userIds.filter(isWebGuest);
@@ -456,6 +466,8 @@ export class Hub {
         missed: (main, me, before) => this.meetThreads.missed(main, me, before),
         noteTaker: (roomId, userId) => { this.meetThreads.setNoteTaker(roomId, userId); },
         transcribes: (occId) => this.transcripts.writes(this.meetThreads.occurrence(occId)),
+        writingAllowed: () => this.policies.get().allowTranscription !== false,
+        aiMinutes: () => this.policies.get().aiMinutes !== false && this.llm.available(),
         heard: (occId, roomId, me, deviceId, lines, speakerOf, notify) => this.transcripts.heard(occId, roomId, me, deviceId, lines, speakerOf, notify),
       },
       // made further down, like the threads
@@ -598,8 +610,20 @@ export class Hub {
       digestPeople: () => this.nib.sheetsDigestPeople(),
       discoveryPort: opts.sheetsDiscoveryPort,
     });
+    this.one = new OneLink({
+      db: this.store.db,
+      dataDir: opts.dataDir,
+      meta: (k) => this.store.meta(k, () => ''),
+      setMeta: (k, v) => this.setMeta(k, v),
+      toAdmins: (name, data) => this.emit(name, data, (c) => this.isAdminConn(c)),
+      audit: (actor, action, target, detail) => this.store.audit(actor, action, target, detail),
+      log: (level, msg, extra) => this.log(level, msg, extra),
+      now: () => this.nib.now(),
+      sheet: (uid, date) => this.nib.oneSheet(uid, date),
+      saved: (uid, date, results) => this.nib.oneSaved(uid, date, results),
+    });
     this.nib = new Nib({
-      db: this.store.db, store: this.store, messaging: this.messaging, desk: this.desk, calendar: this.calendar, work: this.work, days: this.holidays, sheets: this.sheets,
+      db: this.store.db, store: this.store, messaging: this.messaging, desk: this.desk, calendar: this.calendar, work: this.work, days: this.holidays, sheets: this.sheets, one: this.one,
       deliver: (userIds, name, data) => this.deliver(userIds, name, data),
       online: (uid) => [...this.conns].some((c) => c.ready && c.userId === uid),
       busy: (uid) => {
@@ -637,6 +661,26 @@ export class Hub {
     });
     this.nib.onLeaveChanged = (uid) => this.toolLeave.leaveChanged(uid);
     this.botflows.jobs.away = (uid, date) => this.nib.awayOn(uid, date);
+    // Waiting on (docs/WAITING.md): what people wait on, and Nib's offer for unanswered Direct questions
+    this.waiting = new Waiting({
+      db: this.store.db, store: this.store, messaging: this.messaging,
+      deliver: (userIds, name, data) => this.deliver(userIds, name, data),
+      now: () => this.nib.now(), today: () => this.nib.todayDate(),
+      workingDay: () => { const h = this.nib.workingDay(); return { start: h.start, end: h.end, isWorkday: h.isWorkday }; },
+      leaveBack: (uid, date) => { const l = this.nib.leaveInfo(uid, date); return l ? (l.back ?? date) : null; },
+      online: (uid) => [...this.conns].some((c) => c.ready && c.userId === uid),
+      busy: (uid) => {
+        if (this.rooms.inRoomUsers().includes(uid)) return 'room';
+        if (this.inMeeting.has(uid)) return 'meeting';
+        const a = this.store.userById(uid)?.availability;
+        return a === 'dnd' ? 'dnd' : a === 'busy' ? 'busy' : null;
+      },
+      suggest: (uid, messageId, body) => this.nib.postWaiting(uid, messageId, body),
+      log: (level, msg, extra) => this.log(level, msg, extra),
+    });
+    this.nib.waitingCard = (me, ref) => this.waiting.suggestion(me, ref);
+    { const prev = this.messaging.onPosted; this.messaging.onPosted = (author, convId, msg) => { prev?.(author, convId, msg); try { this.waiting.onPosted(author, convId, msg); } catch (err) { this.log('warn', 'waiting on a posted message', { error: (err as Error).message }); } }; }
+    { const prev = this.messaging.onReaction; this.messaging.onReaction = (messageId, convId, userId, emoji, on) => { prev?.(messageId, convId, userId, emoji, on); try { this.waiting.onReaction(messageId, userId, emoji, on); } catch (err) { this.log('warn', 'waiting on a reaction', { error: (err as Error).message }); } }; }
     this.meetThreads = new MeetThreads({
       db: this.store.db, messaging: this.messaging,
       userById: (uid) => { const u = this.store.userById(uid); return u && this.store.activeUsers().some((a) => a.id === u.id) ? u : null; },
@@ -696,14 +740,16 @@ export class Hub {
       deliver: (userIds, name, data) => this.deliver(userIds, name, () => data),
       findPerson: (name, occId) => {
         const staff = this.store.activeUsers().filter((u) => u.role !== 'bot').map((u) => ({ id: u.id, name: u.displayName }));
-        const p = findNibPerson(name, [...staff, ...(occId ? this.transcripts.people(occId) : [])]);
-        return p ? { id: staff.some((s) => s.id === p.id) ? p.id : null, name: p.name } : { id: null, name };
+        // a guest is written with the position they gave: "Asha Rao (Piping Lead, guest)" (the minutes may name them so already)
+        const guests = occId ? this.occPeople(occId).filter((g) => g.label) : [];
+        const p = guests.find((g) => g.label === name) ?? findNibPerson(name, [...staff, ...guests]);
+        return p ? { id: staff.some((s) => s.id === p.id) ? p.id : null, name: p.label ?? p.name } : { id: null, name };
       },
       actionStatuses: (ids) => ids.length ? this.store.db.prepare(`SELECT id, status FROM action_points WHERE id IN (${ids.map(() => '?').join(',')})`).all(...ids) as Array<{ id: string; status: 'open' | 'done' | 'dropped' }> : [],
       judge: async (a, b) => {
         if (this.policies.get().aiMinutes === false || !this.llm.available()) return 'related';
         const r = await this.llm.json<{ relation: 'same-subject' | 'supersedes' | 'conflicts' | 'unrelated' }>([
-          { role: 'system', content: 'You compare two decisions of an engineering office. Answer how the NEW one relates to the EARLIER one: "supersedes" if it replaces or changes it, "conflicts" if both cannot be true, "same-subject" if it is about the same thing without changing it, "unrelated" otherwise.' },
+          { role: 'system', content: 'You compare two decisions of an engineering office. The NEW one was made after the EARLIER one. Answer how the NEW one relates to the EARLIER one: "supersedes" if it replaces or changes it (it now chooses something different on the same point, so the earlier one no longer holds); "conflicts" only if it contradicts the earlier one on a different point without replacing it; "same-subject" if it is about the same thing without changing it; "unrelated" otherwise.' },
           { role: 'user', content: `EARLIER: ${b}\nNEW: ${a}` },
         ], { type: 'object', properties: { relation: { type: 'string', enum: ['same-subject', 'supersedes', 'conflicts', 'unrelated'] } }, required: ['relation'], additionalProperties: false }, { maxTokens: 30, timeoutMs: 120_000 });
         return r.relation === 'same-subject' ? 'related' : r.relation;
@@ -716,12 +762,13 @@ export class Hub {
       modelId: () => this.policies.get().aiModel ?? DEFAULT_LLM,
       occurrence: (id) => this.meetThreads.occurrence(id),
       lines: (occId) => linesForAi(this.transcripts, this.store.db, this.meetThreads, occId),
-      people: (occId) => this.transcripts.people(occId),
+      people: (occId) => this.occPeople(occId),
       ruleMinutes: (occId) => this.transcripts.minutesOf(null, this.meetThreads.occurrence(occId)!),
       written: async (occ, m, lines, source) => {
         if (!m.empty) await this.dna.fromMinutes(occ, m, lines.map((l) => ({ at: l.at, speaker: l.speaker, text: l.text, id: l.id })), source);
         try { this.followUps.written(occ.id); } catch (err) { this.log('warn', 'follow-up not planned', { error: (err as Error).message }); }
       },
+      tell: (occ, state, error) => this.deliver(this.messaging.members(occ.convId), 'meet.minutesState', () => ({ occurrenceId: occ.id, title: occ.title, state, error })),
       log: (level, msg, extra) => this.log(level, msg, extra),
     });
     this.followUps = new FollowUps({
@@ -753,8 +800,9 @@ export class Hub {
       model: () => this.policies.get().aiModel ?? DEFAULT_LLM,
     });
     this.meetThreads.onEnded = (occId) => this.meetAi.queue(occId);
+    this.meetAi.onChange = () => this.llm.onStatus?.(this.llm.status());
     this.transcripts.onSaved = (roomId, line) => this.rooms.caption(roomId, line);
-    this.transcripts.onLinesDeleted = (occId) => { if (this.meetThreads.occurrence(occId)?.state === 'ended') this.meetAi.queue(occId); };
+    this.transcripts.onLinesDeleted = (occId, ids) => { this.dna.forgetLines(occId, ids); if (this.meetThreads.occurrence(occId)?.state === 'ended') this.meetAi.queue(occId, true); };
     this.meetings.occurrenceOf = (roomId) => this.meetThreads.occurrenceOf(roomId);
     this.nib.onMeetingItem = (itemId, status, by) => this.meetThreads.nibChanged(itemId, status, by);
     { const prev = this.files.extraRead; this.files.extraRead = (userId, fileId) => prev(userId, fileId) || this.meetThreads.mayReadFile(userId, fileId); }
@@ -812,6 +860,7 @@ export class Hub {
       this.messaging.ensureEveryoneSpace(owner.id);
       for (const u of this.store.activeUsers()) this.messaging.welcome(u.id);
     }
+    this.speechModels = new SpeechMirror({ dir: path.join(opts.dataDir, 'speech-models'), log: this.log });
     this.mirror = opts.updates === false ? null
       : new UpdateMirror({ ...(opts.updates ?? {}), dir: path.join(opts.dataDir, 'updates'), log: this.log });
     const hu = opts.hubUpdate === false ? null : opts.hubUpdate ?? {};
@@ -877,6 +926,7 @@ export class Hub {
       answer: (me, meetingId, deviceIds, allow) => this.rooms.answer(me, meetingId, deviceIds, allow),
       userById: (uid) => this.store.userById(uid),
       guestName: (uid) => this.meetGuests.visitors([uid])[0]?.name ?? null,
+      guestPosition: (uid) => this.meetGuests.visitors([uid])[0]?.position ?? null,
       deliver: (userIds, name, data) => this.deliver(userIds, name, () => data),
       card: (uid, ref, body) => this.nib.postKnock(uid, ref, body),
       cardsChanged: (uids) => this.nib.touch(uids, 'knock'),
@@ -1009,12 +1059,15 @@ export class Hub {
       try { this.messaging.tick(); } catch (err) { this.log('error', 'mute timer failed', { error: (err as Error).message }); }
       try { this.guests.tick(); } catch (err) { this.log('error', 'guest timer failed', { error: (err as Error).message }); }
       try { this.calendar.tick(); } catch (err) { this.log('error', 'calendar timer failed', { error: (err as Error).message }); }
+      // day sheets due for Dexterity One's daily log (a few seconds after each wrap-up, or retried)
+      void this.one.run().catch((err: Error) => this.log('warn', 'one sending failed', { error: err.message }));
       try { this.zoho.tick(); } catch (err) { this.log('error', 'zoho timer failed', { error: (err as Error).message }); }
       try { this.botflows.tick(); } catch (err) { this.log('error', 'flow timer failed', { error: (err as Error).message }); }
       void this.botflows.jobs.tick().catch((err: Error) => this.log('error', 'bot job timer failed', { error: err.message }));
       try { this.backups.tick(); } catch (err) { this.log('error', 'backup timer failed', { error: (err as Error).message }); }
       try { this.hubUpdate?.tick(); } catch (err) { this.log('error', 'hub update timer failed', { error: (err as Error).message }); }
       try { this.nib.tick(); } catch (err) { this.log('error', 'nib timer failed', { error: (err as Error).message }); }
+      try { this.waiting.tick(); } catch (err) { this.log('error', 'waiting timer failed', { error: (err as Error).message }); }
       try { this.meetThreads.tick(); } catch (err) { this.log('error', 'meeting thread timer failed', { error: (err as Error).message }); }
       try { this.notices.tick(); } catch (err) { this.log('error', 'notice board timer failed', { error: (err as Error).message }); }
       try { this.seating.tick(); } catch (err) { this.log('error', 'seating timer failed', { error: (err as Error).message }); }
@@ -1132,6 +1185,7 @@ export class Hub {
   // --------------------------------------------------------------- http
   private http(req: IncomingMessage, res: ServerResponse): void {
     if (this.mirror?.handle(req, res)) return;
+    if (this.speechModels.handle(req, res)) return;
     if ((req.url ?? '').startsWith('/files')) { void this.fileRoute(req, res); return; }
     if ((req.url ?? '').startsWith('/notify/')) { this.missed.route(req, res); return; }
     if ((req.url ?? '').startsWith('/api/bot/')) { void this.botRoute(req, res); return; }
@@ -1363,6 +1417,11 @@ export class Hub {
 
   private emit(name: string, data: unknown, filter: (c: Conn) => boolean = () => true): void {
     for (const c of this.conns) if (c.ready && filter(c)) this.send(c, { t: 'evt', name, data });
+  }
+
+  /** An occurrence's people for minutes and the register: guests carry a label with the position they typed ("Asha Rao (Piping Lead, guest)"). */
+  private occPeople(occId: string): NibPerson[] {
+    return this.transcripts.people(occId).map((p) => (isWebGuest(p.id) ? { ...p, label: guestLabel(p.name, this.reports.positionOf(p.id)) } : p));
   }
 
   /** Send an event to every connected device of the given people. */
@@ -1658,7 +1717,7 @@ export class Hub {
   /** The office language model, as an administrator sees it. */
   aiStatus(): import('@dex/core').AiStatus {
     const e = this.embedder.status();
-    return { ...this.llm.status(), models: LLM_MODELS.map((m) => ({ id: m.id, name: m.name, params: m.params, license: m.license, size: m.size })), embed: { ready: e.ready, downloading: e.downloading } };
+    return { ...this.llm.status(), models: LLM_MODELS.map((m) => ({ id: m.id, name: m.name, params: m.params, license: m.license, size: m.size })), embed: { ready: e.ready, downloading: e.downloading }, last: this.meetAi.last() };
   }
 
   private requireAdmin(conn: Conn): PublicUser {
@@ -1737,6 +1796,15 @@ export class Hub {
         return this.store.devices().filter((x) => x.userId === conn.userId && (x.status === 'approved' || x.status === 'pending'))
           .map((x) => ({ ...x, current: x.id === conn.deviceId, paired: this.pairing.isPaired(x.id) }))
           .sort((a, b) => Number(b.current) - Number(a.current) || (b.lastSeen ?? b.createdAt) - (a.lastSeen ?? a.createdAt)) satisfies Ops['me.devices']['res'];
+      }
+
+      case 'me.toolNotices':
+        return this.toolNotices.groupsFor(conn.userId!) satisfies Ops['me.toolNotices']['res'];
+
+      case 'me.toolNotices.mute': {
+        if (typeof d.botId !== 'string' || typeof d.group !== 'string') throw new OpError('Say which tool and which notices.');
+        if (!this.toolNotices.setMuted(conn.userId!, d.botId, d.group, d.muted === true)) throw new OpError('You have had no such notices.');
+        return { ok: true } satisfies Ops['me.toolNotices.mute']['res'];
       }
 
       case 'me.devices.remove': {
@@ -2107,7 +2175,8 @@ export class Hub {
                 const t = this.transcripts.forRecap(me, r.occurrence);
                 const ai = this.meetAi.minutes(r.occurrence.id);
                 const dna = this.dna.forRecap(me, r.occurrence.id);
-                return { ...r, ...t, minutes: ai ?? t.minutes, minutesRules: ai ? t.minutes : undefined, aiState: ai ? 'done' : this.meetAi.state(r.occurrence.id).state, decisionRecords: dna.records, decisionDrafts: dna.drafts };
+                const st = this.meetAi.state(r.occurrence.id);
+                return { ...r, ...t, minutes: ai ?? t.minutes, minutesRules: ai ? t.minutes : undefined, aiState: st.state === 'queued' || st.state === 'running' ? st.state : ai ? 'done' : st.state, aiError: ai ? null : st.error, decisionRecords: dna.records, decisionDrafts: dna.drafts };
               }
               case 'meet.transcript': return this.transcripts.page(me, d);
               case 'meet.transcript.delete': return { deleted: this.transcripts.deleteLines(me, d) };
@@ -2270,6 +2339,15 @@ export class Hub {
             throw err;
           }
         }
+        if (op === 'guests.inviteToSpace') {
+          const me = this.store.userById(conn.userId!)!;
+          try {
+            return this.guests.inviteToSpace(me, d, this.policies.get().spaceGuestInvites === true);
+          } catch (err) {
+            if (err instanceof GuestError || err instanceof MsgError) throw new OpError(err.message);
+            throw err;
+          }
+        }
         if (typeof op === 'string' && op.startsWith('admin.guests.')) {
           const me = this.store.userById(conn.userId!)!;
           try {
@@ -2310,6 +2388,16 @@ export class Hub {
             if (result !== undefined) return result;
           } catch (err) {
             if (err instanceof CalError) throw new OpError(err.message);
+            throw err;
+          }
+        }
+        if (typeof op === 'string' && (op.startsWith('admin.one.') || op === 'nib.one.today')) {
+          const me = this.store.userById(conn.userId!)!;
+          try {
+            const result = op === 'nib.one.today' ? await this.nib.oneToday(me) : await this.one.handle(op, me, d);
+            if (result !== undefined) return result;
+          } catch (err) {
+            if (err instanceof OneError) throw new OpError(err.message);
             throw err;
           }
         }
@@ -2495,6 +2583,16 @@ export class Hub {
             if (result !== undefined) return result;
           } catch (err) {
             if (err instanceof OrgError) throw new OpError(err.message);
+            throw err;
+          }
+        }
+        if (typeof op === 'string' && op.startsWith('waiting.')) {
+          const me = this.store.userById(conn.userId!)!;
+          try {
+            const result = this.waiting.handle(op, me, d);
+            if (result !== undefined) return result;
+          } catch (err) {
+            if (err instanceof MsgError) throw new OpError(err.message);
             throw err;
           }
         }

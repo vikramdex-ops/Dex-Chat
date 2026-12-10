@@ -224,6 +224,29 @@ Run git @('-c', 'user.name=Dexterity Connect release', '-c', 'user.email=noreply
 Run git @('push', '-q', 'origin', 'update-feed')
 Pop-Location
 
+# macOS installers: this PC cannot build them, so GitHub does (.github/workflows/mac.yml) from this
+# same commit and adds them to the release and the feed. Only when the commit is on GitHub and
+# nothing uncommitted went into this build; otherwise the Mac build would not match it.
+# The release is already out, so nothing here may stop the script: git and gh write progress on
+# stderr, which Windows PowerShell 5.1 turns into errors under ErrorActionPreference Stop.
+$full = (git rev-parse HEAD).Trim()
+$macRun = "gh workflow run mac.yml --ref main -f version=$Version -f channel=$Channel -f commit=$full"
+$was = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+try {
+  git fetch -q origin 2>&1 | Out-Null
+  $onGitHub = git branch -r --contains $full 2>&1 | Where-Object { $_ -is [string] }
+  if ($dirty -or -not $onGitHub) {
+    Write-Host "macOS installers not started: this build has changes that are not on GitHub. Push them, then run:" -ForegroundColor Yellow
+    Write-Host "  $macRun"
+  } else {
+    gh workflow run mac.yml --ref main -f "version=$Version" -f "channel=$Channel" -f "commit=$full" 2>&1 | Out-Null
+    if ($LASTEXITCODE -eq 0) { Write-Host 'macOS installers: building on GitHub, added to the release in about 20 minutes (Actions -> mac).' }
+    else { Write-Host "macOS installers could not be started. Run by hand:  $macRun" -ForegroundColor Yellow }
+  }
+} catch {
+  Write-Host "macOS installers could not be started ($($_.Exception.Message)). Run by hand:  $macRun" -ForegroundColor Yellow
+} finally { $ErrorActionPreference = $was }
+
 Write-Host ""
 Write-Host "Published $Version on the $Channel channel. Installed apps pick it up within the hour." -ForegroundColor Green
 Write-Host "Release page: https://github.com/$PublicRepo/releases/tag/v$Version"

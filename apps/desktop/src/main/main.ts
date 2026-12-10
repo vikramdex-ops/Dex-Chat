@@ -26,6 +26,10 @@ import { openTempCopy, pruneTempCopies, saveBytes } from './viewer.ts';
 import { mailtoOk, openMailDraft, pruneMailDrafts } from './maildraft.ts';
 import { fetchLikeBrowser, zohoSignIn } from './zoho.ts';
 import { wireSpeech } from './speech.ts';
+import { applySendTo } from './sendto.ts';
+import { watchWindowsFocus } from './winfocus.ts';
+import { focusOn } from '../shared/winfocus.ts';
+import { parseShare, sendToLink, sendToPaths } from '@dex/core/share';
 
 const APP_ID = 'in.co.dexteritydesign.connect';
 const PROTOCOL = 'dexconnect';
@@ -49,19 +53,28 @@ const drives = new Drives({
   open: (p) => shell.openPath(p),
 });
 if (readTestHook(process.env.DEXCONNECT_TEST_DRIVES, app.isPackaged)) (globalThis as { __dexTestShell?: unknown }).__dexTestShell = drives.testShell;
-let pendingDeepLink: string | null = process.argv.find((a) => a.startsWith(`${PROTOCOL}://`)) ?? null;
+/** A link on the command line, or Explorer's Send to (`--share <paths…>`, docs/SEND-TO.md). */
+function linkIn(argv: string[]): string | null {
+  const sent = sendToPaths(argv, [process.execPath, ...(process.defaultApp && argv[1] ? [argv[1], path.resolve(argv[1])] : [])]);
+  if (sent?.length) return sendToLink(sent);
+  return argv.find((a) => a.startsWith(`${PROTOCOL}://`)) ?? null;
+}
+let pendingDeepLink: string | null = linkIn(process.argv);
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on('second-instance', (_e, argv) => {
-    const link = argv.find((a) => a.startsWith(`${PROTOCOL}://`));
+    const link = linkIn(argv);
     showWindow();
     if (link) routeDeepLink(link);
   });
 }
 
 app.setAppUserModelId(APP_ID);
+// a fixed toast activator, so a reply typed in a notification (or Mark read) reaches the app even
+// after the notification has gone to the Action Center (docs/NOTIFICATION-REPLY.md)
+if (process.platform === 'win32') { try { app.setToastActivatorCLSID('{5A07BFD7-3DE9-4857-86F4-FECE565521EF}'); } catch { /* older Windows */ } }
 registerFileScheme();
 if (process.defaultApp && process.argv[1]) {
   app.setAsDefaultProtocolClient(PROTOCOL, process.execPath, [path.resolve(process.argv[1])]);
@@ -166,6 +179,8 @@ function createWindow(startHidden: boolean): void {
     if (lv === 'error' || lv === 3) appLog.error('renderer', String(e.message ?? message ?? ''), { source: String(e.sourceId ?? sourceId ?? '').split('/').pop() ?? '' });
   });
   win.webContents.on('render-process-gone', (_e, d) => appLog.error('renderer', 'the window stopped', { reason: d.reason, exitCode: d.exitCode }));
+  // a reloaded window takes shares again only once it is signed in and says so
+  win.webContents.on('did-start-loading', () => { shareTaker = false; });
   win.webContents.on('did-finish-load', () => {
     win?.webContents.setZoomFactor((controller?.settings.textSize ?? 100) / 100);
     if (pendingDeepLink) { routeDeepLink(pendingDeepLink); pendingDeepLink = null; }
@@ -179,18 +194,42 @@ function showWindow(): void {
   win.focus();
 }
 
+// Something to share waits until the signed-in window says it can take it (it may be at sign-in,
+// or still starting), so a file sent from Explorer with the app closed is not lost.
+let shareTaker = false;
+let pendingShare: string | null = null;
+
 function routeDeepLink(url: string): void {
+  if (parseShare(url) && (!shareTaker || !win || win.webContents.isLoading())) { pendingShare = url; return; }
   if (!win || win.webContents.isLoading()) { pendingDeepLink = url; return; }
   win.webContents.send('app:deeplink', url);
 }
 
 const shownNotifications = new Set<Notification>();
-function notify(title: string, body: string, link?: string): void {
+/** A message notification can be answered (a reply box, Windows only) and marked read without opening the app. */
+interface NotifyMessage { convId: string; messageId: string; parentId: string | null; reply: boolean }
+/** Message notifications stay answerable from the Action Center: their objects are kept (the newest 50). */
+const answerable: Notification[] = [];
+function notify(title: string, body: string, link?: string, msg?: NotifyMessage): void {
   if (!Notification.isSupported()) return;
-  const n = new Notification({ title, body, icon: iconPath(), silent: false });
+  const onWindows = process.platform === 'win32';
+  const n = new Notification({
+    title, body, icon: iconPath(), silent: false,
+    ...(msg && onWindows ? { hasReply: msg.reply, replyPlaceholder: 'Reply', actions: [{ type: 'button' as const, text: 'Mark read' }] } : {}),
+  });
   shownNotifications.add(n); // keep a reference so the click handler survives garbage collection
   n.on('click', () => { showWindow(); if (link) routeDeepLink(link); });
   n.on('close', () => shownNotifications.delete(n));
+  if (msg && onWindows) {
+    answerable.push(n);
+    if (answerable.length > 50) answerable.shift();
+    // the window's own send path writes the reply, so an encrypted Direct is sealed as if typed there
+    n.on('reply', (e: { reply?: string }, legacy?: string) => {
+      const text = String(e?.reply ?? legacy ?? '').trim();
+      if (text) win?.webContents.send('app:notifyReply', { convId: msg.convId, messageId: msg.messageId, parentId: msg.parentId, text });
+    });
+    n.on('action', () => win?.webContents.send('app:notifyRead', { convId: msg.convId, messageId: msg.messageId }));
+  }
   n.show();
 }
 
@@ -270,6 +309,8 @@ function wireIpc(c: Controller): void {
     if (patch.density === 'comfortable' || patch.density === 'compact') safe.density = patch.density;
     if (patch.textSize === 90 || patch.textSize === 100 || patch.textSize === 110 || patch.textSize === 125) safe.textSize = patch.textSize;
     if (patch.timeFormat === 'system' || patch.timeFormat === '12' || patch.timeFormat === '24') safe.timeFormat = patch.timeFormat;
+    if (typeof patch.sendTo === 'boolean') safe.sendTo = patch.sendTo;
+    if (typeof patch.followWindowsFocus === 'boolean') safe.followWindowsFocus = patch.followWindowsFocus;
     for (const k of ['quietFrom', 'quietTo'] as const) {
       const v = patch[k];
       if (v === null || (typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v))) safe[k] = v;
@@ -278,6 +319,8 @@ function wireIpc(c: Controller): void {
     const s = c.updateSettings(safe);
     applyTheme(s);
     applyLogin(s);
+    if (safe.sendTo !== undefined) applySendTo(s.sendTo !== false, APP_ID);
+    if (safe.followWindowsFocus !== undefined) followWindowsFocus(s.followWindowsFocus === true);
     win?.webContents.setZoomFactor(s.textSize / 100);
     if (channelChanged) void updater?.check(false);
     return s;
@@ -357,11 +400,21 @@ function wireIpc(c: Controller): void {
   // this PC's drive letters (Preferences → Your network drives; share paths in messages)
   ipcMain.handle('drives:get', (_e, force: unknown) => wrap(() => drives.get(force === true)));
   ipcMain.handle('drives:check', (_e, p: unknown) => wrap(() => drives.check(p)));
+  ipcMain.handle('drives:list', (_e, p: unknown) => wrap(() => drives.list(p)));
   ipcMain.handle('file:stat', (_e, p: string) => wrap(async () => {
     const full = path.resolve(String(p));
     const st = await fs.promises.stat(full);
-    return { name: path.basename(full), size: st.size, isFile: st.isFile() };
+    return { name: path.basename(full) || full, size: st.size, isFile: st.isFile(), isDir: st.isDirectory() };
   }));
+  // the signed-in window takes what was shared before it was ready, and says when it stops listening
+  ipcMain.handle('app:takeShare', (_e, on: unknown) => {
+    shareTaker = on === true;
+    if (!shareTaker) return null;
+    const u = pendingShare;
+    pendingShare = null;
+    return u;
+  });
+  ipcMain.handle('app:windowsFocus', () => windowsFocus);
   ipcMain.on('slate:available', (e) => { e.returnValue = !!slateExe(); });
   ipcMain.handle('slate:edit', (_e, noteId: string, title: string, body: string) => wrap(() => editInSlate(String(noteId), String(title), String(body), (id, text) => win?.webContents.send('slate:changed', id, text))));
   ipcMain.handle('slate:open', (_e, id: string, name: string) => wrap(async () => {
@@ -390,18 +443,22 @@ function wireIpc(c: Controller): void {
   session.defaultSession.on('will-download', (_e, item) => {
     item.setSaveDialogOptions({ title: 'Save', defaultPath: path.join(app.getPath('downloads'), item.getFilename()) });
   });
-  // camera, microphone and screen capture are allowed for the app itself only
+  // camera, microphone, screen capture and full screen (the Elevated control viewer) are allowed for the app itself only
   session.defaultSession.setPermissionRequestHandler((wc, permission, cb) => {
     const own = wc.getURL().startsWith('file://') || (!!devUrl && wc.getURL().startsWith(devUrl));
-    cb(own && ['media', 'display-capture', 'notifications', 'clipboard-sanitized-write'].includes(permission));
+    cb(own && ['media', 'display-capture', 'fullscreen', 'notifications', 'clipboard-sanitized-write'].includes(permission));
   });
   ipcMain.handle('update:check', () => updater?.check(true));
   ipcMain.handle('update:download', () => updater?.download());
   ipcMain.handle('update:install', () => { updater?.install(true); });
   ipcMain.handle('update:dismissWhatsNew', () => updater?.dismissWhatsNew());
-  ipcMain.on('app:notify', (_e, title: unknown, body: unknown, link: unknown) => {
+  ipcMain.on('app:notify', (_e, title: unknown, body: unknown, link: unknown, msg: unknown) => {
     if (typeof title === 'string' && typeof body === 'string') {
-      notify(title.slice(0, 120), body.slice(0, 400), typeof link === 'string' && link.startsWith(`${PROTOCOL}://`) ? link : undefined);
+      const m = msg as Partial<NotifyMessage> | null | undefined;
+      const message = m && typeof m.convId === 'string' && typeof m.messageId === 'string'
+        ? { convId: m.convId, messageId: m.messageId, parentId: typeof m.parentId === 'string' ? m.parentId : null, reply: m.reply === true }
+        : undefined;
+      notify(title.slice(0, 120), body.slice(0, 400), typeof link === 'string' && link.startsWith(`${PROTOCOL}://`) ? link : undefined, message);
     }
   });
   ipcMain.on('app:badge', (_e, count: unknown) => { if (typeof count === 'number') setBadge(count); });
@@ -417,7 +474,24 @@ function wireIpc(c: Controller): void {
   });
 }
 
+// Follow Windows focus (docs/WINDOWS-FOCUS.md): on, off, or null while not followed or Windows will not say.
+let windowsFocus: boolean | null = null;
+let stopFocus: (() => void) | null = null;
+function followWindowsFocus(on: boolean): void {
+  if (process.platform !== 'win32') return;
+  const tell = (v: boolean | null) => { if (v !== windowsFocus) { windowsFocus = v; win?.webContents.send('app:windowsFocus', v); } };
+  if (on && !stopFocus) stopFocus = watchWindowsFocus((p) => tell(focusOn(p)));
+  if (!on && stopFocus) {
+    stopFocus();
+    stopFocus = null;
+    // turning it off ends the focus status this set
+    if (windowsFocus) tell(false);
+    tell(null);
+  }
+}
+
 app.on('before-quit', () => {
+  stopFocus?.();
   stopWatching();
   quitting = true;
   updater?.installOnQuit();
@@ -497,7 +571,8 @@ void app.whenReady().then(async () => {
   });
   wireIpc(controller);
   // speech to text on this PC (meeting transcripts, voice notes, dictation)
-  wireSpeech();
+  // a model the hub holds is taken on the office network only: through the internet gateway it would be 1.2 GB over a relay
+  const speech = wireSpeech(() => (controller?.viaGateway ? null : controller?.hubEndpoint() ?? null));
   // what happened on this PC, for "Send diagnostics" (no message content is ever logged)
   appLog.info('main', 'app started', { version, platform: process.platform, packaged: app.isPackaged });
   let lastPhase = '';
@@ -506,6 +581,8 @@ void app.whenReady().then(async () => {
     // removed (or declined) by an administrator: this device's search index goes with it
     if (s.phase === 'rejected' && lastPhase !== 'rejected' && lastHubId) void dropIndexKey(lastHubId).catch(() => {});
     if (s.phase === lastPhase) return;
+    // connected: a minute later (start-up is over by then), take the hub's speech model if this PC does not have it
+    if (s.phase === 'ready') setTimeout(() => void speech.background(), Number(process.env.DEX_SPEECH_FETCH_MS) || 60_000).unref();
     const was = lastPhase;
     lastPhase = s.phase;
     appLog.write(s.phase === 'offline' || s.phase === 'rejected' || s.phase === 'mismatch' ? 'warn' : 'info', 'hub', `connection: ${s.phase}`, { via: s.via ?? '', error: s.error ?? '' });
@@ -565,6 +642,7 @@ void app.whenReady().then(async () => {
   void pruneTempCopies();
   void pruneMailDrafts();
   applyLogin(config.settings);
+  applySendTo(config.settings.sendTo !== false, APP_ID);
   nativeTheme.themeSource = config.settings.theme;
   nativeTheme.on('updated', () => applyTheme(controller!.settings));
 
@@ -585,4 +663,5 @@ void app.whenReady().then(async () => {
   powerMonitor.on('unlock-screen', () => { locked = false; checkIdle(); });
   powerMonitor.on('suspend', () => { locked = true; checkIdle(); });
   powerMonitor.on('resume', () => { locked = false; checkIdle(); });
+  followWindowsFocus(config.settings.followWindowsFocus === true);
 });

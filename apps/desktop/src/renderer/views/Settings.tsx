@@ -1,7 +1,7 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { EmojiPicker } from '../chat/EmojiPicker.tsx';
 import { MAX_STAMPS, STAMPS_DEFAULT, setStampsOnHand, stampsOnHand } from '../chat/quick.ts';
-import type { Session } from '@dex/core';
+import type { Ops, Session } from '@dex/core';
 import type { AppState, MessageSound, Settings, Theme } from '../../shared/bridge.ts';
 import { playSound } from '../sounds.ts';
 import { RemoteSettings } from './Remote.tsx';
@@ -31,6 +31,7 @@ export function SettingsView({ state, session }: { state: AppState; session: Ses
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [check, setCheck] = useState(false);
   const emojiBtn = useRef<HTMLButtonElement>(null);
+  const settingsRef = useRef<HTMLDivElement>(null);
   const dirty = name.trim() !== session.me.displayName || title.trim() !== (session.me.title ?? '') || status.trim() !== (session.me.statusText ?? '') || statusEmoji !== (session.me.statusEmoji ?? '');
 
   const saveProfile = async () => {
@@ -51,10 +52,11 @@ export function SettingsView({ state, session }: { state: AppState; session: Ses
   };
 
   return (
-    <div className="view">
+    <div className="view prefs-view">
       <OfflineBanner state={state} />
-      <div className="view-head"><div><h1>Preferences</h1></div></div>
-      <div className="settings">
+      <div className="prefs">
+      <PrefsIndex root={settingsRef} />
+      <div className="settings" ref={settingsRef}>
         <section>
           <h3>Profile</h3>
           <form className="form-grid" onSubmit={(e) => { e.preventDefault(); if (dirty) void saveProfile(); }}>
@@ -208,11 +210,17 @@ export function SettingsView({ state, session }: { state: AppState; session: Ses
               </>}
             </span>
           </div>
+          {state.platform === 'win32' && <div className="setting">
+            <Icon name="moon" className="lead" />
+            <div className="txt"><div>Follow Windows focus</div><div className="faint">While Windows Focus assist or Do not disturb is on, you show as No interruptions, “Focus on this PC”. When it ends, your status goes back. A status you set yourself stays.</div></div>
+            <Toggle label="Follow Windows focus" checked={state.settings.followWindowsFocus === true} onChange={(v) => set({ followWindowsFocus: v })} />
+          </div>}
           <div className="setting">
             <Icon name="eye" className="lead" />
             <div className="txt"><div>Show message text in notifications</div><div className="faint">Turn off if others can see your screen.</div></div>
             <Toggle label="Show message text in notifications" checked={state.settings.showPreviews} onChange={(v) => set({ showPreviews: v })} />
           </div>
+          <ToolNoticeGroups />
         </section>
 
         {state.platform === 'android' && <section>
@@ -243,6 +251,11 @@ export function SettingsView({ state, session }: { state: AppState; session: Ses
             <div className="txt"><div>Keep running when the window is closed</div><div className="faint">So you keep receiving messages and calls. Quit from the tray icon.</div></div>
             <Toggle label="Keep running in the tray" checked={state.settings.closeToTray} onChange={(v) => set({ closeToTray: v })} />
           </div>
+          {state.platform === 'win32' && <div className="setting">
+            <Icon name="share-out" className="lead" />
+            <div className="txt"><div>Show “Send to” in Explorer</div><div className="faint">Right-click files or a folder ▸ Send to ▸ Dexterity Connect. Turn it off to take it out of the menu.</div></div>
+            <Toggle label="Show Send to in Explorer" checked={state.settings.sendTo !== false} onChange={(v) => set({ sendTo: v })} />
+          </div>}
         </section>}
 
         {!isPhonePlatform(state.platform) && <SpeechSettings />}
@@ -303,11 +316,126 @@ export function SettingsView({ state, session }: { state: AppState; session: Ses
           </div>
         </section>
       </div>
+      </div>
     </div>
   );
 }
 
+/**
+ * The sections as a numbered index beside them, with a filter. The index reads the sections from the
+ * page itself (some are drawn by other components, some only on some platforms), numbers each heading
+ * so a number stays put while filtering, marks the ones on screen, and jumps to one on a click.
+ */
+function PrefsIndex({ root }: { root: React.RefObject<HTMLDivElement | null> }) {
+  const [items, setItems] = useState<Array<{ el: HTMLElement; title: string; no: string }>>([]);
+  const [seen, setSeen] = useState<ReadonlySet<HTMLElement>>(new Set());
+  const [q, setQ] = useState('');
+  const [miss, setMiss] = useState<ReadonlySet<HTMLElement>>(new Set());
+
+  useEffect(() => {
+    const box = root.current;
+    if (!box) return;
+    const collect = () => {
+      const next: Array<{ el: HTMLElement; title: string; no: string }> = [];
+      for (const el of box.querySelectorAll<HTMLElement>(':scope > section')) {
+        const h = el.querySelector<HTMLElement>(':scope > h3');
+        if (!h?.textContent) continue;
+        const no = String(next.length + 1).padStart(2, '0');
+        h.dataset.no = no;
+        next.push({ el, title: h.textContent, no });
+      }
+      setItems((prev) => prev.length === next.length && prev.every((p, i) => p.el === next[i].el && p.title === next[i].title) ? prev : next);
+    };
+    collect();
+    const mo = new MutationObserver(collect);
+    mo.observe(box, { childList: true, subtree: true, characterData: true });
+    return () => mo.disconnect();
+  }, [root]);
+
+  useEffect(() => {
+    const scroller = root.current?.closest('.sheet-body') ?? null;
+    const io = new IntersectionObserver((es) => setSeen((prev) => {
+      const n = new Set(prev);
+      for (const e of es) if (e.isIntersecting) n.add(e.target as HTMLElement); else n.delete(e.target as HTMLElement);
+      return n;
+    }), { root: scroller, rootMargin: '-8% 0px -12% 0px' });
+    for (const i of items) io.observe(i.el);
+    return () => io.disconnect();
+  }, [items, root]);
+
+  // the filter hides the rows that do not match; a section whose heading matches keeps all its rows
+  useEffect(() => {
+    const words = q.trim().toLowerCase();
+    const missed = new Set<HTMLElement>();
+    for (const { el, title } of items) {
+      const whole = !words || title.toLowerCase().includes(words);
+      let any = whole;
+      for (const row of el.querySelectorAll<HTMLElement>(':scope > :not(h3)')) {
+        const hit = whole || (row.textContent ?? '').toLowerCase().includes(words)
+          || [...row.querySelectorAll<HTMLElement>('[aria-label], [placeholder]')].some((c) => `${c.getAttribute('aria-label') ?? ''} ${c.getAttribute('placeholder') ?? ''}`.toLowerCase().includes(words));
+        if (hit) { any = true; delete row.dataset.miss; } else row.dataset.miss = '';
+      }
+      if (any) delete el.dataset.miss; else { el.dataset.miss = ''; missed.add(el); }
+    }
+    setMiss(missed);
+  }, [q, items]);
+
+  const go = (el: HTMLElement) => {
+    el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    el.classList.remove('prefs-flash');
+    void el.offsetWidth;
+    el.classList.add('prefs-flash');
+  };
+  return (
+    <nav className="prefs-index" aria-label="Preferences sections">
+      <h1>Preferences</h1>
+      <div className="prefs-find">
+        <Icon name="search" size={14} />
+        <input className="input" type="search" value={q} placeholder="Find a setting" aria-label="Find a setting" onChange={(e) => setQ(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter') { const first = items.find((i) => !miss.has(i.el)); if (first) go(first.el); } if (e.key === 'Escape' && q) { e.stopPropagation(); setQ(''); } }} />
+      </div>
+      <ol className="prefs-list">
+        {items.map((i) => (
+          <li key={i.no}>
+            <button type="button" className={`${seen.has(i.el) ? 'seen' : ''}${miss.has(i.el) ? ' miss' : ''}`} disabled={miss.has(i.el)} onClick={() => go(i.el)}>
+              <span className="mono">{i.no}</span>{i.title}
+            </button>
+          </li>
+        ))}
+      </ol>
+      {q.trim() && items.length > 0 && miss.size === items.length && <p className="faint prefs-none">No setting matches “{q.trim()}”.</p>}
+    </nav>
+  );
+}
+
 /** The stamps kept on hand in the Stamp flyout of the spine tool column: up to four. */
+/** "From Dexterity One" and other tools: each kind of notice they send through Nib, on or off (docs/TOOL-NOTICES.md "Groups"). */
+function ToolNoticeGroups() {
+  const toast = useToast();
+  const [groups, setGroups] = useState<Ops['me.toolNotices']['res']>([]);
+  useEffect(() => { void window.dex.request('me.toolNotices', undefined).then(setGroups).catch(() => {}); }, []);
+  const tools = [...new Set(groups.map((g) => g.botId))];
+  const flip = (botId: string, group: string, on: boolean) => {
+    setGroups((gs) => gs.map((g) => (g.botId === botId && g.group === group ? { ...g, muted: !on } : g)));
+    void window.dex.request('me.toolNotices.mute', { botId, group, muted: !on }).catch((e: Error) => {
+      toast(e.message, true);
+      setGroups((gs) => gs.map((g) => (g.botId === botId && g.group === group ? { ...g, muted: on } : g)));
+    });
+  };
+  return <>{tools.map((botId) => {
+    const mine = groups.filter((g) => g.botId === botId);
+    return (
+      <div className="setting tool-groups" key={botId}>
+        <Icon name="bot" className="lead" />
+        <div className="txt"><div>From {mine[0].tool}</div><div className="faint">What it tells you through Nib. Turn off what you do not need here.</div></div>
+        <span className="tool-group-list">
+          {mine.map((g) => <span key={g.group} className="tool-group"><span>{g.group}</span><Toggle label={`${g.group} from ${g.tool}`} checked={!g.muted} onChange={(v) => flip(botId, g.group, v)} /></span>)}
+        </span>
+      </div>
+    );
+  })}</>;
+}
+
 function StampsOnHand() {
   const [list, setList] = useState(stampsOnHand());
   const [editing, setEditing] = useState<number | null>(null);

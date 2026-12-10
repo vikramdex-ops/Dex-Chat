@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Segmenter, worthKeeping } from '../src/renderer/speech/segment.ts';
+import { Segmenter, onceOnly, worthKeeping } from '../src/renderer/speech/segment.ts';
 import { voicesToWrite } from '../src/renderer/speech/meeting-voices.ts';
 
 const piece = (amp: number) => Float32Array.from({ length: 1600 }, (_, i) => amp * Math.sin(i / 3));
@@ -40,6 +40,17 @@ test('noise words and scraps are not kept', () => {
   assert.equal(worthKeeping('W', 2000), false);
   assert.equal(worthKeeping('the the the the the the', 4000), false);
   assert.equal(worthKeeping('Check the nozzle loads.', 2000), true);
+});
+
+test('a phrase the model repeats three or more times in a row is written once', () => {
+  assert.equal(onceOnly("You know, I'm good at it, man. I'm good at it. I'm good at it. I'm good at it. I'm good at it."), "You know, I'm good at it, man. I'm good at it.");
+  assert.equal(onceOnly('okay okay okay okay then we move the pump skid'), 'okay then we move the pump skid');
+  assert.equal(onceOnly('No, no, that is very, very tight.'), 'No, no, that is very, very tight.');
+  assert.equal(onceOnly('Check the nozzle loads on the pump and then check the nozzle loads on the vessel.'), 'Check the nozzle loads on the pump and then check the nozzle loads on the vessel.');
+  assert.equal(onceOnly('10 10 10 inch schedule 40'), '10 inch schedule 40');
+  assert.equal(onceOnly('I am going to get up tomorrow. I am going to get up tomorrow.'), 'I am going to get up tomorrow.');
+  assert.equal(onceOnly("It's a very beautiful place. It's a beautiful place. It's a beautiful place."), "It's a very beautiful place. It's a beautiful place.");
+  assert.equal(onceOnly('pump skid, pump skid layout'), 'pump skid, pump skid layout');
 });
 
 test('the scribe: the lowest writing device covers those who cannot write', () => {

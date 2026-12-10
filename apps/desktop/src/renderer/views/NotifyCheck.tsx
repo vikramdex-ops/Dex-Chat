@@ -88,7 +88,21 @@ export function BatteryPrompt({ state }: { state: AppState }) {
   useEffect(() => {
     if (state.platform !== 'android' || state.phase !== 'ready' || !state.settings.closeToTray || !window.dex.phone || store.get(ASKED_KEY)) return;
     let alive = true;
-    const t = setTimeout(() => void window.dex.phone!.notifyHealth().then((h) => { if (alive && !h.batteryExempt) setOpen(true); }).catch(() => {}), 4000);
+    let t: ReturnType<typeof setTimeout>;
+    // after Android's own notifications question has been answered Allow, never on top of it (the
+    // page cannot see that question, so it waits for the answer); refused, there is nothing to keep
+    // running for, and Preferences ▸ Notifications check covers it later
+    let tries = 0;
+    const check = () => {
+      if (!alive) return;
+      if (document.hidden) { t = setTimeout(check, 2000); return; }
+      void window.dex.phone!.notifyHealth().then((h) => {
+        if (!alive || h.batteryExempt) return;
+        if (h.notifications) setOpen(true);
+        else if (++tries < 45) t = setTimeout(check, 2000);
+      }).catch(() => {});
+    };
+    t = setTimeout(check, 4000);
     return () => { alive = false; clearTimeout(t); };
   }, [state.platform, state.phase, state.settings.closeToTray]);
   return open ? <BatterySheet onClose={() => setOpen(false)} /> : null;

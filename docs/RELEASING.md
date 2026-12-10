@@ -69,8 +69,21 @@ A typical release:
 2. Install the setup from the output folder on one PC and try it.
 3. Run `Build-Release.cmd -Publish -Version <that version> -SkipTests`.
 
-macOS installers can only be built on a Mac: `npm ci`, then `npm run build -w @dex/desktop`, then
-`npx electron-builder --mac dmg --arm64 --x64` in `apps/desktop`.
+macOS installers cannot be built on Windows, so GitHub builds them. When `-Publish` finishes, it
+starts the **mac** workflow (`.github/workflows/mac.yml`) for the same commit and version. About 20
+minutes later the release has `DexterityConnect-<version>-mac-arm64.dmg` (Apple silicon) and
+`-mac-x64.dmg` (Intel). It also has the fixed-name copies the landing page links to and their lines in
+`SHA256SUMS.txt`. If the channel's feed still points at that release, the DMGs are added to it too, so
+Macs update themselves. GitHub's macOS runners cost nothing for public repositories.
+
+The workflow is started only when the build's commit is on GitHub and nothing uncommitted went into
+it. Otherwise the script prints the command to run after pushing. For an older release, use
+**Actions → mac → Run workflow** with its version, channel and commit, or
+`gh workflow run mac.yml --ref main -f version=<version> -f channel=stable -f commit=<sha>`.
+
+The Mac app is not signed or notarized, because that needs a paid Apple Developer account. On first
+open, macOS blocks it; the user allows it once in **System Settings → Privacy & Security → Open
+Anyway**.
 
 The installers are not code-signed. Windows SmartScreen shows "Windows protected your PC" on first
 install: choose **More info → Run anyway**. A code-signing certificate removes this. It costs about

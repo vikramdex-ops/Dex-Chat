@@ -253,6 +253,39 @@ export function EventInvite({ ev, users, meId, office }: { ev: CalEvent; users: 
   );
 }
 
+/**
+ * In the Room's title block, beside the app link: the meeting's https address, for someone who has
+ * no app installed (they open it in a browser and join as a named guest through the lobby). The
+ * host's copy carries the passcode, and turns the browser link on first when it was off; anyone
+ * else copies the page's address, and the host gives the passcode.
+ */
+export function BrowserLinkButton({ meetingId, isHost }: { meetingId: string; isHost: boolean }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const copy = async () => {
+    setBusy(true);
+    try {
+      if (isHost) {
+        let v = await window.dex.request('meet.public.get', { id: meetingId });
+        const turnedOn = !v.guestUrl && !v.problem && !v.enabled;
+        if (turnedOn) v = await window.dex.request('meet.public.set', { id: meetingId, enabled: true });
+        if (v.guestUrl) copyText(v.guestUrl, turnedOn ? 'Browser link turned on and copied, with the passcode. People who open it wait in the lobby.' : 'Browser link copied, with the passcode. People who open it wait in the lobby.', toast);
+        else toast(v.problem ?? 'This meeting has no browser link.', true);
+      } else {
+        const m = await window.dex.request('meet.get', { id: meetingId });
+        if (m.page) copyText(m.page, 'Meeting page copied. To join in a browser, people also need the passcode from the host.', toast);
+        else toast('Browser links work through the internet gateway, which is not set up (Control room ▸ Outside the office).', true);
+      }
+    } catch (e) { toast((e as Error).message, true); }
+    setBusy(false);
+  };
+  return (
+    <button className="tb-id" disabled={busy} onClick={() => void copy()} title="Copy the https link: it opens a page with “Open in the app” and “Join in this browser”, for someone with no app installed">
+      Browser link<Glyph name="copy" size={13} />
+    </button>
+  );
+}
+
 /** The meeting's page address with a copy button: on meeting cards (the Meet lens, the Calendar). */
 export function PageLink({ url, label = 'Copy link' }: { url: string; label?: string }) {
   const toast = useToast();

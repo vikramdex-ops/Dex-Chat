@@ -118,6 +118,13 @@ export function PoliciesAdmin() {
         </div>
       </section>
       <section className="card">
+        <div className="eyebrow">Guests</div>
+        <div className="setting" style={{ marginTop: 6 }}>
+          <div className="txt"><div>Space admins may invite guests to their Space</div><div className="faint">The person who created a Space and its moderators get People ▸ Invite a guest: one client or consultant, to that Space only, for 7, 30 or 90 days. Every invite shows here under Guests with who made it, and you can withdraw it. Off: only administrators invite guests. Turning it off leaves invites already made as they are.</div></div>
+          <Toggle label="Space admins may invite guests to their Space" checked={p.spaceGuestInvites === true} onChange={(v) => save({ spaceGuestInvites: v })} />
+        </div>
+      </section>
+      <section className="card">
         <div className="eyebrow">Personal devices</div>
         <div className="setting" style={{ marginTop: 6 }}>
           <div className="txt"><div>People can add their own phones and laptops</div><div className="faint">From Preferences → Your devices, with a one-time code that lasts 24 hours. The new device joins as that person without approval. Off: every new device waits for an administrator.</div></div>

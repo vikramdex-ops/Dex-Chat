@@ -4,22 +4,27 @@
 // one desktop in the Room, the scribe: of the devices that write, the one with the lowest device
 // id, so exactly one does it and another takes over when it leaves. Lines go to the hub in small
 // batches; the hub keeps them for the recap and the minutes.
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
 import type { HeardLine, PublicUser } from '@dex/core';
 import { setSttReady, useCall } from '../rooms/engine.ts';
-import { speechAvailable, tapVoice, transcribe, vocabulary } from './engine.ts';
+import { speechAvailable, tapVoice, transcribe, useSpeechState, vocabulary } from './engine.ts';
 import type { Tap } from './engine.ts';
 import type { Stretch } from './segment.ts';
 import { voicesToWrite } from './meeting-voices.ts';
 
 const FLUSH_MS = 1500;
 
+// What this PC's scribe is doing now, for the stage (meet/Captions.tsx): stretches being written, lines written, the last one.
+let scribe = { busy: 0, lines: 0, last: '' };
+const scribeSubs = new Set<() => void>();
+const setScribe = (patch: Partial<typeof scribe>) => { scribe = { ...scribe, ...patch }; for (const f of scribeSubs) f(); };
+export const useScribe = () => useSyncExternalStore((f) => { scribeSubs.add(f); return () => scribeSubs.delete(f); }, () => scribe);
+
 export function useMeetingTranscript(meDevice: string, users: Map<string, PublicUser>): void {
   const room = useCall((s) => s.room);
   const local = useCall((s) => s.local);
   const peers = useCall((s) => s.peers);
   const on = !!room?.transcribe && speechAvailable();
-  const ready = useRef(false);
   const taps = useRef(new Map<string, { tap: Tap; track: MediaStreamTrack }>());
   const queue = useRef<HeardLine[]>([]);
   const roomId = useRef<string | null>(null);
@@ -27,18 +32,25 @@ export function useMeetingTranscript(meDevice: string, users: Map<string, Public
   const usersRef = useRef(users);
   usersRef.current = users;
 
-  // load the model when a Room that is written down opens; say so to the Room once it is ready
+  // load the model when a Room that is written down opens, and again if it failed or was unloaded
+  // (every 20 seconds: the stage says what is wrong meanwhile, Captions.tsx); say so to the Room once it is ready
+  const speech = useSpeechState();
+  const ready = on && !!speech?.ready;
+  const busy = !!speech?.loading || !!speech?.downloading;
   useEffect(() => {
-    if (!on) return;
-    let live = true;
-    void window.dex.speech!.ensure().then(() => { if (live) { ready.current = true; setSttReady(true); } }).catch(() => { /* no model: the scribe covers this PC's person */ });
-    return () => { live = false; ready.current = false; setSttReady(false); };
-  }, [on]);
+    if (!on || ready || busy) return;
+    const load = () => void window.dex.speech!.ensure().catch(() => { /* its state carries the reason; the scribe covers this PC's person */ });
+    if (!speech?.error) load();
+    const t = setInterval(load, 20_000);
+    return () => clearInterval(t);
+  }, [on, ready, busy, speech?.error]);
+  useEffect(() => { setSttReady(ready); return () => setSttReady(false); }, [ready]);
 
   // send what was heard
   useEffect(() => {
     if (!on || !room) return;
     roomId.current = room.id;
+    setScribe({ busy: 0, lines: 0, last: '' });
     const flush = () => {
       const lines = queue.current.splice(0, 40);
       if (lines.length && roomId.current) void window.dex.request('room.heard', { roomId: roomId.current, lines }).catch(() => { queue.current.unshift(...lines.slice(0, 200)); });
@@ -51,7 +63,7 @@ export function useMeetingTranscript(meDevice: string, users: Map<string, Public
   const sttFlag = useCall((s) => s.room?.participants.find((p) => p.deviceId === meDevice)?.stt ?? false);
   useEffect(() => {
     const want = new Map<string, MediaStreamTrack>();
-    if (on && room && ready.current) {
+    if (on && room && ready) {
       for (const dev of voicesToWrite(room, meDevice, sttFlag)) {
         const track = dev === meDevice ? local?.getAudioTracks()[0] : peers.get(dev)?.streams.flatMap((s) => s.getAudioTracks())[0];
         if (track && track.readyState === 'live') want.set(dev, track);
@@ -66,7 +78,7 @@ export function useMeetingTranscript(meDevice: string, users: Map<string, Public
         if (taps.current.get(dev) === placeholder) taps.current.set(dev, { tap, track }); else tap.stop();
       }).catch(() => { if (taps.current.get(dev) === placeholder) taps.current.delete(dev); });
     }
-  }, [on, room, local, peers, meDevice, sttFlag]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [on, ready, room, local, peers, meDevice, sttFlag]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => () => { for (const t of taps.current.values()) t.tap.stop(); taps.current.clear(); }, []);
 
@@ -74,8 +86,10 @@ export function useMeetingTranscript(meDevice: string, users: Map<string, Public
     // one stretch at a time, in order: the model's process writes them one by one anyway
     chain.current = chain.current.then(async () => {
       const names = [...usersRef.current.values()].filter((u) => u.role !== 'bot').map((u) => u.displayName);
-      const text = await transcribe(s, await vocabulary(names)).catch(() => '');
+      setScribe({ busy: scribe.busy + 1 });
+      const text = await transcribe(s, await vocabulary(names), true).catch(() => '');
       if (text) queue.current.push({ ...(dev === meDevice ? {} : { deviceId: dev }), at: s.at, endAt: s.endAt, text });
+      setScribe({ busy: Math.max(0, scribe.busy - 1), ...(text ? { lines: scribe.lines + 1, last: text } : {}) });
     });
   }
 }

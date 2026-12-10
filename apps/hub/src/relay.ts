@@ -61,6 +61,9 @@ export class Relay {
   /** Whether large Rooms can use the relay on this hub. */
   available(): boolean { return !this.broken && !!workerBin(); }
 
+  /** Start the worker now rather than on a Room's first request (its first start loads mediasoup). */
+  async warm(): Promise<void> { await this.getWorker(); }
+
   private getWorker(): Promise<ms.Worker> {
     this.worker ??= (async () => {
       const bin = workerBin();

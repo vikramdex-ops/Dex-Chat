@@ -16,7 +16,7 @@ import {
 import type { Layout } from './engine.ts';
 import { keepVoices, stopVoices, useActiveSpeaker, useSpeaking, watchVoice } from './speech.ts';
 import { blurAvailable } from './blur.ts';
-import { OFFICE_BACKGROUNDS, backgroundThumb, setCustomBackground } from './backgrounds.ts';
+import { OFFICE_BACKGROUNDS, backdropOf, backgroundThumb, setCustomBackground, tileBackdrop, tileBackdropUrl } from './backgrounds.ts';
 import type { BackgroundId } from './backgrounds.ts';
 import { AudioOut, Clock, Glyph, Video } from './parts.tsx';
 import { ScreenPicker } from './RoomUi.tsx';
@@ -26,9 +26,10 @@ import { recordSupported, startRecording, stopRecording, useRecorder } from './r
 import { usePolicy } from '../policy.ts';
 import { LobbySheet } from '../meet/Lobby.tsx';
 import { HostExtras, SoundMenu, useRoomUsers } from '../meet/RoomExtras.tsx';
+import { BrowserLinkButton } from '../meet/GuestLink.tsx';
 import { BreakoutBanner } from '../meet/Breakouts.tsx';
 import { MeetingAids } from '../meet/Capture.tsx';
-import { CaptionsLayer, setCaptions, useCaptionsOn } from '../meet/Captions.tsx';
+import { CaptionsLayer, ScribeDock, WrittenTag, setCaptions, useCaptionsOn } from '../meet/Captions.tsx';
 import { useNoise } from './noise.ts';
 import { useMeetingTranscript } from '../speech/meeting.ts';
 import { RoomPointers } from '../pointers/surfaces.tsx';
@@ -89,23 +90,29 @@ interface TileProps {
   hand: number; spotlit: boolean; pinned: boolean; onMenu: MenuOpen | null; className?: string;
   /** This seat is on hold: kept, not connected. */
   held?: boolean;
+  /** The background this person chose: drawn on the tile while their camera is off. */
+  backdrop?: string;
 }
 
-const Tile = memo(function Tile({ deviceId, userId, name, me, muted, camera, zone, hand, spotlit, pinned, onMenu, className, held }: TileProps) {
+const Tile = memo(function Tile({ deviceId, userId, name, me, muted, camera, zone, hand, spotlit, pinned, onMenu, className, held, backdrop }: TileProps) {
   const stream = useCall((s) => (me ? s.local : s.peers.get(deviceId)?.streams[0] ?? null));
   // a camera turned on mid-call adds a track to the same stream: follow the track count too
   const tracks = useCall((s) => (me ? s.local : s.peers.get(deviceId)?.streams[0])?.getVideoTracks().length ?? 0);
   const speaking = useSpeaking(me ? `self:${deviceId}` : deviceId) && !muted;
   const hasVideo = camera && tracks > 0 && !!stream && !held;
   const menuBtn = useRef<HTMLButtonElement>(null);
+  // camera off: the background they chose is behind the initial ("your picture" comes from their own device)
+  const picture = useCall((s) => (me ? s.picture : s.pictures.get(deviceId) ?? null));
+  const behind = tileBackdrop({ hasVideo, held, backdrop, picture });
+  const behindUrl = behind === 'custom' ? picture : behind ? tileBackdropUrl(behind) : null;
   return (
-    <div className={`room-tile${speaking && !held ? ' speaking' : ''}${hasVideo ? ' has-video' : ''}${hand ? ' hand-up' : ''}${held ? ' on-hold' : ''}${className ? ` ${className}` : ''}`} style={{ ['--tint' as string]: colorFor(userId) }}
-      data-device={deviceId} aria-label={`${zone} · ${me ? 'You' : name}${held ? ' · on hold' : ''}${muted ? ' · mic off' : ''}${speaking ? ' · speaking' : ''}${hand ? ` · hand raised (${hand})` : ''}`}>
+    <div className={`room-tile${speaking && !held ? ' speaking' : ''}${hasVideo ? ' has-video' : ''}${behindUrl ? ' has-backdrop' : ''}${hand ? ' hand-up' : ''}${held ? ' on-hold' : ''}${className ? ` ${className}` : ''}`}
+      style={{ ['--tint' as string]: colorFor(userId), ...(behindUrl ? { ['--backdrop' as string]: `url("${behindUrl}")` } : {}) }}
+      data-device={deviceId} data-backdrop={behindUrl ? behind : undefined} aria-label={`${zone} · ${me ? 'You' : name}${held ? ' · on hold' : ''}${muted ? ' · mic off' : ''}${speaking ? ' · speaking' : ''}${hand ? ` · hand raised (${hand})` : ''}`}>
       <div className="room-face">
         {hasVideo ? <Video stream={stream!} muted mirror={me} /> : <Avatar user={{ id: userId, displayName: name }} size="lg" />}
-        {held && <span className="room-hold-stamp" aria-hidden="true">ON HOLD</span>}
       </div>
-      <span className="room-cap"><b>{zone}</b><span>{me ? 'YOU' : capName(name)}</span>{muted && <Icon name="mic-off" size={12} />}</span>
+      <span className="room-cap"><b>{zone}</b><span>{me ? 'YOU' : capName(name)}</span>{muted && <Icon name="mic-off" size={12} />}{held && <em className="room-hold-cell" aria-hidden="true">ON HOLD</em>}</span>
       {(hand > 0 || spotlit || pinned) && (
         <span className="room-tags">
           {hand > 0 && <span className="room-hand" title={hand === 1 ? 'Hand raised, first in line' : `Hand raised, number ${hand} in line`}><Glyph name="hand" size={13} />{hand}</span>}
@@ -321,17 +328,27 @@ function RoomSheet({ users: officeUsers, title, onOpenConversation, meDevice, me
   listed.forEach((s, i) => zones.set(s.deviceId, stripMode ? `${String.fromCharCode(66 + Math.floor(i / 9))}${(i % 9) + 1}` : zoneRef(i, cols)));
 
   const openMenu = useCallback<MenuOpen>((deviceId, anchor) => setPop({ kind: 'person', anchor, deviceId }), []);
+  const background = useCall((s) => s.background);
   const tileFor = (s: Seat, className?: string) => (
     <Tile key={s.deviceId} deviceId={s.deviceId} userId={s.userId} name={nameOf(s.userId)} me={s.me} zone={zones.get(s.deviceId) ?? '··'}
       muted={s.me ? muted : !!s.p?.muted} camera={s.me ? camera : !!s.p?.camera} hand={handOrder.get(s.deviceId) ?? 0}
-      spotlit={spotlight === s.deviceId} pinned={pinned === s.deviceId} onMenu={openMenu} className={className} held={!s.me && !!s.p?.held} />
+      spotlit={spotlight === s.deviceId} pinned={pinned === s.deviceId} onMenu={openMenu} className={className} held={!s.me && !!s.p?.held}
+      backdrop={s.me ? backdropOf(background) : s.p?.backdrop} />
   );
 
   const run = (p: Promise<unknown>) => void p.catch((e: Error) => toast(e.message, true));
   const host: HostOp = (op, params) => window.dex.request(op as never, { roomId: room.id, ...params } as never);
+  const ringAnyone = room.meetingKind === 'instant' && isHost;
+  // a call in a Direct conversation is not written down; anyone in it may ask the others to make it a meeting that is
+  const ask = room.writeAsk;
+  const canAskWrite = !room.transcribe && !room.writtenFrom && convKind === 'direct' && !room.purpose && !room.parentId
+    && (!room.meetingKind || room.meetingKind === 'conversation') && policy.allowTranscription !== false && others.length > 0;
+  const askWrite = () => run(window.dex.request('room.write.ask', { roomId: room.id }).then(() => toast('Asked. It becomes a meeting when everyone here agrees.')));
+  const answerWrite = (agree: boolean) => run(window.dex.request('room.write.answer', { roomId: room.id, agree }));
   const addToCall = async (userId: string) => {
     try {
-      if (convMembers.includes(userId)) { await window.dex.request('room.invite', { roomId: room.id, userIds: [userId] }); toast(`Ringing ${firstName(userId)}`); return; }
+      // an instant meeting's host and co-hosts ring any colleague into it (they join its Space as they come in)
+      if (convMembers.includes(userId) || ringAnyone) { await window.dex.request('room.invite', { roomId: room.id, userIds: [userId] }); toast(`Ringing ${firstName(userId)}`); return; }
       // a Direct Room grows into a group Direct and a new Room there
       const rest = convMembers.filter((u) => u !== meId);
       const c = await window.dex.request('conv.create', { kind: 'direct', members: [...rest, userId] });
@@ -352,7 +369,7 @@ function RoomSheet({ users: officeUsers, title, onOpenConversation, meDevice, me
     else void toggleCamera();
   };
   const ringable = adding ? [...users.values()].filter((u) => u.role !== 'bot' && u.id !== meId && !room.participants.some((p) => p.userId === u.id) && !room.ringing.includes(u.id)
-    && (convMembers.includes(u.id) || convKind === 'direct') && u.displayName.toLowerCase().includes(who.trim().toLowerCase())) : [];
+    && (convMembers.includes(u.id) || convKind === 'direct' || (ringAnyone && u.role !== 'guest')) && u.displayName.toLowerCase().includes(who.trim().toLowerCase())) : [];
   // arrow keys move between the panel's tabs (and open the one reached), as in any tab list
   const tabKeys = (e: React.KeyboardEvent<HTMLElement>) => {
     const step = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? -1 : 0;
@@ -365,7 +382,7 @@ function RoomSheet({ users: officeUsers, title, onOpenConversation, meDevice, me
     next.focus();
     next.click();
   };
-  const copyLink = () => { if (room.meetingId) void navigator.clipboard.writeText(meetingLink(room.meetingId)).then(() => toast('Meeting link copied')); };
+  const copyLink = () => { if (room.meetingId) void navigator.clipboard.writeText(meetingLink(room.meetingId)).then(() => toast('App link copied: it opens Dexterity Connect')); };
 
   // a breakout room is named for itself; its meeting's name is on the banner
   const name = room.breakoutName ?? (room.title || title(room.convId));
@@ -373,7 +390,6 @@ function RoomSheet({ users: officeUsers, title, onOpenConversation, meDevice, me
     : convKind === 'space' ? 'SPACE' : convMembers.length > 2 ? 'GROUP' : 'DIRECT';
   const canFloat = typeof document !== 'undefined' && 'pictureInPictureEnabled' in document;
   const canRecord = recordSupported() && (policy.allowRecording || myRec);
-  const background = useCall((s) => s.background);
   const bgLabel = background === 'none' ? 'Background' : background === 'blur' ? 'Blur on' : background === 'custom' ? 'Your picture' : OFFICE_BACKGROUNDS.find((b) => b.id === background)?.label ?? 'Background';
   const layoutLabel = layout === 'gallery' ? 'Gallery' : layout === 'speaker' ? 'Speaker' : 'Presentation';
 
@@ -391,7 +407,8 @@ function RoomSheet({ users: officeUsers, title, onOpenConversation, meDevice, me
           {isHost && <LobbyStrip room={room} nameOf={nameOf} isGuest={isWebGuest} run={run} />}
           {tab !== 'chat' && <ChatPeek onOpen={() => setTab('chat')} />}
           {room.occurrenceId && <MeetingAids room={room} meId={meId} meDevice={meDevice} users={users} onTab={(t) => setTab(t)} />}
-          {room.transcribe && <CaptionsLayer room={room} />}
+          {room.occurrenceId && room.meetingKind !== 'webinar' && <ScribeDock room={room} meDevice={meDevice} />}
+          {room.transcribe && <CaptionsLayer room={room} meDevice={meDevice} />}
           {room.meetingKind === 'webinar' && <Suspense fallback={null}><WebinarBar room={room} meId={meId} meDevice={meDevice} users={users} /></Suspense>}
           {heldByOthers && (
             <div className="room-held-by-others" role="status">
@@ -405,6 +422,20 @@ function RoomSheet({ users: officeUsers, title, onOpenConversation, meDevice, me
               <span><b>{nameOf(unmuteAsk.by)}</b> asks you to turn your mic on</span>
               <button className="rb-btn solid" onClick={() => answerUnmute(true)}>Turn mic on</button>
               <button className="rb-btn plain" onClick={() => answerUnmute(false)}>Stay muted</button>
+            </div>
+          )}
+          {ask && ask.by !== meId && !ask.agreed.includes(meId) && (
+            <div className="room-ask room-write-ask" role="alertdialog" aria-label="Asked to have this call written down">
+              <Icon name="textsize" size={16} />
+              <span><b>{nameOf(ask.by)}</b> asks to make this a meeting that is written down from now on, with minutes and action points. Nothing said so far is written.</span>
+              <button className="rb-btn solid" onClick={() => answerWrite(true)}>Agree</button>
+              <button className="rb-btn plain" onClick={() => answerWrite(false)}>Not now</button>
+            </div>
+          )}
+          {ask && (ask.by === meId || ask.agreed.includes(meId)) && (
+            <div className="room-held-by-others room-write-wait" role="status">
+              <Icon name="textsize" size={16} />
+              <span>{ask.by === meId ? 'You asked to make this a meeting that is written down.' : 'You agreed to make this a meeting that is written down.'} Waiting for {others.filter((p) => p.userId !== ask.by && !ask.agreed.includes(p.userId)).map((p) => nameOf(p.userId)).filter((n, i, a) => a.indexOf(n) === i).join(', ') || 'the others'}. Nothing is written until everyone agrees.</span>
             </div>
           )}
           {layout === 'presentation' && shareStream && (
@@ -459,11 +490,13 @@ function RoomSheet({ users: officeUsers, title, onOpenConversation, meDevice, me
               <span className="label">{room.parentId ? `Breakout · ${room.title ?? 'meeting'}` : room.meetingKind && room.meetingKind !== 'conversation' ? 'Meeting' : 'Room'}</span>
               <h2 title={name}>{name}</h2>
               <span className="tb-kind mono">{kind}</span>
+              <WrittenTag room={room} meDevice={meDevice} />
               {room.meetingId && (
-                <button className="tb-id mono" onClick={copyLink} title={`Copy the meeting link (${meetingLink(room.meetingId)})`}>
+                <button className="tb-id mono" onClick={copyLink} title={`Copy the app link (${meetingLink(room.meetingId)})`}>
                   ID {formatMeetingId(room.meetingId)}<Glyph name="copy" size={13} />
                 </button>
               )}
+              {room.meetingId && !room.parentId && room.meetingKind !== 'webinar' && <BrowserLinkButton meetingId={room.meetingId} isHost={isHost} />}
               {room.locked && <span className="tb-lock mono" title="No one new can come in"><Icon name="lock" size={11} />LOCKED</span>}
             </div>
             <div className="tb-facts">
@@ -507,6 +540,12 @@ function RoomSheet({ users: officeUsers, title, onOpenConversation, meDevice, me
               <button ref={addBtn} aria-expanded={adding} title="Ring someone into the Room" onClick={() => setAdding(!adding)}>
                 <Glyph name="ring" /><span>Ring someone</span>
               </button>
+              {canAskWrite && (
+                <button className="write-down-btn" disabled={!!ask} onClick={askWrite}
+                  title={ask ? 'Everyone here has been asked' : 'Make this call a meeting that is written down from now on: minutes, action points and decisions, its own meeting ID, and others can join. Everyone here is asked first; nothing said so far is written.'}>
+                  <Icon name="textsize" size={18} /><span>{ask ? 'Asked' : 'Write it down'}</span>
+                </button>
+              )}
               {holdable(room) && (
                 <button className="held-btn" disabled={otherHeld} onClick={() => run(hold())}
                   title={otherHeld ? 'Another call is on hold: resume or end it first' : 'Put the call on hold: your seat is kept, your mic, camera and screen stop, and you hear nothing until you resume'}>
@@ -677,6 +716,8 @@ function PeoplePanel({ room, seats, zones, users, meId, muted, camera, isHost, i
   isHost: boolean; isMainHost: boolean; handOrder: Map<string, number>; onMenu: MenuOpen; run: (p: Promise<unknown>) => void; host: HostOp; meDevice: string;
 }) {
   const nameOf = (id: string) => users.get(id)?.displayName ?? 'Someone';
+  // a browser guest's position, as they typed it beside their name (not verified)
+  const positionOf = (id: string) => room.visitors?.find((v) => v.userId === id)?.position ?? '';
   const waiting = room.lobby ?? [];
   const hands = room.hands ?? [];
   const conv = useChat((s) => s.conversations.get(room.convId));
@@ -694,7 +735,7 @@ function PeoplePanel({ room, seats, zones, users, meId, muted, camera, isHost, i
             {waiting.map((l) => (
               <li key={l.deviceId}>
                 <Avatar user={{ id: l.userId, displayName: nameOf(l.userId) }} size="sm" />
-                <span className="who"><b>{nameOf(l.userId)}</b><small>{users.get(l.userId)?.role === 'guest' ? 'Guest' : conv && !conv.members.includes(l.userId) ? 'From outside' : 'Member'} · waiting since {clock(l.at)}</small></span>
+                <span className="who"><b>{nameOf(l.userId)}</b><small>{users.get(l.userId)?.role === 'guest' ? (positionOf(l.userId) ? <><span translate="no">{positionOf(l.userId)}</span> · Guest</> : 'Guest') : conv && !conv.members.includes(l.userId) ? 'From outside' : 'Member'} · waiting since {clock(l.at)}</small></span>
                 <button className="btn sm ghost" onClick={() => run(host('room.admit', { deviceIds: [l.deviceId], allow: false }))}>Deny</button>
                 <button className="btn sm primary" onClick={() => run(host('room.admit', { deviceIds: [l.deviceId], allow: true }))}>Admit</button>
               </li>
@@ -722,7 +763,7 @@ function PeoplePanel({ room, seats, zones, users, meId, muted, camera, isHost, i
               return (
                 <tr key={s.deviceId} className={hand ? 'hand-up' : undefined}>
                   <td className="mono ref">{zones.get(s.deviceId) ?? '··'}</td>
-                  <td className="who">{nameOf(s.userId)}{s.me && <span className="faint"> (you)</span>}{role && <span className="role-tag">{role}</span>}{notes && <span className="role-tag">NOTE-TAKER</span>}{p?.recording && <span className="rec-tag">REC</span>}</td>
+                  <td className="who">{nameOf(s.userId)}{positionOf(s.userId) && <span className="faint guest-position" translate="no"> · {positionOf(s.userId)}</span>}{isWebGuest(s.userId) && <span className="role-tag">GUEST</span>}{s.me && <span className="faint"> (you)</span>}{role && <span className="role-tag">{role}</span>}{notes && <span className="role-tag">NOTE-TAKER</span>}{p?.recording && <span className="rec-tag">REC</span>}</td>
                   <td className="hand-cell" title={hand === 1 ? 'Hand raised · first in line' : hand ? `Hand raised · number ${hand} in line` : undefined}>{hand ? <span className="room-hand"><Glyph name="hand" size={12} />{hand}</span> : null}</td>
                   <td className={isMuted ? 'off' : ''} title={isMuted ? 'Mic off' : 'Mic on'}><Icon name={isMuted ? 'mic-off' : 'mic'} size={14} /></td>
                   <td className={cam ? '' : 'off'} title={cam ? 'Camera on' : 'Camera off'}><Icon name={cam ? 'video' : 'video-off'} size={14} /></td>

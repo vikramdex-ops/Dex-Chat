@@ -4,7 +4,7 @@
 // The decisions in them become Decision DNA drafts. Without the model (off, not downloaded, or it
 // failed) the rule-written minutes stand and their decisions become the drafts instead.
 import type { DatabaseSync } from 'node:sqlite';
-import { AI_MERGE_SCHEMA, AI_MINUTES_SCHEMA, AI_MINUTES_SYSTEM, aiMergePrompt, aiMinutesPrompt, checkAiDraft, chunkLines } from '@dex/core';
+import { AI_MERGE_SCHEMA, AI_MINUTES_SCHEMA, AI_MINUTES_SYSTEM, aiMergePrompt, aiMinutesPrompt, checkAiDraft, chunkLines, labelDecisionPeople } from '@dex/core';
 import type { AiDraft, AiLine, MeetOccurrence, Minutes, NibPerson, PublicUser } from '@dex/core';
 import type { Llm } from './llm.ts';
 
@@ -30,6 +30,8 @@ export interface MeetAiDeps {
   ruleMinutes(occId: string): Minutes;
   /** Minutes are ready: make decision drafts, tell the thread. */
   written(occ: MeetOccurrence, m: Minutes, lines: Array<AiLine & { id: string }>, source: 'ai' | 'speech'): Promise<void>;
+  /** The model started on an occurrence's minutes, finished them, or failed (the thread's people are told). */
+  tell?(occ: MeetOccurrence, state: 'running' | 'done' | 'failed', error: string | null): void;
   log(level: 'info' | 'warn', msg: string, extra?: Record<string, unknown>): void;
   now?(): number;
 }
@@ -49,23 +51,36 @@ export class MeetAi {
 
   private now(): number { return this.d.now?.() ?? Date.now(); }
 
-  state(occId: string): { state: AiState; model: string | null; error: string | null } {
-    const r = this.d.db.prepare('SELECT state, model, error FROM meet_ai_minutes WHERE occ_id = ?').get(occId) as { state: AiState; model: string | null; error: string | null } | undefined;
-    return r ?? { state: this.d.enabled() && this.d.llm.available() ? 'queued' : 'off', model: null, error: null };
+  /** A job was queued, started or finished (hub.ts tells the administrators' screens). */
+  onChange?: () => void;
+  private changed(): void { try { this.onChange?.(); } catch { /* listeners only */ } }
+
+  /** The latest job, for Control room: proof the model is in use, or why it is not. */
+  last(): { title: string; state: AiState; at: number; error: string | null; lines: number | null } | null {
+    const r = this.d.db.prepare(`SELECT occ_id, state, error, lines, COALESCE(done_at, started_at, queued_at) AS at FROM meet_ai_minutes WHERE lines > 0 OR state IN ('queued', 'running') ORDER BY queued_at DESC LIMIT 1`).get() as { occ_id: string; state: AiState; error: string | null; lines: number | null; at: number } | undefined;
+    return r ? { title: this.d.occurrence(r.occ_id)?.title ?? 'A meeting', state: r.state, at: r.at, error: r.error, lines: r.lines } : null;
   }
 
-  /** The AI minutes, when written. */
+  state(occId: string): { state: AiState; model: string | null; error: string | null } {
+    const r = this.d.db.prepare('SELECT state, model, error FROM meet_ai_minutes WHERE occ_id = ?').get(occId) as { state: AiState; model: string | null; error: string | null } | undefined;
+    // no job: the meeting ended before minutes were written this way, so the rule-written ones stand (the organiser may ask the model)
+    return r ?? { state: 'off', model: null, error: null };
+  }
+
+  /** The AI minutes, when written (those already written stand while they are being written again). */
   minutes(occId: string): Minutes | null {
-    const r = this.d.db.prepare(`SELECT json FROM meet_ai_minutes WHERE occ_id = ? AND state = 'done'`).get(occId) as { json: string } | undefined;
+    const r = this.d.db.prepare(`SELECT json FROM meet_ai_minutes WHERE occ_id = ? AND json IS NOT NULL AND state IN ('done', 'queued', 'running')`).get(occId) as { json: string } | undefined;
     if (!r) return null;
     try { return JSON.parse(r.json) as Minutes; } catch { return null; }
   }
 
-  /** A meeting ended (or its organiser asked again): write its minutes. */
-  queue(occId: string): void {
+  /** A meeting ended (or its organiser asked again): write its minutes. `fresh`: lines were deleted, so minutes written from them are not kept. */
+  queue(occId: string, fresh = false): void {
     const t = this.now();
     this.d.db.prepare(`INSERT INTO meet_ai_minutes (occ_id, state, queued_at) VALUES (?, 'queued', ?) ON CONFLICT(occ_id) DO UPDATE SET state = 'queued', error = NULL, queued_at = excluded.queued_at`).run(occId, t);
-    this.running = this.running.then(() => this.run(occId)).catch((err: Error) => this.d.log('warn', 'AI minutes failed', { error: err.message }));
+    if (fresh) this.d.db.prepare('UPDATE meet_ai_minutes SET json = NULL WHERE occ_id = ?').run(occId);
+    this.changed();
+    this.running = this.running.then(() => this.run(occId)).catch((err: Error) => this.d.log('warn', 'AI minutes failed', { error: err.message })).finally(() => this.changed());
   }
 
   private async run(occId: string): Promise<void> {
@@ -74,6 +89,9 @@ export class MeetAi {
     const lines = this.d.lines(occId);
     const rules = this.d.ruleMinutes(occId);
     const fallback = async (why: string) => {
+      // written again and it failed: the model's earlier minutes (and the drafts from them) stand
+      const kept = this.d.db.prepare('SELECT 1 AS x FROM meet_ai_minutes WHERE occ_id = ? AND json IS NOT NULL').get(occId);
+      if (kept) { this.d.db.prepare(`UPDATE meet_ai_minutes SET state = 'done', error = ?, done_at = ? WHERE occ_id = ?`).run(why === 'off' ? null : why, this.now(), occId); return; }
       this.d.db.prepare(`UPDATE meet_ai_minutes SET state = ?, error = ?, done_at = ? WHERE occ_id = ?`).run(why === 'off' ? 'off' : 'failed', why === 'off' ? null : why, this.now(), occId);
       await this.d.written(occ, rules, lines, 'speech');
     };
@@ -85,9 +103,14 @@ export class MeetAi {
     }
     if (!this.d.enabled() || !this.d.llm.available()) { await fallback('off'); return; }
     this.d.db.prepare(`UPDATE meet_ai_minutes SET state = 'running', started_at = ?, model = ?, lines = ? WHERE occ_id = ?`).run(this.now(), this.d.modelId(), lines.length, occId);
+    this.changed();
+    const tell = (state: 'running' | 'done' | 'failed', error: string | null = null) => { try { this.d.tell?.(occ, state, error); } catch { /* a notice only */ } };
+    tell('running');
     try {
       const people = this.d.people(occId);
-      const names = [...new Set([...people.map((p) => p.name), ...lines.map((l) => l.speaker)])];
+      // a guest is listed with the position they gave ("Asha Rao (Piping Lead, guest)"); a speaker listed so is not listed again by name alone
+      const listed = new Set(people.map((p) => p.name));
+      const names = [...new Set([...people.map((p) => p.label ?? p.name), ...lines.map((l) => l.speaker).filter((n) => !listed.has(n))])];
       const parts = chunkLines(lines);
       const drafts: AiDraft[] = [];
       for (let i = 0; i < parts.length; i++) {
@@ -104,12 +127,16 @@ export class MeetAi {
         drafts.unshift({ overview: merged.overview, summary: merged.summary, topics: [], decisions: [], actions: [], open_questions: [] });
         for (const d of drafts.slice(1)) { d.overview = ''; d.summary = []; }
       }
-      const m = checkAiDraft(drafts, { lines, people, today: localDate(occ.startedAt) }, { model: this.d.modelId(), at: this.now(), speakers: rules.speakers });
-      if (m.empty) { await fallback('The model found nothing it could support from the transcript.'); return; }
+      const m = labelDecisionPeople(checkAiDraft(drafts, { lines, people, today: localDate(occ.startedAt) }, { model: this.d.modelId(), at: this.now(), speakers: rules.speakers }), people);
+      if (m.empty) { await fallback('The model found nothing it could support from the transcript.'); tell('failed', 'The model found nothing it could support from the transcript.'); return; }
       this.d.db.prepare(`UPDATE meet_ai_minutes SET state = 'done', json = ?, done_at = ?, error = NULL WHERE occ_id = ?`).run(JSON.stringify(m), this.now(), occId);
       this.d.log('info', 'AI minutes written', { occ: occId, parts: parts.length, kept: m.ai?.checked, dropped: m.ai?.dropped });
-      await this.d.written(occ, m, lines, 'ai');
+      // the minutes are written and kept; trouble making drafts from them must not throw them away
+      try { await this.d.written(occ, m, lines, 'ai'); } catch (err) { this.d.log('warn', 'decision drafts not made from the minutes', { occ: occId, error: (err as Error).message.slice(0, 300) }); }
+      tell('done');
     } catch (err) {
+      tell('failed', (err as Error).message.slice(0, 300));
+      this.d.log('warn', 'AI minutes not written; the rule-written minutes stand', { occ: occId, error: (err as Error).message.slice(0, 300) });
       await fallback((err as Error).message.slice(0, 300));
     }
   }

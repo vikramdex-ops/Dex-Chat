@@ -9,7 +9,7 @@ export const OFFICE_BACKGROUNDS: Array<{ id: Exclude<BackgroundId, 'none' | 'blu
 ];
 
 const W = 1280, H = 720;
-const MONO = '"Cascadia Mono", "JetBrains Mono", Consolas, monospace';
+const MONO = '"Martian Mono Variable", "Cascadia Mono", Consolas, monospace';
 const CUSTOM_KEY = 'dex.room.background.image';
 
 function grid(ctx: CanvasRenderingContext2D, w: number, h: number, step: number, color: string): void {
@@ -180,4 +180,58 @@ export function backgroundThumb(id: 'drafting' | 'blueprint' | 'studio'): string
   c.width = 160; c.height = 90;
   c.getContext('2d')!.drawImage(big, 0, 0, 160, 90);
   return c.toDataURL('image/png');
+}
+
+// ------------------------------------------------------------------ the tile with the camera off
+/** The backgrounds a tile can draw behind the initial ("as it is" and blur have nothing to show without a camera). */
+export type TileBackdrop = 'drafting' | 'blueprint' | 'studio' | 'custom';
+const TILE: readonly string[] = ['drafting', 'blueprint', 'studio', 'custom'];
+
+/** The chosen background as it is told to the others in the Room. */
+export const backdropOf = (id: BackgroundId): TileBackdrop | undefined => (id === 'none' || id === 'blur' ? undefined : id);
+
+/** A person's own picture as it travels to the others: a small JPEG, and nothing else. */
+export const isBackdropPicture = (v: unknown): v is string =>
+  typeof v === 'string' && v.length <= 60_000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/]+=*$/.test(v);
+
+/**
+ * What a tile draws behind the person's initial: their chosen background while there is no camera
+ * picture to show. Nothing for a seat on hold, for "as it is" and blur, or for "your picture" until
+ * the picture itself has arrived.
+ */
+export function tileBackdrop(t: { hasVideo: boolean; held?: boolean; backdrop?: string | null; picture?: string | null }): TileBackdrop | null {
+  if (t.hasVideo || t.held || !t.backdrop || !TILE.includes(t.backdrop)) return null;
+  if (t.backdrop === 'custom' && !isBackdropPicture(t.picture)) return null;
+  return t.backdrop as TileBackdrop;
+}
+
+const tileUrls = new Map<string, string>();
+
+/** An office background sized for a tile (drawn once, then reused by every tile that shows it). */
+export function tileBackdropUrl(id: 'drafting' | 'blueprint' | 'studio'): string {
+  let url = tileUrls.get(id);
+  if (url) return url;
+  const c = document.createElement('canvas');
+  c.width = 640; c.height = 360;
+  c.getContext('2d')!.drawImage(officeBackground(id), 0, 0, 640, 360);
+  url = c.toDataURL('image/jpeg', 0.86);
+  tileUrls.set(id, url);
+  return url;
+}
+
+let customUrl: { of: HTMLCanvasElement; url: string } | null = null;
+
+/** The person's own picture, small enough to send to the others in the Room (null when none was chosen). */
+export async function customBackdropUrl(): Promise<string | null> {
+  const img = await customBackground();
+  if (!img) return null;
+  if (customUrl?.of === img) return customUrl.url;
+  const c = document.createElement('canvas');
+  c.width = 400; c.height = 225;
+  c.getContext('2d')!.drawImage(img, 0, 0, 400, 225);
+  let url = '';
+  for (const q of [0.72, 0.55, 0.4, 0.25]) { url = c.toDataURL('image/jpeg', q); if (url.length <= 48_000) break; }
+  if (!isBackdropPicture(url)) return null;
+  customUrl = { of: img, url };
+  return url;
 }

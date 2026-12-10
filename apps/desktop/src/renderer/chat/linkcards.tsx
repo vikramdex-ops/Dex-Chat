@@ -9,7 +9,7 @@ import type { FileInfo, LinkAction, LinkCard, LinkCardKind, LinkSettings, Messag
 import { Icon, Popover, Toggle, useToast } from '../ui.tsx';
 import { findPaths, folderOf, parsePath } from '@dex/core/sharepaths';
 import type { PathView } from '@dex/core/sharepaths';
-import { usePathAccess, usePathView } from './sharepaths.ts';
+import { useNewerRevision, usePathAccess, usePathView } from './sharepaths.ts';
 import type { IconName } from '../ui.tsx';
 import { FileImg, isImage } from './files.tsx';
 import { Viewer } from './Viewer.tsx';
@@ -301,6 +301,11 @@ function PathSlot({ url, discuss, onRemove, authorId, meId }: { url: string; dis
   useEffect(() => { const el = box.current; if (!el || seen) return; return watch(el, () => setSeen(true)); }, [seen]);
   const canOpen = !!v?.open && !!window.dex.openFolder;
   const access = usePathAccess(v?.open ?? null, seen && canOpen);
+  // the file's own folder: reachable when the file is, or checked on its own when the file is gone
+  const dir = v?.open && !v.folder ? folderOf(v.open, false) : null;
+  const dirAccess = usePathAccess(access === 'missing' ? dir : null, seen && canOpen && access === 'missing');
+  const fileName = v && !v.folder ? (v.shown.split('\\').filter(Boolean).pop() ?? '') : '';
+  const newer = useNewerRevision(dir, fileName, seen && canOpen && (access === 'ok' || (access === 'missing' && dirAccess === 'ok')));
   if (!v) return <div ref={box} className="lcard-slot" data-url={url}><Placeholder url={url} failed /></div>;
   const segs = v.shown.replace(/\\+$/, '').split('\\').filter(Boolean);
   const name = segs[segs.length - 1] ?? v.shown;
@@ -329,7 +334,13 @@ function PathSlot({ url, discuss, onRemove, authorId, meId }: { url: string; dis
         <div className="lcard-main">
           <div className="lcard-title" translate="no" title={v.unc ?? v.shown}>{name}</div>
           <div className="lcard-sub"><span translate="no" title={v.unc ? folderOf(v.unc, v.folder) : undefined}>{where || v.shown}</span> · {type}</div>
-          {note
+          {/* the card's box never grows: the newer revision takes the third line, its Open sits with the others */}
+          {newer && dir
+            ? <div className="lcard-newer" role="status" title={newer.name}>
+              <Icon name="info" size={12} />
+              <span>{access === 'missing' ? `${note} · ` : ''}<b>Rev {newer.rev} is in this folder</b> · <span className="mono" translate="no">{newer.name}</span></span>
+            </div>
+            : note
             ? <div className="lcard-excerpt"><span className={`path-note${access === 'denied' || access === 'offline' ? ' no-access' : ''}`}>{note}</span></div>
             : <div className="lcard-sub second"><span className="faint mono" translate="no" title={uncText ?? undefined}>{showUnc ? uncText : v.unc ? `Server ${/^\\\\([^\\]+)/.exec(v.unc)?.[1] ?? ''}` : v.shown}</span></div>}
           <div className="lcard-actions">
@@ -338,8 +349,13 @@ function PathSlot({ url, discuss, onRemove, authorId, meId }: { url: string; dis
                 {busy === 'open' ? <span className="spinner" /> : <Icon name="open" size={13} />}<span className="lbtn-label">Open</span>
               </button>
             )}
+            {newer && dir && window.dex.openSharePath && (
+              <button className="lbtn opener newer" aria-label={`Open ${newer.name}`} title={`Open ${newer.name}`} disabled={!!busy} onClick={() => run('newer', () => window.dex.openSharePath!(`${dir.replace(/\\$/, '')}\\${newer.name}`))}>
+                {busy === 'newer' ? <span className="spinner" /> : <Icon name="open" size={13} />}<span className="lbtn-label">Open Rev {newer.rev}</span>
+              </button>
+            )}
             {reachable && (
-              <button className="lbtn opener" aria-label="Open folder" disabled={!!busy} onClick={() => run('folder', () => window.dex.openFolder!(folderOf(v.open!, v.folder)))}>
+              <button className="lbtn opener folder" aria-label="Open folder" title={newer ? 'Open folder' : undefined} disabled={!!busy} onClick={() => run('folder', () => window.dex.openFolder!(folderOf(v.open!, v.folder)))}>
                 {busy === 'folder' ? <span className="spinner" /> : <Icon name="drawer" size={13} />}<span className="lbtn-label">Open folder</span>
               </button>
             )}

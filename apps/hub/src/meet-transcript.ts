@@ -138,6 +138,8 @@ export class MeetTranscripts {
       // said twice in a row ("Ravi, send the GA by Friday." "Yes, I'll send the GA by Friday."): one suggestion
       const recent = this.db.prepare(`SELECT task FROM meet_suggestions WHERE occ_id = ? AND at > ? ORDER BY at DESC LIMIT 5`).all(occ.id, line.at - 120_000) as Array<{ task: string }>;
       const words = new Set(a.task.toLowerCase().split(/\W+/).filter((w) => w.length > 3));
+      // short tasks ("Get up") have no long words to compare: the same words are the same task
+      if (recent.some((r) => r.task.trim().toLowerCase() === a.task.trim().toLowerCase())) continue;
       if (recent.some((r) => { const o = r.task.toLowerCase().split(/\W+/).filter((w) => w.length > 3); return o.length && o.filter((w) => words.has(w)).length / Math.max(o.length, words.size) >= 0.6; })) continue;
       const id = ulid();
       const ownerGuest = a.owner && (a.owner.id === null || isWebGuest(a.owner.id ?? ''));
@@ -248,12 +250,12 @@ export class MeetTranscripts {
     this.db.prepare(`DELETE FROM meet_suggestions WHERE occ_id = ? AND line_id IN (${marks})`).run(o.id, ...go);
     this.db.prepare(`DELETE FROM meet_transcript WHERE occ_id = ? AND id IN (${marks})`).run(o.id, ...go);
     this.d.audit(me.id, 'meeting.transcriptLinesDeleted', o.convId, { occurrence: o.id, lines: go.length });
-    try { this.onLinesDeleted?.(o.id); } catch { /* the minutes are written again on the next read */ }
+    try { this.onLinesDeleted?.(o.id, go); } catch { /* the minutes are written again on the next read */ }
     return go.length;
   }
 
   /** Lines were deleted: the minutes are written again from what is left (hub.ts). */
-  onLinesDeleted?: (occId: string) => void;
+  onLinesDeleted?: (occId: string, lineIds: string[]) => void;
 
   // ------------------------------------------------------------ retention
   /** Lines (and suggestions) older than the thread's retention go, unless the conversation is on hold. */

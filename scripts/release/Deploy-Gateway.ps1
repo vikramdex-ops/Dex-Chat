@@ -46,6 +46,9 @@ $env:CLOUDFLARE_ACCOUNT_ID = $AccountId
 $env:WRANGLER_SEND_METRICS = 'false'
 
 try {
+  # Windows PowerShell 5.1 turns any stderr line of a native command (wrangler's warnings) into an
+  # error, and 'Stop' would end the script there. Every step below checks $LASTEXITCODE instead.
+  $ErrorActionPreference = 'Continue'
   if (-not (Test-Path node_modules)) { npm ci; if ($LASTEXITCODE -ne 0) { exit 1 } }
 
   # ---- 1. the gateway Worker

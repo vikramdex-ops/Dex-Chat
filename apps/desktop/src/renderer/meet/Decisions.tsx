@@ -219,7 +219,7 @@ function DecisionSheet({ id, users, meId, onClose }: { id: string; users: Map<st
                   </label>
                   {r.status === 'approved' && (
                     <label className="field"><span className="label">Implementation</span>
-                      <select className="input sm" value={r.implementation} onChange={(e) => set({ implementation: e.target.value })}>{(Object.keys(IMPL) as ImplementationState[]).map((s) => <option key={s} value={s}>{IMPL[s]}</option>)}</select>
+                      <select className="input sm" value={r.implementation} disabled={aps.some((a) => a.status !== 'dropped')} title={aps.some((a) => a.status !== 'dropped') ? 'Follows its action points: it is done when they are' : undefined} onChange={(e) => set({ implementation: e.target.value })}>{(Object.keys(IMPL) as ImplementationState[]).map((s) => <option key={s} value={s}>{IMPL[s]}</option>)}</select>
                     </label>
                   )}
                 </div>
@@ -275,11 +275,15 @@ function RegisterSheet({ q0, onClose }: { q0: string; onClose: () => void }) {
   const [list, setList] = useState<DecisionRecord[] | null>(null);
   const [next, setNext] = useState<string | null>(null);
   useEsc(onClose);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [tick, setTick] = useState(0);
+  // a decision recorded, changed or superseded anywhere while the register is open shows here too
+  useEffect(() => window.dex.onHubEvent((name) => { if (name === 'dec.updated') setTick((n) => n + 1); }), []);
   useEffect(() => {
-    const t = setTimeout(() => void window.dex.request('dec.list', { q, ...(status ? { status } : {}) }).then((r) => { setList(r.decisions); setNext(r.next); }).catch(() => setList([])), 200);
+    const t = setTimeout(() => void window.dex.request('dec.list', { q, ...(status ? { status } : {}) }).then((r) => { setList(r.decisions); setNext(r.next); setProblem(null); }).catch((e: Error) => { setList([]); setProblem(e.message); }), 200);
     return () => clearTimeout(t);
-  }, [q, status]);
-  const more = () => { if (next) void window.dex.request('dec.list', { q, ...(status ? { status } : {}), before: next }).then((r) => { setList((l) => [...(l ?? []), ...r.decisions]); setNext(r.next); }); };
+  }, [q, status, tick]);
+  const more = () => { if (next) void window.dex.request('dec.list', { q, ...(status ? { status } : {}), before: next }).then((r) => { setList((l) => [...(l ?? []), ...r.decisions]); setNext(r.next); }).catch((e: Error) => setProblem(e.message)); };
   return createPortal(
     <div className="recap-scrim" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <section className="recap-sheet dna-register" role="dialog" aria-modal="true" aria-label="Decision register">
@@ -295,7 +299,8 @@ function RegisterSheet({ q0, onClose }: { q0: string; onClose: () => void }) {
             </div>
           </div>
           {!list && <div className="tl-more"><span className="spinner" /></div>}
-          {list && !list.length && <p className="faint">{q ? 'No decision matches.' : 'No decisions are recorded yet. They come from meetings\' recaps.'}</p>}
+          {problem && <p className="faint" role="alert">{`The register could not be read: ${problem}`}</p>}
+          {list && !list.length && !problem && <p className="faint">{q ? 'No decision matches.' : 'No decisions are recorded yet. They come from meetings\' recaps.'}</p>}
           <div className="dna-list">{list?.map((r) => <DecisionCard key={r.id} r={r} />)}</div>
           {next && <button className="btn sm" onClick={more}>Show more</button>}
         </div>

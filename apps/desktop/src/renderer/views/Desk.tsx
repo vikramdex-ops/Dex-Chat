@@ -17,9 +17,11 @@ import { SheetTabs } from './People.tsx';
 import { onOpenRequest } from '../chat/deeplinks.ts';
 import { MyBots } from '../bots/maker/MyBots.tsx';
 import { useProgressive } from '../progressive.ts';
+import { DeskWaiting } from './DeskWaiting.tsx';
+import { useWaiting } from '../desk/waiting.ts';
 
-type Tab = 'callouts' | 'tracks' | 'reminders' | 'kept' | 'scheduled' | 'notes' | 'bots' | 'timesheet';
-const TABS: Tab[] = ['callouts', 'tracks', 'reminders', 'kept', 'scheduled', 'notes', 'bots', 'timesheet'];
+type Tab = 'callouts' | 'tracks' | 'waiting' | 'reminders' | 'kept' | 'scheduled' | 'notes' | 'bots' | 'timesheet';
+const TABS: Tab[] = ['callouts', 'tracks', 'waiting', 'reminders', 'kept', 'scheduled', 'notes', 'bots', 'timesheet'];
 type Jump = (convId: string, messageId?: string, parentId?: string | null) => void;
 
 const snooze = (r: Reminder, p: WhenPreset) => window.dex.request('remind.update', { id: r.id, dueAt: p.at() });
@@ -52,6 +54,7 @@ export function Desk({ session, jump }: { session: Session; jump: Jump }) {
   const reminders = useDesk((s) => s.reminders);
   const saved = useDesk((s) => s.saved);
   const scheduled = useDesk((s) => s.scheduled);
+  const waiting = useWaiting();
   const loaded = useDesk((s) => s.loaded);
   const ringing = useDesk((s) => s.ringing.length);
   const openMine = [...reminders.values()].filter((r) => r.userId === meId && !r.done).length;
@@ -68,6 +71,7 @@ export function Desk({ session, jump }: { session: Session; jump: Jump }) {
       <SheetTabs<Tab> label="Desk section" value={tab} onChange={setTab} tabs={[
         { value: 'callouts', label: 'Callouts' },
         { value: 'tracks', label: 'Side-tracks' },
+        { value: 'waiting', label: 'Waiting on', count: waiting.mine.length + waiting.asked.length },
         { value: 'reminders', label: 'Reminders', count: openMine, attention: ringing > 0 },
         { value: 'kept', label: 'Kept', count: saved.size },
         { value: 'scheduled', label: 'Waiting to send', count: scheduled.size },
@@ -83,6 +87,7 @@ export function Desk({ session, jump }: { session: Session; jump: Jump }) {
         {tab === 'bots' && <MyBots session={session} />}
         {tab === 'callouts' && <Callouts users={users} meId={meId} jump={jump} />}
         {tab === 'tracks' && <Tracks users={users} meId={meId} jump={jump} />}
+        {tab === 'waiting' && <DeskWaiting users={users} meId={meId} jump={jump} />}
         {tab === 'notes' && (
           <div className="desk-notes card">
             {note === null

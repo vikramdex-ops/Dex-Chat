@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { Board, BoardOp } from '@dex/core';
-import { Icon, confirmAction, useToast } from '../ui.tsx';
+import { Icon, confirmAction, sayProblem, useToast } from '../ui.tsx';
 import type { IconName } from '../ui.tsx';
 import { sendMessage } from './store.ts';
 import { BoardPointers } from '../pointers/surfaces.tsx';
@@ -39,7 +39,7 @@ function draw(ctx: CanvasRenderingContext2D, m: Mark): void {
   ctx.strokeStyle = m.color;
   ctx.fillStyle = m.color;
   if (m.t === 'text') {
-    ctx.font = `600 ${m.size}px "Segoe UI", system-ui, sans-serif`;
+    ctx.font = `600 ${m.size}px "IBM Plex Sans Variable", "Segoe UI", system-ui, sans-serif`;
     m.text.split('\n').forEach((line, i) => ctx.fillText(line, m.x, m.y + i * m.size * 1.25));
     return;
   }
@@ -282,7 +282,7 @@ export function WhiteboardStage({ board, convId, onClose }: { board: Board; conv
       <header className="board-bar">
         <button className="icon-btn" onClick={onClose} aria-label="Close whiteboard" title="Close (Esc)"><Icon name="back" size={17} /></button>
         <input className="note-title" value={title} maxLength={120} onChange={(e) => setTitle(e.target.value)}
-          onBlur={() => { if (title.trim() && title !== board.title) void window.dex.request('board.rename', { boardId: board.id, title }).catch(() => {}); }} aria-label="Whiteboard name" />
+          onBlur={() => { if (title.trim() && title !== board.title) void window.dex.request('board.rename', { boardId: board.id, title }).catch((e) => { sayProblem(e); setTitle(board.title); }); }} aria-label="Whiteboard name" />
         <span className="faint board-live"><span className="work-dot" />Live for everyone in this conversation</span>
         <span style={{ flex: 1 }} />
         <button className="btn ghost" onClick={undo} title="Undo your last mark (Ctrl+Z)">Undo</button>

@@ -107,8 +107,8 @@ export function GuestsAdmin({ users }: { users: PublicUser[] }) {
           return (
             <div key={i.id} className="org-admin-row guest-row">
               <span className="code">…{i.hint}</span>
-              <span className="guest-name"><b>{i.note ?? i.spaceIds.map((id) => conversations.get(id)?.name ?? 'a Space').join(', ')}</b>
-                <span className="faint">{i.uses} of {i.maxUses} used · {i.accessDays} days of access · by {byId.get(i.createdBy)?.displayName ?? 'an admin'} {relativeTime(i.createdAt)}</span></span>
+              <span className="guest-name"><b>{i.guestName ? `${i.guestName}${i.company ? `, ${i.company}` : ''}` : i.note ?? i.spaceIds.map((id) => conversations.get(id)?.name ?? 'a Space').join(', ')}</b>
+                <span className="faint">{i.uses} of {i.maxUses} used · {i.accessDays} days of access · by {byId.get(i.createdBy)?.displayName ?? 'an admin'}{i.createdInSpace ? ` from the ${conversations.get(i.createdInSpace)?.name ?? 'a'} Space` : ''} {relativeTime(i.createdAt)}{i.guestName && i.note ? ` · ${i.note}` : ''}</span></span>
               <span className={`chip ${done ? '' : 'ok'}`}>{i.revoked ? 'Withdrawn' : i.expiresAt < Date.now() ? 'Expired' : i.uses >= i.maxUses ? 'Used' : `Valid until ${day(i.expiresAt)}`}</span>
               {!done && <button className="btn ghost danger sm" onClick={() => void window.dex.request('admin.guests.revokeInvite', { id: i.id }).then(() => { toast('Code withdrawn'); load(); }).catch((e: Error) => toast(e.message, true))}>Withdraw</button>}
             </div>

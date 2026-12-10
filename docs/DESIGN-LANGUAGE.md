@@ -14,7 +14,7 @@ other messengers. Every decision below is checked against one rule:
 | Conversation list | Fixed column of chats next to the icon bar | **Switchboard**: one collapsible panel that mixes people, spaces and projects, filtered by lenses, pinnable and re-orderable by drag. Collapses to a 56 px strip of avatar tiles. |
 | Conversation view | One chat at a time | **Panes**: open up to three conversations side by side (Ctrl+click or drag a tab), like sheets laid out on a table. |
 | Messages | Avatar + bubble/row, own messages often tinted | **Spine timeline**: a thin vertical rule with time ticks (a dimension line). Messages hang off it in sender runs. Own messages carry an amber notch on the spine rather than a different alignment or bubble colour. |
-| Avatars | Circles | **Tiles**: rounded squares (squircle, 30 % radius) with initials in Outfit. |
+| Avatars | Circles | **Tiles**: rounded squares (squircle, 30 % radius) with initials in Chakra Petch. |
 | Presence | Coloured dot on the avatar | **Beacon ring** around the tile: solid teal = available, teal outline = away, amber pulse = in a Room (call), hatched = do not disturb, none = offline. |
 | Composer | Text box fixed to the bottom edge | **Dock**: a floating rounded composer with a lift shadow that grows into a sheet for long text, polls or forms. Slash commands open inline cards, not menus. |
 | Threads | Side panel styled like the chat | **Side-track**: a narrower pane with a hairline link drawn from the parent message, so the reply chain is visibly attached to its origin. |
@@ -29,9 +29,10 @@ other messengers. Every decision below is checked against one rule:
 **Colour.** Teal `#1c7680` (accent, `--accent`; `#47b0a4` in the dark theme), teal 700 `#1e6066` (hover, and teal text on light surfaces), teal 900 `#132b2e` (dark surfaces), amber `#f7af44` (attention only). Neutrals have a slight teal tint so greys never look generic. Light and dark themes come from the same tokens; Windows Mica shows through the window background.
 
 **Type.**
-- Outfit (display): view titles, names, numbers.
-- Segoe UI Variable (body): text.
-- Cascadia/JetBrains Mono (annotation): device codes, line numbers, tags, versions.
+- Chakra Petch (display, `--font-display`): view titles, names, numbers. Squared, chamfered letters, like a drawing title block.
+- IBM Plex Sans (body, `--font-body`): text.
+- Martian Mono (annotation, `--font-mono`): device codes, line numbers, tags, versions. It runs wide, so keep mono labels short.
+- All three are bundled (Fontsource packages, imported at the top of `styles.css`), so the app looks the same on every PC and in the browser and phone builds. None has Devanagari or Tamil; those fall through to Segoe UI and the Windows Indic fonts.
 - Numbers in lists use tabular figures.
 
 **Shape.** 8 px radius for controls, 12 px for cards, 30 % squircle for avatars, 22 px pill for the Dock (12 px once it holds several lines). Hairline 1 px strokes, never heavy borders.

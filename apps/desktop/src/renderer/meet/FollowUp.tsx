@@ -3,7 +3,7 @@
 // all of it can be changed before "Create the follow-up". Guests get the invitation by email.
 import { useEffect, useState } from 'react';
 import type { CalEvent, FollowUp, PublicUser } from '@dex/core';
-import { Icon, useToast } from '../ui.tsx';
+import { Icon, sayProblem, useToast } from '../ui.tsx';
 import { EventInvite } from './GuestLink.tsx';
 import { formatTime } from '../time.ts';
 
@@ -99,7 +99,7 @@ export function FollowUpPanel({ occurrenceId, users, meId }: { occurrenceId: str
       </div>
       <div className="row-actions" style={{ justifyContent: 'flex-start' }}>
         <button className="btn primary" disabled={busy || !title.trim()} onClick={() => void create()}><Icon name="calendar" size={14} />{f.mode === 'next' ? 'Put it on the next meeting' : 'Create the follow-up'}</button>
-        <button className="btn ghost" disabled={busy} onClick={() => void window.dex.request('meet.followup.dismiss', { occurrenceId }).then(() => setF({ ...f, state: 'dismissed' }))}>Not needed</button>
+        <button className="btn ghost" disabled={busy} onClick={() => void window.dex.request('meet.followup.dismiss', { occurrenceId }).then(() => setF({ ...f, state: 'dismissed' })).catch(sayProblem)}>Not needed</button>
       </div>
     </div>
   );

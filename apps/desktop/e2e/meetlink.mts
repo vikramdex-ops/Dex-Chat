@@ -19,14 +19,15 @@ import net from 'node:net';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import pw from 'playwright-core';
-import { startOffice, launch, sleep, OUT, voices } from './harness.mts';
+import { startOffice, launch, sleep, OUT, voices, killTree } from './harness.mts';
 import { fileURLToPath as rootPath } from 'node:url';
 const ROOT = rootPath(new URL('../../../', import.meta.url));
 const SHOTS = process.env.MEETLINK_OUT ?? path.join(OUT, 'meetlink');
 fs.mkdirSync(SHOTS, { recursive: true });
 
 const free = async () => { const s = net.createServer(); await new Promise<void>((r) => s.listen(0, '127.0.0.1', () => r())); const p = (s.address() as net.AddressInfo).port; await new Promise<void>((r) => s.close(() => r())); return p; };
-const wrangler = path.join(ROOT, 'node_modules', '.bin', process.platform === 'win32' ? 'wrangler.cmd' : 'wrangler');
+// Node refuses to spawn a .cmd without a shell on Windows (EINVAL): wrangler's own script runs with this Node
+const wrangler = path.join(ROOT, 'node_modules', 'wrangler', 'bin', 'wrangler.js');
 // a dev registry of our own: the site's service binding finds this gateway, not another one running here
 const registry = fs.mkdtempSync(path.join(OUT, 'wr-registry-'));
 const env = { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1', WRANGLER_REGISTRY_PATH: registry };
@@ -38,12 +39,12 @@ const ready = (child: ReturnType<typeof spawn>, what: string) => new Promise<voi
 
 const { owner, hub } = await startOffice('meetlink');
 const gwPort = await free();
-const gw = spawn(wrangler, ['dev', '--ip', '127.0.0.1', '--port', String(gwPort), '--persist-to', path.join(OUT, `gw-state-${Date.now()}`), '--show-interactive-dev-session=false'], { cwd: path.join(ROOT, 'apps/gateway'), detached: true, env, stdio: ['ignore', 'pipe', 'pipe'] });
+const gw = spawn(process.execPath, [wrangler, 'dev', '--ip', '127.0.0.1', '--port', String(gwPort), '--persist-to', path.join(OUT, `gw-state-${Date.now()}`), '--show-interactive-dev-session=false'], { cwd: path.join(ROOT, 'apps/gateway'), detached: true, env, stdio: ['ignore', 'pipe', 'pipe'] });
 await ready(gw, 'the gateway');
 gw.stdout!.resume(); gw.stderr!.resume();
 const sitePort = await free();
 await new Promise<void>((res, rej) => { const b = spawn(process.execPath, [path.join(ROOT, 'apps/meet-site/scripts/build.mjs')], { stdio: 'inherit' }); b.on('exit', (c) => (c === 0 ? res() : rej(new Error('site build failed')))); });
-const pages = spawn(wrangler, ['pages', 'dev', '--ip', '127.0.0.1', '--port', String(sitePort), '--show-interactive-dev-session=false'], { cwd: path.join(ROOT, 'apps/meet-site'), detached: true, env, stdio: ['ignore', 'pipe', 'pipe'] });
+const pages = spawn(process.execPath, [wrangler, 'pages', 'dev', '--ip', '127.0.0.1', '--port', String(sitePort), '--show-interactive-dev-session=false'], { cwd: path.join(ROOT, 'apps/meet-site'), detached: true, env, stdio: ['ignore', 'pipe', 'pipe'] });
 await ready(pages, 'the meeting site');
 pages.stdout!.resume(); pages.stderr!.resume();
 const gwUrl = `http://127.0.0.1:${gwPort}`;
@@ -391,6 +392,6 @@ try {
   await a.app.close().catch(() => {});
   owner.disconnect();
   await hub.stop();
-  for (const c of [gw, pages]) { try { process.kill(-c.pid!, 'SIGKILL'); } catch { /* gone */ } }
+  for (const c of [gw, pages]) { killTree(c.pid); }
   fs.rmSync(registry, { recursive: true, force: true });
 }

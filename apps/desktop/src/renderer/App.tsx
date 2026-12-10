@@ -10,6 +10,7 @@ import { startEmoji } from './emoji.tsx';
 import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Session } from '@dex/core';
 import type { AppState, MessageSound } from '../shared/bridge.ts';
+import { followFocus, type Held } from '../shared/winfocus.ts';
 import logo from './app-icon.svg';
 import { Avatar, Dialog, Icon, ToastHost, menuKeys, presenceFor, setPresenceSource, trapTab, useDialogFocus, useToast } from './ui.tsx';
 import type { Availability } from '@dex/core';
@@ -24,8 +25,9 @@ import { Home } from './views/Home.tsx';
 import { People } from './views/People.tsx';
 import { SettingsView } from './views/Settings.tsx';
 import { ChatView } from './chat/ChatView.tsx';
-import { addConversation, chatState, loadDrafts, startChat, useChat } from './chat/store.ts';
+import { addConversation, chatState, loadDrafts, markReadUpTo, replyFromNotification, startChat, useChat } from './chat/store.ts';
 import { convTitle } from './chat/Switchboard.tsx';
+import { kindIcon, kindLabel } from './chat/spaceKind.ts';
 import type { Chip } from './chat/Switchboard.tsx';
 import { closePane, focusPane, openInPane, panesNow } from './chat/panes.ts';
 import { CLOSE, LUNCH, endOfToday, hm, todayAt } from './chat/officeTime.ts';
@@ -37,6 +39,7 @@ import { startWork } from './work/store.ts';
 import { DayArc, DayMenu } from './work/WorkUi.tsx';
 import { startCalendar } from './calendar/store.ts';
 import { ShareDialog, parseShare } from './views/ShareDialog.tsx';
+import { GuestWelcome } from './chat/SpaceGuests.tsx';
 import { ShortcutsSheet } from './views/Shortcuts.tsx';
 import { MdPreview } from './chat/MdPreview.tsx';
 import { LinkedFiles, openFileLink } from './chat/linkcards.tsx';
@@ -60,6 +63,7 @@ import { NetSheetsHost } from './bots/net/host.tsx';
 import { AssistHost, HelpMenuItems, helpCommands, openHelp } from './help/AssistHost.tsx';
 import { tr } from './i18n/index.ts';
 import { NibButton, NibHost, openNib } from './nib/NibHost.tsx';
+import { firstWeekDid } from './nib/store.ts';
 import { NoticeBanner, NoticeHost } from './notices/Host.tsx';
 import { openNotice, startNotices, useNotices, waitingForMe } from './notices/store.ts';
 import { requestFloor } from './orgscape/seating/store.ts';
@@ -265,6 +269,35 @@ const AVAILABILITY: Array<{ id: Availability; label: string; hint: string }> = [
   { id: 'invisible', label: 'Unlisted', hint: 'You appear offline' },
 ];
 
+/**
+ * How you show to others, as a 2×2 board of ruled tiles. One note under the board says what the
+ * tile under the pointer (or the chosen one) does, so the hints take one line instead of four.
+ */
+function ShowMeAs({ live, me, onPick, onFor }: { live: boolean; me: Session['me']; onPick: (a: Availability) => void; onFor: (until: number | null) => void }) {
+  const [peek, setPeek] = useState<Availability | null>(null);
+  const shown = AVAILABILITY.find((a) => a.id === (peek ?? me.availability)) ?? AVAILABILITY[0];
+  const till = !peek && me.availabilityUntil ? `Till ${formatTime(me.availabilityUntil)}` : null;
+  return (
+    <div className="show-as" role="group" aria-label="Show me as">
+      <div className="menu-label label">Show me as</div>
+      <div className="show-as-grid" onMouseLeave={() => setPeek(null)}>
+        {AVAILABILITY.map((a) => (
+          <button key={a.id} role="menuitemradio" aria-checked={me.availability === a.id} className="show-as-tile" disabled={!live} aria-label={`${a.label}: ${a.hint}`}
+            onMouseEnter={() => setPeek(a.id)} onFocus={() => setPeek(a.id)} onBlur={() => setPeek(null)} onClick={() => onPick(a.id)}>
+            <span className={`avail-ring ${a.id}`} /><span className="show-as-label">{a.label}</span>
+          </button>
+        ))}
+      </div>
+      <div className="show-as-note"><span className={peek && peek !== me.availability ? 'peek' : ''}>{shown.label}</span> · {till ?? shown.hint}</div>
+      {me.availability !== 'available' && (
+        <div className="avail-for" role="group" aria-label="How long">
+          {statusDurations().map((d) => <button key={d.label} className="when-chip" onClick={() => onFor(d.until)}>{d.label}</button>)}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** How long a status lasts: till lunch, till the office closes, the rest of today, or until changed. */
 function statusDurations(now = new Date()): Array<{ label: string; until: number | null }> {
   const out: Array<{ label: string; until: number | null }> = [];
@@ -407,7 +440,7 @@ function Shell({ state, session }: { state: AppState; session: Session }) {
   const [palette, setPalette] = useState(false);
   const [shortcuts, setShortcuts] = useState(false);
   const [searchInit, setSearchInit] = useState<SearchInit>({});
-  const openSearch = (init: SearchInit) => { setSearchInit(init); setSheet('search'); setPalette(false); };
+  const openSearch = (init: SearchInit) => { setSearchInit(init); setSheet('search'); setPalette(false); firstWeekDid('search'); };
   const [menu, setMenu] = useState(false);
   const meBtn = useRef<HTMLButtonElement>(null);
   const meMenu = useRef<HTMLDivElement>(null);
@@ -601,6 +634,37 @@ function Shell({ state, session }: { state: AppState; session: Session }) {
     window.dex.notify(tr('A device was added to your account'), tr(`${host} is now signed in as you. Not you? Remove it in Preferences → Your devices.`), 'dexconnect://settings');
   }), []);
 
+  // what was shared (Explorer's Send to, another office tool) before this window was signed in
+  useEffect(() => {
+    void window.dex.takeShare?.(true).then((u) => { const r = u ? parseShare(u) : null; if (r) setShare(r); }).catch(() => {});
+    return () => { void window.dex.takeShare?.(false).catch(() => {}); };
+  }, []);
+
+  // a reply typed in a message notification, or Mark read there (docs/NOTIFICATION-REPLY.md)
+  useEffect(() => {
+    const offs = [window.dex.onNotifyReply?.(replyFromNotification), window.dex.onNotifyRead?.((r) => markReadUpTo(r.convId, r.messageId))];
+    return () => { for (const off of offs) off?.(); };
+  }, []);
+
+  // Windows focus on → No interruptions, "Focus on this PC"; off → what you had (docs/WINDOWS-FOCUS.md)
+  useEffect(() => {
+    if (!window.dex.onWindowsFocus) return;
+    const key = `dex.windowsFocus.${session.hub.id}.${session.me.id}`;
+    const step = (on: boolean | null) => {
+      const me = usersRef.current.find((u) => u.id === session.me.id);
+      if (on === null || !me) return;
+      let held: Held | null = null;
+      try { held = JSON.parse(localStorage.getItem(key) ?? 'null') as Held | null; } catch { /* nothing held */ }
+      const r = followFocus(on, me, held);
+      const keep = () => { if (r.held) localStorage.setItem(key, JSON.stringify(r.held)); else localStorage.removeItem(key); };
+      if (!r.update) { keep(); return; }
+      // what is held changes only once the hub has the new status
+      void window.dex.request('me.update', r.update).then(keep, () => {});
+    };
+    void window.dex.windowsFocus?.().then(step).catch(() => {});
+    return window.dex.onWindowsFocus(step);
+  }, [session.hub.id, session.me.id]);
+
   // links from other apps and notifications (through the main process), and the app's own (phones)
   useEffect(() => {
     const route = (url: string) => {
@@ -625,6 +689,7 @@ function Shell({ state, session }: { state: AppState; session: Session }) {
       else if (target === 'help') { setSheet(null); openHelp(m[2] === 'desk' ? { view: 'desk' } : { view: 'me' }); }
       else if (target === 'nib') { setSheet(null); openNib(m[2] === 'wrap' ? { v: 'wrap' } : m[2] === 'leave' ? { v: 'leave' } : { v: 'home' }); }
       else if (target === 'pulse') { setLens('pulse'); setSheet(null); }
+      else if (target === 'search') openSearch({});
       else if (target === 'floor') { setLens('directory'); setSheet(null); if (m[2]) requestFloor(m[2]); }
       else if (target === 'notices') { setLens('notices'); setSheet(null); if (m[2]) openNotice(m[2]); }
       // a notification about someone waiting: the indicator's list opens (Admit and Decline are there)
@@ -669,8 +734,8 @@ function Shell({ state, session }: { state: AppState; session: Session }) {
   const users = useMemo(() => new Map(session.users.map((u) => [u.id, u] as const)), [session.users]);
   const commands = useMemo(() => [
     ...[...conversations.values()].filter((c) => c.joined).map((c) => ({
-      id: `conv-${c.id}`, label: convTitle(c, users, session.me.id), icon: (c.kind === 'space' ? 'grid' : 'direct') as IconName,
-      hint: c.kind === 'space' ? 'Space' : 'Direct', run: () => openConversation(c.id, c.kind),
+      id: `conv-${c.id}`, label: convTitle(c, users, session.me.id), icon: kindIcon(c) as IconName,
+      hint: kindLabel(c) ?? 'Direct', run: () => openConversation(c.id, c.kind),
     })),
     { id: 'new-space', label: 'Create a Space', icon: 'plus' as IconName, run: () => setLens('spaces') },
     { id: 'search', label: 'Search messages and files', icon: 'search' as IconName, hint: keyText(keyFor('search')) || 'Search', run: () => openSearch({}) },
@@ -716,50 +781,50 @@ function Shell({ state, session }: { state: AppState; session: Session }) {
               {isAdmin && pendingCount > 0 && <span className="badge me-badge">{pendingCount}</span>}
             </button>
             {menu && (
-              <div ref={meMenu} className="menu" role="menu" aria-label="You" onKeyDown={menuKeys}>
+              <div ref={meMenu} className="menu me-menu" role="menu" aria-label="You" onKeyDown={menuKeys}>
                 <div className="menu-head">
                   <Avatar user={session.me} presence={live ? (session.me.availability === 'invisible' ? 'off' : presenceFor(session.me.id)) : 'off'} />
-                  <div style={{ minWidth: 0 }}>
+                  <div style={{ minWidth: 0, flex: 1 }}>
                     <div style={{ fontWeight: 600 }}>{session.me.displayName}</div>
                     <div className="faint" style={{ fontSize: 12 }}>{session.me.statusText ?? session.me.title ?? session.me.account}</div>
                   </div>
+                  <span className="me-head-avail mono" aria-hidden="true">
+                    <span className={`avail-ring ${session.me.availability}`} />{AVAILABILITY.find((a) => a.id === session.me.availability)?.label.toUpperCase()}
+                  </span>
                 </div>
-                {session.me.role !== 'guest' && session.me.role !== 'bot' && live && <><div className="menu-sep" /><DayMenu onClose={() => setMenu(false)} /><div className="menu-sep" /></>}
-                <div className="menu-label label">Show me as</div>
-                {AVAILABILITY.map((a) => (
-                  <button key={a.id} role="menuitemradio" aria-checked={session.me.availability === a.id} className="avail" disabled={!live} onClick={() => { setMenu(a.id !== 'available'); setAvailability(a.id); }}>
-                    <span className={`avail-ring ${a.id}`} />
-                    <span className="sb-main"><span>{a.label}</span><span className="sb-preview">{session.me.availability === a.id && session.me.availabilityUntil ? `Till ${formatTime(session.me.availabilityUntil)}` : a.hint}</span></span>
-                  </button>
-                ))}
-                {session.me.availability !== 'available' && (
-                  <div className="avail-for" role="group" aria-label="How long">
-                    {statusDurations().map((d) => (
-                      <button key={d.label} className="when-chip" onClick={() => { setMenu(false); setAvailability(session.me.availability, d.until); }}>{d.label}</button>
-                    ))}
+                {/* two columns side by side: your day on the left, how you show on the right */}
+                <div className={`me-cols${session.me.role !== 'guest' && session.me.role !== 'bot' && live ? '' : ' solo'}`}>
+                  {session.me.role !== 'guest' && session.me.role !== 'bot' && live && <div className="me-col"><DayMenu onClose={() => setMenu(false)} /></div>}
+                  <div className="me-col">
+                    <ShowMeAs live={live} me={session.me} onPick={(id) => { setMenu(id !== 'available'); setAvailability(id); }}
+                      onFor={(until) => { setMenu(false); setAvailability(session.me.availability, until); }} />
+                    <button role="menuitem" className="me-away" disabled={!live} onClick={() => { setMenu(false); setOoo(true); }}><Icon name="calendar" size={16} />{session.me.ooo ? `Away until ${new Date(session.me.ooo.until).toLocaleDateString([], { day: 'numeric', month: 'short' })}` : 'Away from the office…'}</button>
                   </div>
-                )}
-                <button role="menuitem" disabled={!live} onClick={() => { setMenu(false); setOoo(true); }}><Icon name="calendar" size={16} />{session.me.ooo ? `Away from the office until ${new Date(session.me.ooo.until).toLocaleDateString([], { day: 'numeric', month: 'short' })}` : 'Away from the office…'}</button>
+                </div>
                 <div className="menu-sep" />
-                {session.me.role !== 'guest' && session.me.role !== 'bot' && <HelpMenuItems onDone={() => { setMenu(false); setSheet(null); }} />}
-                <button role="menuitem" onClick={() => { setSheet('preferences'); setMenu(false); }}><Icon name="settings" size={16} />Preferences{keyFor('prefs') && <span className="kbd">{keyHint(keyFor('prefs'))}</span>}</button>
-                <button role="menuitem" onClick={() => { setShortcuts(true); setMenu(false); }}><Icon name="info" size={16} />Keyboard shortcuts<span className="kbd">Ctrl /</span></button>
-                {isAdmin && (
-                  <button role="menuitem" onClick={() => { setSheet('control'); setMenu(false); }}>
-                    <Icon name="shield" size={16} />Control room{pendingCount > 0 && <span className="badge">{pendingCount}</span>}
-                  </button>
-                )}
-                <button role="menuitem" onClick={() => { void window.dex.checkForUpdates(); setSheet('preferences'); setMenu(false); }}><Icon name="refresh" size={16} />Check for updates</button>
+                {session.me.role !== 'guest' && session.me.role !== 'bot' && <div className="me-help"><HelpMenuItems onDone={() => { setMenu(false); setSheet(null); }} /></div>}
+                {/* the everyday doors as one ruled strip of tiles, not four full-width rows */}
+                <div className="me-doors" role="group" aria-label="Open">
+                  <button role="menuitem" title={keyFor('prefs') ? `Preferences (${keyHint(keyFor('prefs'))})` : 'Preferences'} onClick={() => { setSheet('preferences'); setMenu(false); }}><Icon name="settings" size={17} /><span>Preferences</span></button>
+                  <button role="menuitem" title="Keyboard shortcuts (Ctrl /)" onClick={() => { setShortcuts(true); setMenu(false); }}><Icon name="info" size={17} /><span>Shortcuts</span></button>
+                  {isAdmin && (
+                    <button role="menuitem" title="Control room" onClick={() => { setSheet('control'); setMenu(false); }}>
+                      <Icon name="shield" size={17} /><span>Control room</span>{pendingCount > 0 && <span className="badge">{pendingCount}</span>}
+                    </button>
+                  )}
+                  <button role="menuitem" title="Check for updates" onClick={() => { void window.dex.checkForUpdates(); setSheet('preferences'); setMenu(false); }}><Icon name="refresh" size={17} /><span>Updates</span></button>
+                </div>
                 {window.dex.addOffice && (
-                  <>
-                    <div className="menu-sep" />
+                  <div className="me-offices">
                     <div className="menu-label label">Offices</div>
-                    <button role="menuitemradio" aria-checked className="office-now"><Icon name="server" size={16} />{session.hub.name}<span className="kbd">Here</span></button>
-                    {(state.offices ?? []).map((o) => (
-                      <button key={o.id} role="menuitemradio" aria-checked={false} onClick={() => { setMenu(false); void window.dex.switchOffice!(o.id).then(() => location.reload()); }}><Icon name="server" size={16} />{o.name}</button>
-                    ))}
-                    <button role="menuitem" onClick={() => { setMenu(false); void window.dex.addOffice!(); }}><Icon name="plus" size={16} />Join another office…</button>
-                  </>
+                    <div className="me-office-row">
+                      <button role="menuitemradio" aria-checked className="office-now"><Icon name="server" size={15} />{session.hub.name}<span className="kbd">Here</span></button>
+                      {(state.offices ?? []).map((o) => (
+                        <button key={o.id} role="menuitemradio" aria-checked={false} onClick={() => { setMenu(false); void window.dex.switchOffice!(o.id).then(() => location.reload()); }}><Icon name="server" size={15} />{o.name}</button>
+                      ))}
+                      <button role="menuitem" className="me-office-add" onClick={() => { setMenu(false); void window.dex.addOffice!(); }}><Icon name="plus" size={15} />Join another…</button>
+                    </div>
+                  </div>
                 )}
               </div>
             )}
@@ -788,7 +853,7 @@ function Shell({ state, session }: { state: AppState; session: Session }) {
 
       {sheet && (
         <div className="sheet-scrim" onMouseDown={(e) => { if (e.target === e.currentTarget) setSheet(null); }}>
-          <SheetFrame wide={sheet === 'control'} label={sheet === 'control' ? 'Control room' : sheet === 'search' ? 'Search' : 'Preferences'}>
+          <SheetFrame wide={sheet === 'control'} className={sheet === 'preferences' ? 'prefs-sheet' : undefined} label={sheet === 'control' ? 'Control room' : sheet === 'search' ? 'Search' : 'Preferences'}>
             <button className="sheet-close" onClick={() => setSheet(null)} aria-label="Close" title="Close (Esc)"><Icon name="x" size={18} /></button>
             <div className="sheet-body">
               {sheet === 'preferences' && <SettingsView state={state} session={session} />}
@@ -839,6 +904,7 @@ function Shell({ state, session }: { state: AppState; session: Session }) {
       <ReminderCards users={users} meId={session.me.id} jump={jump} />
       <MeetingCards users={users} meId={session.me.id} />
       <KnockCards />
+      {session.me.role === 'guest' && <GuestWelcome session={session} spaces={[...conversations.values()].filter((c) => c.kind === 'space' && !c.everyone && c.joined)} />}
       {share && <ShareDialog req={share} session={session} onDone={(convId) => { setShare(null); if (convId) { const c = conversations.get(convId); if (c) openConversation(c.id, c.kind); } }} />}
       <RequiredUpdate state={state} />
     </div>
@@ -846,10 +912,10 @@ function Shell({ state, session }: { state: AppState; session: Session }) {
 }
 
 /** A control sheet from the right: it takes the keyboard while open and gives it back when it closes. */
-function SheetFrame({ wide, label, children }: { wide: boolean; label: string; children: React.ReactNode }) {
+function SheetFrame({ wide, className, label, children }: { wide: boolean; className?: string; label: string; children: React.ReactNode }) {
   const ref = useRef<HTMLElement>(null);
   useDialogFocus(ref, false);
-  return <aside ref={ref} tabIndex={-1} onKeyDown={trapTab} className={`sheet${wide ? ' wide' : ''}`} role="dialog" aria-modal="true" aria-label={label}>{children}</aside>;
+  return <aside ref={ref} tabIndex={-1} onKeyDown={trapTab} className={`sheet${wide ? ' wide' : ''}${className ? ` ${className}` : ''}`} role="dialog" aria-modal="true" aria-label={label}>{children}</aside>;
 }
 
 function OutOfOffice({ session, onClose }: { session: Session; onClose: () => void }) {

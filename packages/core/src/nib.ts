@@ -143,7 +143,30 @@ export interface NibItem {
   coverFor: string | null;
   createdAt: number;
   updatedAt: number;
+  /** Where it stands in Dexterity One's daily log (Connect feature I2; docs/ONE-DAYLOG.md); absent when never sent. */
+  one?: NibOneState | null;
 }
+/**
+ * waiting: the hub will send it (One away, or a few seconds' stagger); sent: in One's daily log under a One job;
+ * unassigned: in One with no job (the project did not match a One job number), for the person to fix in One;
+ * changed: someone changed it in One afterwards, so One's version stays; refused: One did not take the day (see the hub's log).
+ */
+export type NibOneState = 'waiting' | 'sent' | 'unassigned' | 'changed' | 'refused';
+/** A line of the person's daily log in Dexterity One. */
+export interface NibOneEntry { id: number; job: string | null; task: string | null; description: string | null; planned: number | null; actual: number | null; fromConnect: boolean }
+/** The person's link to One's daily log. linked: the hub is connected to One; on: the person has not turned it off. */
+export interface NibOneLink { linked: boolean; on: boolean }
+export interface OneAdminView {
+  url: string | null;
+  fingerprint: string | null;
+  configured: boolean;
+  /** Day sheets waiting to go (One away, or due in a few seconds). */
+  waiting: number;
+  /** Days One refused or that keep failing, newest first. */
+  failing: Array<{ userId: string; date: string; tries: number; error: string }>;
+  lastTest: OneTestResult | null;
+}
+export interface OneTestResult { ok: boolean; error: string | null; at: number }
 export type NibDayState = 'open' | 'sent' | 'nothing' | 'leave';
 export interface NibAsk { at: number; level: 1 | 2 | 3; kind: 'start' | 'wrap' | 'yesterday' }
 export interface NibDay {
@@ -214,6 +237,8 @@ export interface NibMe {
   welcome: NibWelcome | null;
   /** The last workday's sheet was never sent. */
   yesterday: { date: string; items: number } | null;
+  /** The link to Dexterity One's daily log (absent from older hubs). */
+  one?: NibOneLink;
 }
 export interface NibWelcome {
   leave: NibLeave;
@@ -225,7 +250,7 @@ export interface NibWelcome {
 // ---------------------------------------------------------------- the parser
 export type NibIntent = 'got' | 'done' | 'progress' | 'blocked' | 'leave' | 'nothing' | 'remind' | 'where' | 'who' | 'meeting' | 'brief' | 'help' | 'wrap' | 'sheets' | 'unknown';
 export const NIB_WORK_INTENTS: NibIntent[] = ['got', 'done', 'progress', 'blocked'];
-export interface NibPerson { id: string; name: string; giver?: boolean }
+export interface NibPerson { id: string; name: string; giver?: boolean; /** How minutes and the register write them when it is more than the name: a guest with their position (meet-position.ts). */ label?: string }
 export interface NibParseContext {
   people: NibPerson[];
   projects?: NibProject[];
@@ -1056,9 +1081,32 @@ export function qtyText(q: NibQty | null): string {
   return `${n(q.total ?? q.done ?? 0)}${unit}`;
 }
 
+// ---------------------------------------------------------------- the first week (docs/NIB.md §7)
+/** One thing Nib's first week offers, each a habit that makes Connect quicker than the old messenger. */
+export type FirstWeekStep = 'path' | 'reminder' | 'got' | 'search' | 'room' | 'popout';
+/** The order they are offered in; the sixth fills a gap when someone already did one of the first five. */
+export const FIRST_WEEK_STEPS: FirstWeekStep[] = ['path', 'reminder', 'got', 'search', 'room', 'popout'];
+/** Cards a person gets at most: one a working day. */
+export const FIRST_WEEK_DAYS = 5;
+export const isFirstWeekStep = (v: unknown): v is FirstWeekStep => typeof v === 'string' && (FIRST_WEEK_STEPS as string[]).includes(v);
+/** `offered`: steps earlier cards offered (a step is offered once, done or not). */
+export interface FirstWeekState { posted: number; lastDate: string | null; done: FirstWeekStep[]; offered: FirstWeekStep[]; skipped: boolean }
+/**
+ * Today's first-week card, or null when none is due: skipped, all five sent, or one sent today.
+ * The card offers the first step neither done nor offered before (`got` only while the office keeps
+ * day sheets); when nothing is left it is the closing card (day 5, no step) whatever day it is.
+ */
+export function firstWeekNext(s: FirstWeekState, today: string, daySheets: boolean): { day: number; step: FirstWeekStep | null; last: boolean } | null {
+  if (s.skipped || s.posted >= FIRST_WEEK_DAYS || s.lastDate === today) return null;
+  const left = FIRST_WEEK_STEPS.filter((x) => !s.done.includes(x) && !s.offered.includes(x) && (x !== 'got' || daySheets));
+  if (!left.length) return { day: FIRST_WEEK_DAYS, step: null, last: true };
+  const day = s.posted + 1;
+  return { day, step: left[0], last: day === FIRST_WEEK_DAYS };
+}
+
 // ---------------------------------------------------------------- ops and events
 export interface NibCardRef { kind: NibCardKind; ref: string }
-export type NibCardKind = 'lead' | 'register' | 'followup' | 'week' | 'ask' | 'leave' | 'cover' | 'welcome' | 'joiner' | 'hello' | 'reply' | 'leaveSpace' | 'holidays' | 'holidaysDone' | 'knock';
+export type NibCardKind = 'lead' | 'register' | 'followup' | 'week' | 'ask' | 'leave' | 'cover' | 'welcome' | 'joiner' | 'hello' | 'reply' | 'leaveSpace' | 'holidays' | 'holidaysDone' | 'knock' | 'firstweek' | 'waiting';
 export interface NibItemInput {
   id?: string;
   giverId?: string | null;
@@ -1105,11 +1153,25 @@ export type NibCard =
   /** A holiday circular Nib read (docs/HOLIDAYS.md), and the summary once it is registered. */
   | { kind: 'holidays' | 'holidaysDone'; view: HolidayReadView }
   /** Someone waiting in the lobby of a meeting you host (null: the hub no longer knows this knock, e.g. after a restart). */
-  | { kind: 'knock'; knock: KnockView | null };
+  | { kind: 'knock'; knock: KnockView | null }
+  /** One day of the first week: what it offers (null on a closing card with nothing left) and what is done so far. */
+  | { kind: 'firstweek'; day: number; step: FirstWeekStep | null; last: boolean; done: FirstWeekStep[]; skipped: boolean }
+  /** A Direct question still unanswered: offered to its asker to track under Waiting (docs/WAITING.md). */
+  | { kind: 'waiting'; ask: { messageId: string; convId: string; askedId: string; tracked: boolean } | null };
 export interface NibSheetView { userId: string; date: string; day: NibDay | null; items: NibItem[]; access: SheetAccess }
 
 export interface NibOps extends HolidayOps {
   'nib.me': { req: void; res: NibMe };
+  /** Today's lines already in One's daily log (not sent from this day sheet): the wrap-up shows them as already logged. */
+  'nib.one.today': { req: void; res: { linked: boolean; on: boolean; entries: NibOneEntry[]; error: string | null } };
+  /** Turn the link to One's daily log off (or back on) for yourself. */
+  'nib.one.link': { req: { on: boolean }; res: NibMe };
+  'admin.one.get': { req: void; res: OneAdminView };
+  /** Paste the settings One made (Settings ▸ Integrations ▸ Dexterity Connect ▸ Day sheets from Connect), or clear them. */
+  'admin.one.set': { req: { settings?: string; clear?: boolean }; res: OneAdminView };
+  'admin.one.test': { req: void; res: OneTestResult };
+  /** Send what is waiting now. */
+  'admin.one.send': { req: void; res: OneAdminView };
   /** The start card: who gave you work today (and optional first items). */
   'nib.start': { req: { givers: string[]; items?: NibItemInput[]; yesterday?: 'send' | 'skip' }; res: NibMe };
   'nib.item.save': { req: NibItemInput & { date?: string }; res: NibMe };
@@ -1128,13 +1190,20 @@ export interface NibOps extends HolidayOps {
   /** Take an item of the person you cover onto your own sheet. */
   'nib.cover.take': { req: { leaveId: string; itemId: string }; res: NibMe };
   'nib.welcome.seen': { req: void; res: NibMe };
+  /** The app saw the person do a first-week step only it can see (the Search screen, a pop-out window), or they pressed Done it. */
+  'nib.firstweek.did': { req: { step: FirstWeekStep }; res: { ok: true } };
+  /** Skip the rest of the first week. */
+  'nib.firstweek.skip': { req: void; res: { ok: true } };
   'admin.nib.get': { req: void; res: NibConfig };
   'admin.nib.set': { req: Partial<NibConfig>; res: NibConfig };
   /** Post today's register to the administrator now, to check it. */
   'admin.nib.preview': { req: void; res: { ok: true } };
+  /** The first week for everyone already in the office: start it, stop it, or ask how many weeks are running (a count, never names). */
+  'admin.nib.firstweek': { req: { start?: boolean; stop?: boolean }; res: { running: number } };
 }
 export interface NibEvents {
   'nib.me': NibMe;
+  'admin.one': OneAdminView;
   /** Cards about this date may have changed (lead cards fill in as sheets arrive). */
   'nib.changed': { date: string; kinds: NibCardKind[] };
 }

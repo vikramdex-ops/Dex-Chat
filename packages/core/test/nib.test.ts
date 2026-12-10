@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   addDays, buildLeadCard, buildRegister, buildWeek, checkNibConfig, effectiveWrapAt, findPerson, nudgePlan, nudgePolicy, nudgeTimes, parseWork,
   progressOf, projectsFromText, qtyText, sheetAccess, unitOf, unitTotals, visibleItems, whenFromWords, NIB_DEFAULTS,
+  FIRST_WEEK_DAYS, firstWeekNext, isFirstWeekStep,
 } from '../src/nib.ts';
 import type { NibDay, NibItem, NudgeInput, RegisterPerson } from '../src/nib.ts';
 
@@ -513,4 +514,24 @@ test('the week: people by day and each job by day', () => {
   assert.equal(w.people[0].cells.length, 5);
   assert.equal(w.projects[0].perDay.length, 5);
   assert.equal(addDays('2026-11-30', 1), '2026-12-01');
+});
+
+test('the first week: the first step neither done nor offered, one card a day, then a closing card', () => {
+  const s = { posted: 0, lastDate: null, done: [], offered: [], skipped: false } as Parameters<typeof firstWeekNext>[0];
+  assert.deepEqual(firstWeekNext(s, '2026-12-07', true), { day: 1, step: 'path', last: false });
+  // one a day
+  assert.equal(firstWeekNext({ ...s, posted: 1, lastDate: '2026-12-07', offered: ['path'] }, '2026-12-07', true), null);
+  // done before it was offered, or offered already: passed over
+  assert.equal(firstWeekNext({ ...s, posted: 1, lastDate: '2026-12-07', offered: ['path'], done: ['reminder'] }, '2026-12-08', true)?.step, 'got');
+  // no day sheets in this office: no /got card
+  assert.equal(firstWeekNext({ ...s, done: ['path', 'reminder'] }, '2026-12-07', false)?.step, 'search');
+  // the fifth card is the last; the sixth step fills a gap
+  assert.deepEqual(firstWeekNext({ ...s, posted: 4, offered: ['path', 'got', 'search', 'room'], done: ['reminder'] }, '2026-12-11', true), { day: 5, step: 'popout', last: true });
+  // nothing left: the closing card at once, whatever day it is
+  assert.deepEqual(firstWeekNext({ ...s, posted: 2, offered: ['path', 'reminder'], done: ['got', 'search', 'room', 'popout'] }, '2026-12-09', true), { day: FIRST_WEEK_DAYS, step: null, last: true });
+  // finished or skipped: nothing
+  assert.equal(firstWeekNext({ ...s, posted: 5 }, '2026-12-14', true), null);
+  assert.equal(firstWeekNext({ ...s, skipped: true }, '2026-12-07', true), null);
+  assert.ok(isFirstWeekStep('room'));
+  assert.ok(!isFirstWeekStep('drop table'));
 });

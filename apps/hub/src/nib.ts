@@ -6,15 +6,18 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { ulid } from '@dex/core';
 import { isSealed } from '@dex/core/e2e';
+import { findPaths } from '@dex/core/sharepaths';
 import type { Conversation, Department, KnockView, Message, PublicUser } from '@dex/core';
 import {
+  FIRST_WEEK_DAYS, firstWeekNext, isFirstWeekStep,
   NIB_ACCOUNT, NIB_DEFAULTS, NIB_NAME, NIB_WORK_INTENTS, addDays, buildLeadCard, buildRegister, buildWeek, checkNibConfig, effectiveWrapAt,
   liteItem, minutesOf, nudgePlan, nudgePolicy, parseWork, qtyText, sheetAccess, visibleItems, weekdayOf,
 } from '@dex/core/nib';
 import type {
-  LeadCardView, NibAsk, NibCard, NibCardKind, NibConfig, NibDay, NibDayState, NibItem, NibItemInput, NibLeave, NibLeaveInput, NibLeaveKind,
-  NibLeavePlan, NibMe, NibNudgeView, NibParse, NibQty, NibRegister, NibSheetView, NibSource, NibStatus, NibWeek, NibWelcome,
+  FirstWeekStep, LeadCardView, NibAsk, NibCard, NibCardKind, NibConfig, NibDay, NibDayState, NibItem, NibItemInput, NibLeave, NibLeaveInput, NibLeaveKind,
+  NibLeavePlan, NibMe, NibNudgeView, NibOneEntry, NibOneState, NibParse, NibQty, NibRegister, NibSheetView, NibSource, NibStatus, NibWeek, NibWelcome,
 } from '@dex/core/nib';
+import type { OneLine, OneLink, OneResult } from './onelink.ts';
 import type { Messaging, MsgRow } from './messaging.ts';
 import type { Store } from './store.ts';
 import type { Desk } from './desk.ts';
@@ -59,13 +62,29 @@ CREATE TABLE IF NOT EXISTS nib_acks (date TEXT NOT NULL, giver_id TEXT NOT NULL,
 CREATE TABLE IF NOT EXISTS nib_prefs (user_id TEXT PRIMARY KEY, wrap_at TEXT, welcome_seen TEXT, pinned INTEGER NOT NULL DEFAULT 0, hello INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS nib_replies (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, text TEXT NOT NULL, parse TEXT NOT NULL, item_id TEXT, created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS nib_sheets (user_id TEXT PRIMARY KEY, digest INTEGER NOT NULL DEFAULT 0, last_digest TEXT);
+CREATE TABLE IF NOT EXISTS nib_firstweek (
+  user_id TEXT PRIMARY KEY, started_at INTEGER NOT NULL, posted INTEGER NOT NULL DEFAULT 0, last_date TEXT,
+  steps TEXT NOT NULL DEFAULT '[]', done TEXT NOT NULL DEFAULT '[]', skipped INTEGER NOT NULL DEFAULT 0
+);
 `;
 
 interface ItemRow {
   id: string; user_id: string; date: string; giver_id: string | null; giver_name: string | null; project: string | null; activity: string;
   unit: string | null; qty_done: number | null; qty_total: number | null; note: string | null; status: NibStatus; due: string | null;
   source: NibSource; carried: number; message_id: string | null; cover_for: string | null; created_at: number; updated_at: number;
+  one_state?: NibOneState | null; one_entry_id?: number | null;
 }
+interface FirstWeekRow { user_id: string; started_at: number; posted: number; last_date: string | null; steps: string; done: string; skipped: number }
+/** The plain line under each first-week card (what a notification or an older app shows). */
+const FIRST_WEEK_LINE: Record<FirstWeekStep | 'end', string> = {
+  path: 'paste or drop a drawing’s path into a conversation; everyone opens it with their own drive letter.',
+  reminder: 'put a reminder on a message, so it comes back when you need it.',
+  got: 'tell me work in plain words with /got, and your day sheet fills itself.',
+  search: 'find any message again with the Search screen (Ctrl+Shift+F).',
+  room: 'start a Room or Show screen from any conversation; no meeting needed.',
+  popout: 'open a conversation in a window of its own.',
+  end: 'that’s your first week. Ctrl+/ shows every shortcut.',
+};
 interface DayRow { user_id: string; date: string; givers: string; started: number; state: NibDayState; sent_at: number | null; changed_at: number | null; note: string | null; blockers: string | null; asks: string; snooze_until: number | null; snooze_free: number }
 interface LeaveRow {
   id: string; user_id: string; kind: NibLeaveKind; from_date: string; to_date: string; half: 'am' | 'pm' | null; cover_id: string | null; note: string | null;
@@ -82,13 +101,14 @@ const KINDS: NibLeaveKind[] = ['annual', 'sick', 'comp', 'half'];
 const SOURCES: NibSource[] = ['start', 'words', 'offer', 'slash', 'wrap', 'carried', 'cover', 'flow', 'meeting'];
 const MAX_ITEMS_A_DAY = 60;
 /** Operations that change the person's own day (their apps are sent nib.me after each). */
-const SHEET_OPS = new Set(['nib.start', 'nib.item.save', 'nib.item.delete', 'nib.wrap', 'nib.day', 'nib.leave.cancel', 'nib.cover.take', 'nib.welcome.seen']);
+const SHEET_OPS = new Set(['nib.start', 'nib.item.save', 'nib.item.delete', 'nib.wrap', 'nib.day', 'nib.leave.cancel', 'nib.cover.take', 'nib.welcome.seen', 'nib.one.link']);
 const DAY_MS = 86400_000;
 
 const toItem = (r: ItemRow): NibItem => ({
   id: r.id, userId: r.user_id, date: r.date, giverId: r.giver_id, giverName: r.giver_name, project: r.project, activity: r.activity,
   qty: r.unit !== null || r.qty_done !== null || r.qty_total !== null ? { done: r.qty_done, total: r.qty_total, unit: r.unit } : null,
   note: r.note, status: r.status, due: r.due, source: r.source, carried: !!r.carried, messageId: r.message_id, coverFor: r.cover_for, createdAt: r.created_at, updatedAt: r.updated_at,
+  ...(r.one_state ? { one: r.one_state } : {}),
 });
 const toLeave = (r: LeaveRow): NibLeave => ({
   id: r.id, userId: r.user_id, kind: r.kind, from: r.from_date, to: r.to_date, half: r.half, coverId: r.cover_id, note: r.note, handover: r.handover,
@@ -127,6 +147,8 @@ export interface NibDeps {
   log: (level: 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) => void;
   /** Dexterity Sheets' read API (sheets.ts): people ask Nib about their own Sheets items. */
   sheets?: SheetsLink;
+  /** Dexterity One's daily log (onelink.ts): sent days go there too (Connect feature I2). */
+  one?: OneLink;
 }
 
 /** How long after the morning time Nib keeps trying a Sheets server that did not answer. */
@@ -149,6 +171,11 @@ export class Nib {
     this.d = d;
     this.db = d.db;
     this.db.exec(SCHEMA);
+    // Dexterity One's daily log (I2): where each item stands there, and a person's own switch
+    const has = (t: string, c: string) => (this.db.prepare(`PRAGMA table_info(${t})`).all() as Array<{ name: string }>).some((x) => x.name === c);
+    if (!has('nib_items', 'one_state')) this.db.exec('ALTER TABLE nib_items ADD COLUMN one_state TEXT');
+    if (!has('nib_items', 'one_entry_id')) this.db.exec('ALTER TABLE nib_items ADD COLUMN one_entry_id INTEGER');
+    if (!has('nib_prefs', 'one_off')) this.db.exec('ALTER TABLE nib_prefs ADD COLUMN one_off INTEGER NOT NULL DEFAULT 0');
     // Nib's identity is made the first time anyone uses Nib (an office that never opens the app has none)
     this.nibId = d.store.userByAccount(NIB_ACCOUNT)?.id ?? null;
     d.messaging.viewExtras.push((r) => this.view(r));
@@ -309,6 +336,9 @@ export class Nib {
    * day sheets are on: Nib is how the office's own news reaches a person.
    */
   postKnock(uid: string, ref: string, body: string): boolean { return !!this.post(uid, 'knock', ref, body); }
+  /** Waiting on (waiting.ts): the offer to track a question; its card is drawn from this hook, for the asker only. */
+  waitingCard: ((me: PublicUser, ref: string) => Extract<NibCard, { kind: 'waiting' }>['ask']) | null = null;
+  postWaiting(uid: string, ref: string, body: string): boolean { return !!this.post(uid, 'waiting', ref, body); }
   /** Cards of a kind changed for these people (their apps fetch them again). */
   touch(uids: string[], kind: NibCardKind): void { this.changed(this.today(), [kind], uids); }
 
@@ -392,6 +422,7 @@ export class Nib {
       wrapAt: this.wrapFor(u.id, pref?.wrap_at ?? null), ownWrapAt: pref?.wrap_at ?? null, digestAt: cfg.digestAt,
       givers: cfg.givers.filter((g) => g.userId !== u.id), projects: cfg.projects, usual: usual.filter((g) => g !== u.id), recentProjects, seen,
       leave: upcoming ? toLeave(upcoming) : null, welcome: this.welcomeFor(u.id, date, pref?.welcome_seen ?? null), yesterday,
+      ...(this.d.one?.configured() ? { one: { linked: true, on: !this.oneOff(u.id) } } : {}),
     };
   }
   private wrapFor(uid: string, own: string | null): string {
@@ -532,7 +563,58 @@ export class Nib {
     }
     this.changed(date, ['lead'], givers);
     this.changed(date, ['ask'], [me.id]);
-    void day;
+    // and to Dexterity One's daily log, a few seconds later (I2); the leads have it already whatever One does
+    if (day.state === 'sent' && this.d.one?.configured() && !this.oneOff(me.id)) {
+      this.d.one.queue(me.id, date, this.now());
+      this.db.prepare(`UPDATE nib_items SET one_state = 'waiting' WHERE user_id = ? AND date = ?`).run(me.id, date);
+    }
+  }
+
+  // ------------------------------------------------------------ Dexterity One's daily log (I2; docs/ONE-DAYLOG.md)
+  private oneOff(uid: string): boolean {
+    return !!(this.db.prepare('SELECT one_off FROM nib_prefs WHERE user_id = ?').get(uid) as { one_off: number } | undefined)?.one_off;
+  }
+  /** A sent day as One's daily log takes it; null when nothing goes (link off, no email, leave, not sent). */
+  oneSheet(uid: string, date: string): { email: string; lines: OneLine[] } | null {
+    const u = this.member(uid);
+    const email = u?.profile.email?.trim();
+    const day = this.dayRow(uid, date);
+    if (!u || !email || this.oneOff(uid) || day?.state !== 'sent') return null;
+    return {
+      email,
+      lines: this.items(uid, date).map((x) => ({
+        ref: `nib:${x.id}`, job: x.project, task: x.activity,
+        description: [x.qty ? qtyText(x.qty) : '', x.status === 'done' ? '' : x.status === 'blocked' ? 'blocked' : 'going on',
+          x.giverId ? `from ${this.member(x.giverId)?.displayName ?? ''}`.trim() : x.giverName ? `from ${x.giverName}` : '', x.note ?? ''].filter((t) => t && t !== 'from').join(' · ') || null,
+        planned: x.qty && x.qty.unit !== '%' ? x.qty.total : null, actual: x.qty && x.qty.unit !== '%' ? x.qty.done : null,
+      })),
+    };
+  }
+  /** One's answer for a sent day: each item's chip. null: One refused the day. */
+  oneSaved(uid: string, date: string, results: OneResult[] | null): void {
+    if (!results) this.db.prepare(`UPDATE nib_items SET one_state = 'refused' WHERE user_id = ? AND date = ? AND one_state = 'waiting'`).run(uid, date);
+    else {
+      const set = this.db.prepare('UPDATE nib_items SET one_state = ?, one_entry_id = ? WHERE id = ? AND user_id = ?');
+      for (const r of results) {
+        if (!r.ref.startsWith('nib:')) continue;
+        set.run(r.status === 'changed' ? 'changed' : r.unassigned ? 'unassigned' : 'sent', r.id || null, r.ref.slice(4), uid);
+      }
+    }
+    this.pushMe([uid]);
+  }
+  /** `nib.one.today`: what is already in One for today that this day sheet did not send (the wrap-up shows it). */
+  async oneToday(me: PublicUser): Promise<{ linked: boolean; on: boolean; entries: NibOneEntry[]; error: string | null }> {
+    const one = this.d.one;
+    const linked = !!one?.configured();
+    const on = !this.oneOff(me.id);
+    const email = me.profile.email?.trim();
+    if (!one || !linked || !on) return { linked, on, entries: [], error: null };
+    if (!email) return { linked, on, entries: [], error: 'Your email is not in the Directory, so Dexterity One cannot find you. Ask an administrator to add it.' };
+    try {
+      return { linked, on, entries: (await one.read(email, this.today())).filter((e) => !e.fromConnect), error: null };
+    } catch (err) {
+      return { linked, on, entries: [], error: (err as Error).message };
+    }
   }
 
   // ------------------------------------------------------------ operations
@@ -550,6 +632,13 @@ export class Nib {
     const now = this.now();
     switch (op) {
       case 'nib.me': this.welcomeMember(me); return this.me(me);
+      case 'nib.one.link': {
+        if (typeof d.on !== 'boolean') throw new NibError('Say on or off.');
+        this.db.prepare('INSERT INTO nib_prefs (user_id, one_off) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET one_off = excluded.one_off').run(me.id, d.on ? 0 : 1);
+        if (!d.on) this.db.prepare(`UPDATE nib_items SET one_state = NULL WHERE user_id = ? AND one_state = 'waiting'`).run(me.id);
+        this.d.audit(me.id, 'nib.one.link', me.id, { on: d.on });
+        return this.me(me);
+      }
 
       case 'nib.start': {
         const date = this.today();
@@ -703,6 +792,16 @@ export class Nib {
         return this.me(me);
       }
 
+      case 'nib.firstweek.did': {
+        if (!isFirstWeekStep(d.step)) throw new NibError('That is not a step of the first week.');
+        if (this.firstWeekMark(me.id, d.step)) this.touch([me.id], 'firstweek');
+        return { ok: true };
+      }
+      case 'nib.firstweek.skip': {
+        if (this.db.prepare('UPDATE nib_firstweek SET skipped = 1 WHERE user_id = ? AND skipped = 0').run(me.id).changes) this.touch([me.id], 'firstweek');
+        return { ok: true };
+      }
+
       case 'nib.welcome.seen': {
         const w = this.welcomeFor(me.id, this.today(), null);
         if (w) this.db.prepare('INSERT INTO nib_prefs (user_id, welcome_seen) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET welcome_seen = excluded.welcome_seen').run(me.id, w.leave.id);
@@ -792,9 +891,20 @@ export class Nib {
         if (ref !== me.id) throw denied();
         return kind === 'joiner' ? { kind, userId: me.id, meet: this.peopleToMeet(me) } : { kind, userId: me.id };
       }
+      case 'firstweek': {
+        const r = this.firstWeekRow(me.id);
+        if (!r || !this.posted('firstweek', ref, me.id)) throw denied();
+        const day = Number(ref);
+        const step = parse<Array<FirstWeekStep | null>>(r.steps, [])[day - 1] ?? null;
+        return { kind: 'firstweek', day, step, last: day >= FIRST_WEEK_DAYS, done: this.firstWeekDone(me.id, r), skipped: !!r.skipped };
+      }
       case 'holidays': case 'holidaysDone': {
         if (!this.d.days) throw denied();
         return { kind, view: this.d.days.view(me, ref) };
+      }
+      case 'waiting': {
+        if (!this.posted('waiting', ref, me.id)) throw denied();
+        return { kind: 'waiting', ask: this.waitingCard?.(me, ref) ?? null };
       }
       case 'knock': {
         if (!this.posted('knock', ref, me.id)) throw denied();
@@ -1036,6 +1146,17 @@ export class Nib {
     }
   }
 
+  /** A tool's notice that Nib wrote, rewritten (several notices grouped into one card). */
+  toolEdit(messageId: string, text: string): boolean {
+    try {
+      this.d.messaging.handle('msg.edit', this.bot(), { messageId, body: text.slice(0, 4000) });
+      return true;
+    } catch (err) {
+      this.d.log('warn', 'nib tool notice not regrouped', { error: (err as Error).message });
+      return false;
+    }
+  }
+
   /** `nib.sheets.ask`: the app's Nib box asked; the answer goes in the conversation with Nib too. */
   async sheetsAnswer(me: PublicUser, text: string): Promise<{ convId: string | null; messageId: string | null; text: string }> {
     if (me.role === 'bot' || me.role === 'guest') throw new NibError('Nib answers members of the office.');
@@ -1127,10 +1248,70 @@ export class Nib {
     if (pref?.hello) return;
     this.db.prepare('INSERT INTO nib_prefs (user_id, hello) VALUES (?, 1) ON CONFLICT(user_id) DO UPDATE SET hello = 1').run(u.id);
     const fresh = this.now() - u.createdAt < 14 * DAY_MS;
+    // a new joiner gets the first week too; people already here get it when an administrator starts it
+    if (fresh) this.firstWeekStart(u.id);
     const id = this.post(u.id, fresh ? 'joiner' : 'hello', u.id, fresh ? `Welcome to the office, ${u.displayName.split(' ')[0]}. I'm Nib.` : `I'm Nib. I keep day sheets, leave notes and the odd reminder.`);
     // people who were here before Nib are not shown an unread message for an introduction
     const conv = this.convs.get(u.id);
     if (id && conv && !fresh) { this.db.prepare('UPDATE conv_members SET last_read_id = ? WHERE conv_id = ? AND user_id = ?').run(id, conv, u.id); this.d.messaging.pushConvTo(conv); }
+  }
+
+  // ------------------------------------------------------------ the first week (docs/NIB.md §7)
+  private firstWeekRow(uid: string): FirstWeekRow | undefined {
+    return this.db.prepare('SELECT * FROM nib_firstweek WHERE user_id = ?').get(uid) as unknown as FirstWeekRow | undefined;
+  }
+  /** Start someone's first week; once only (a finished or skipped week is never started again). */
+  private firstWeekStart(uid: string): boolean {
+    return Number(this.db.prepare('INSERT OR IGNORE INTO nib_firstweek (user_id, started_at) VALUES (?, ?)').run(uid, this.now()).changes) > 0;
+  }
+  /** Record a step as done; true when it was new. */
+  private firstWeekMark(uid: string, step: FirstWeekStep): boolean {
+    const r = this.firstWeekRow(uid);
+    if (!r) return false;
+    const done = parse<FirstWeekStep[]>(r.done, []);
+    if (done.includes(step)) return false;
+    this.db.prepare('UPDATE nib_firstweek SET done = ? WHERE user_id = ?').run(JSON.stringify([...done, step]), uid);
+    return true;
+  }
+  /**
+   * What the person has done: what was recorded, and what the hub sees for itself (work told to Nib,
+   * a reminder made, a path in a message it can read). Each is looked for until found, then kept.
+   */
+  private firstWeekDone(uid: string, r: FirstWeekRow): FirstWeekStep[] {
+    const done = new Set(parse<unknown[]>(r.done, []).filter(isFirstWeekStep));
+    const before = done.size;
+    if (!done.has('got') && this.db.prepare('SELECT 1 FROM nib_items WHERE user_id = ? LIMIT 1').get(uid)) done.add('got');
+    if (!done.has('reminder') && this.db.prepare('SELECT 1 FROM reminders WHERE created_by = ? LIMIT 1').get(uid)) done.add('reminder');
+    if (!done.has('path')) {
+      const rows = this.db.prepare(`SELECT body FROM messages WHERE author_id = ? AND deleted = 0 AND instr(body, '\\') > 0 ORDER BY created_at DESC LIMIT 200`).all(uid) as Array<{ body: string }>;
+      if (rows.some((x) => !isSealed(x.body) && findPaths(x.body, { skipCode: true }).length > 0)) done.add('path');
+    }
+    if (done.size !== before) this.db.prepare('UPDATE nib_firstweek SET done = ? WHERE user_id = ?').run(JSON.stringify([...done]), uid);
+    return [...done];
+  }
+  /**
+   * Once a minute: a Room someone is in counts as done (the one step only the hub sees happen), and
+   * each person whose week is running gets today's card on a working day after the morning prompt,
+   * while they are online and free (never in a Room, a meeting, on Do not disturb or Heads-down, or
+   * on leave). A card that cannot go today waits; it is not skipped.
+   */
+  private firstWeekTick(now: number, date: string, cfg: NibConfig): void {
+    const rows = this.db.prepare('SELECT * FROM nib_firstweek WHERE skipped = 0 AND posted < ?').all(FIRST_WEEK_DAYS) as unknown as FirstWeekRow[];
+    if (!rows.length) return;
+    const due = this.workday(date, cfg) && now >= this.at(date, cfg.startPromptAt);
+    for (const r of rows) {
+      const busy = this.d.busy(r.user_id);
+      if (busy === 'room') this.firstWeekMark(r.user_id, 'room');
+      if (!due || busy || r.last_date === date || !this.member(r.user_id) || !this.d.online(r.user_id) || this.leaveOn(r.user_id, date)) continue;
+      const row = this.firstWeekRow(r.user_id)!;
+      const steps = parse<Array<FirstWeekStep | null>>(row.steps, []);
+      const offered = steps.filter((x): x is FirstWeekStep => !!x);
+      const next = firstWeekNext({ posted: row.posted, lastDate: row.last_date, done: this.firstWeekDone(r.user_id, row), offered, skipped: !!row.skipped }, date, cfg.enabled);
+      if (!next) continue;
+      steps[next.day - 1] = next.step;
+      this.db.prepare('UPDATE nib_firstweek SET posted = ?, last_date = ?, steps = ? WHERE user_id = ?').run(next.day, date, JSON.stringify(steps), r.user_id);
+      this.post(r.user_id, 'firstweek', String(next.day), next.step ? `Your first week, ${next.day} of ${FIRST_WEEK_DAYS}: ${FIRST_WEEK_LINE[next.step]}` : `Your first week: ${FIRST_WEEK_LINE.end}`);
+    }
   }
 
   // ------------------------------------------------------------ the clock ticks
@@ -1146,6 +1327,7 @@ export class Nib {
     this.leaveTick(date);
     // asked for by each person, so it runs whether or not the office keeps day sheets
     this.sheetsTick(now, date, cfg);
+    this.firstWeekTick(now, date, cfg);
     if (!cfg.enabled) return;
     if (this.workday(date, cfg)) {
       this.askTick(now, date, cfg);
@@ -1295,6 +1477,16 @@ export class Nib {
       this.nudges.clear();
       this.pushMe(this.d.store.activeUsers().filter((u) => u.role !== 'bot' && u.role !== 'guest').map((u) => u.id));
       return cfg;
+    }
+    if (op === 'admin.nib.firstweek') {
+      let started = 0;
+      let stopped = 0;
+      if (d.start === true) for (const u of this.d.store.activeUsers()) if ((u.role === 'member' || u.role === 'admin' || u.role === 'owner') && this.firstWeekStart(u.id)) started++;
+      if (d.stop === true) stopped = Number(this.db.prepare('UPDATE nib_firstweek SET skipped = 1 WHERE skipped = 0 AND posted < ?').run(FIRST_WEEK_DAYS).changes);
+      if (started || stopped) this.d.audit(me.id, 'nib.firstweek', null, { started, stopped });
+      // a count only: who did what in their first week is theirs alone
+      const c = this.db.prepare('SELECT COUNT(*) AS n FROM nib_firstweek WHERE skipped = 0 AND posted < ?').get(FIRST_WEEK_DAYS) as { n: number };
+      return { running: Number(c.n) };
     }
     if (op === 'admin.nib.preview') {
       this.sendRegister(this.today(), this.now(), true, me.id);

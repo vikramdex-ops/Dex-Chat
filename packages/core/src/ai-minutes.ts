@@ -14,8 +14,12 @@ export const AI_MINUTES_SYSTEM = `You write the minutes of an engineering office
 Rules:
 - Use ONLY what the transcript says. Never invent people, numbers, dates, documents or facts.
 - Every item cites the number of the transcript line where it was said or settled ("line").
-- A decision is a proposal the meeting accepted ("approved"), turned down ("rejected"), or left open ("deferred"). Say who proposed it and who approved or turned it down, by the names in the transcript; use null when nobody did.
+- A decision is a proposal the meeting accepted ("approved"), turned down ("rejected"), or explicitly left for later ("deferred").
+- "proposed_by" is the person who first suggested it; "approved_by" is the person who then agreed to it or turned it down. They are usually two different people. Use the names in the transcript; use null when nobody did.
+- When a proposal is turned down, write the proposal itself as the decision with status "rejected" (for example "Outsource the testing", rejected), not its opposite as approved.
+- Cite the line where it was settled: the line that agrees to it or turns it down.
 - An action point is work someone was asked to do or offered to do; give its owner and its due date exactly as said, or null.
+- Work one person will do by a date ("Ravi will update the drawing by Friday") is an action point, never a decision. A decision is a choice the meeting made.
 - Leave out small talk, greetings and talk about the call itself.
 - Write in plain English, third person, past tense ("Ravi proposed…", "It was agreed…").`;
 
@@ -71,6 +75,11 @@ export function chunkLines(lines: AiLine[], maxChars = 18_000): AiLine[][] {
 }
 
 const APPROVE = /\b(?:agree[ds]?|approv\w*|decid\w*|go (?:ahead )?with|go ahead|fine|okay|ok|yes|yeah|sounds good|makes sense|let's|let us|we will|we'll|done|confirm\w*|settled|final\w*|accept\w*|sure|right|correct)\b/i;
+const OWN_RULING = /\b(?:not|no|never|stays?|keeps?|kept|remains?|instead|rather than|without|in[- ]house)\b/i;
+const PROPOSES = /\b(?:propos\w*|suggest\w*|recommend\w*|how about|what if|why don't we|should we|shall we|could we)\b/i;
+// one person given work with a date ("Ravi will update the layout drawing by Friday"): an action point, whatever the model called it
+const ASSIGNS = /^\W*(?:(?:and|so|then|okay|ok)\W+)?(?!(?:we|it|this|that|they|there)\b)([\p{L}][\p{L}.']*)\s+(?:will|shall|is going to|to)\s+\p{L}+.*\b(?:by|before|on)\s+((?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|tomorrow|today|tonight|next\s+\p{L}+|(?:the\s+)?end\s+of\s+(?:the\s+)?\p{L}+|\d{1,2}(?:st|nd|rd|th)?(?:\s+\p{L}+)?))/iu;
+const SETTLES = /\b(?:agree[ds]?|decid\w*|approv\w*|settled|go (?:ahead )?with)\b/i;
 const STRONG_NO = /^(?:no|nope)\b|\b(?:don't agree|do not agree|disagree|let's not|let us not|rather not|not now|i object)\b/i;
 const REJECT = /\b(?:no|not|don't|do not|won't|reject\w*|rather|instead|keep|disagree|against|let's not|not now|later|next week|hold)\b/i;
 
@@ -99,7 +108,8 @@ export function checkAiDraft(drafts: AiDraft[], ctx: CheckContext, meta: { model
     if (!name || /^(?:null|none|nobody|n\/a|unknown|team|everyone|all)$/i.test(name.trim())) return null;
     const p = findPerson(name, ctx.people);
     if (p) return p.name;
-    if (new RegExp(`\\b${name.trim().split(/\s+/)[0].replace(/[^\p{L}]/gu, '')}\\b`, 'iu').test(nearText(n, 3))) return name.trim();
+    const first = name.trim().split(/\s+/)[0].replace(/[^\p{L}]/gu, ''); // a name with no letters in it matches anything: nobody
+    if (first && new RegExp(`\\b${first}\\b`, 'iu').test(nearText(n, 3))) return name.trim();
     return null;
   };
   const accept = <T>(ok: boolean, v: T): T | null => { checked++; if (!ok) { dropped++; return null; } return v; };
@@ -123,6 +133,10 @@ export function checkAiDraft(drafts: AiDraft[], ctx: CheckContext, meta: { model
     let best: AiDraft['decisions'][number] | null = null, bestN = 0;
     for (const x of all) {
       if (l.n < x.line - 1 || l.n > x.line + 3) continue;
+      // the model wrote down the ruling itself ("it stays in house, not outsourced"), made in this very line or by this very person: that is no "no" to it
+      const who = findPerson(l.speaker, ctx.people)?.name ?? l.speaker;
+      const ruler = x.approved_by ? findPerson(x.approved_by, ctx.people)?.name ?? x.approved_by : null;
+      if (OWN_RULING.test(x.decision) && (x.line === l.n || ruler === who)) continue;
       const by = x.proposed_by ? findPerson(x.proposed_by, ctx.people)?.name ?? x.proposed_by : null;
       if (by && (findPerson(l.speaker, ctx.people)?.name ?? l.speaker) === by) continue;
       const n = subjectWords(x.decision).filter((w) => said.has(w)).length;
@@ -140,23 +154,31 @@ export function checkAiDraft(drafts: AiDraft[], ctx: CheckContext, meta: { model
       if (had) { had.points.push(...points); had.to = Math.max(had.to, ...at); continue; }
       topics.push({ title: t.title.trim(), from: Math.min(...at), to: Math.max(...at), speakers: [...new Set(points.map((p) => p.by))], points });
     }
+    const given: AiDraft['actions'] = [];
     for (const x of d.decisions ?? []) {
       const l = byN.get(x.line);
       if (!accept(!!l && supported(x.decision, x.line), true)) continue;
+      const work = ASSIGNS.exec(l!.text);
+      if (work && !SETTLES.test(l!.text)) { given.push({ task: x.decision, owner: /^i$/i.test(work[1]) ? l!.speaker : work[1], due: work[2], line: x.line }); continue; }
       const around = near(x.line, 4);
-      const proposed = person(x.proposed_by, x.line);
+      let proposed = person(x.proposed_by, x.line);
       const approved = person(x.approved_by, x.line);
+      // the model named one person as proposer and approver: if someone else put it forward there or just before, it was theirs
+      if (proposed && proposed === approved) {
+        const want = new Set(subjectWords(x.decision));
+        const first = ctx.lines.filter((a) => a.n <= x.line && a.n >= x.line - 3 && PROPOSES.test(a.text) && (findPerson(a.speaker, ctx.people)?.name ?? a.speaker) !== proposed && subjectWords(a.text).filter((w) => want.has(w)).length >= 2).pop();
+        if (first) proposed = findPerson(first.speaker, ctx.people)?.name ?? first.speaker;
+      }
       // "approved" needs someone agreeing nearby; "rejected" needs someone saying no
       let status = x.status;
       if (status === 'approved' && !around.some((a) => APPROVE.test(a.text))) status = 'deferred';
-      // someone said no to it: never shown as approved; a person decides
       // someone said no to it: never shown as approved; a person decides
       if (status === 'approved' && vetoed.has(x)) status = 'deferred';
       if (status === 'rejected' && !around.some((a) => REJECT.test(a.text))) status = 'deferred';
       if (decisions.some((y) => same(y.text, x.decision))) continue;
       decisions.push({ text: x.decision.trim(), at: l!.at, by: l!.speaker, status, proposedBy: proposed, approvedBy: status === 'deferred' ? null : approved });
     }
-    for (const a of d.actions ?? []) {
+    for (const a of [...(d.actions ?? []), ...given]) {
       const l = byN.get(a.line);
       if (!accept(!!l && supported(a.task, a.line), true)) continue;
       // a date only when it was said there
@@ -201,6 +223,8 @@ export interface AiStatus {
   models: Array<{ id: string; name: string; params: string; license: string; size: number }>;
   /** The embedding model (searching Office memory by meaning). */
   embed?: { ready: boolean; downloading: { received: number; total: number } | null };
+  /** The latest meeting it was asked to write: its state, when, how many lines, and why it failed. */
+  last?: { title: string; state: AiMinutesState; at: number; error: string | null; lines: number | null } | null;
 }
 export type AiMinutesState = 'queued' | 'running' | 'done' | 'failed' | 'off';
 
@@ -221,6 +245,8 @@ declare module './protocol.ts' {
   }
   interface Events {
     'admin.ai': AiStatus;
+    /** To the thread's people: the office model started on a meeting's minutes, finished them, or failed (the rules' stand). */
+    'meet.minutesState': { occurrenceId: string; title: string; state: 'running' | 'done' | 'failed'; error: string | null };
   }
 }
 
@@ -228,6 +254,8 @@ declare module './meet-threads.ts' {
   interface MeetRecap {
     /** Whether the minutes shown were written by the office model, are being written, or are the rules'. */
     aiState?: AiMinutesState;
+    /** Why the model's minutes failed (the rules' are shown). */
+    aiError?: string | null;
     /** The rule-written minutes, when the model's are shown. */
     minutesRules?: import('./minutes.ts').Minutes;
     decisionRecords?: import('./decisions.ts').DecisionRecord[];

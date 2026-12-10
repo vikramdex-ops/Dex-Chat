@@ -33,6 +33,7 @@
     "./eml": "./src/eml.ts",
     "./meet": "./src/meet.ts",
     "./meetlink": "./src/meetlink.ts",
+    "./meet-position": "./src/meet-position.ts",
     "./meet-csv": "./src/meet-csv.ts",
     "./assist": "./src/assist.ts",
     "./machine": "./src/machine.ts",
@@ -48,10 +49,12 @@
     "./zoho": "./src/zoho.ts",
     "./sheets": "./src/sheets.ts",
     "./share": "./src/share.ts",
+    "./spaceguests": "./src/spaceguests.ts",
     "./cfsetup": "./src/cfsetup.ts",
     "./holidays": "./src/holidays.ts",
     "./webpush": "./src/webpush.ts",
-    "./noble": "./src/noble.ts"
+    "./noble": "./src/noble.ts",
+    "./waiting": "./src/waiting.ts"
   },
   "dependencies": {
     "ws": "^8.18.3",

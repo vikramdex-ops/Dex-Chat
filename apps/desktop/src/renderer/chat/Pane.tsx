@@ -19,6 +19,7 @@ import {
 } from './store.ts';
 import type { AnyMessage, PendingMessage } from './store.ts';
 import { ConvTile, HushItems, convTitle } from './Switchboard.tsx';
+import { jobCode, kindLabel, meetingSort, spaceKind } from './spaceKind.ts';
 import { callState, hold, holdable, hubHas, joinRoom, setMinimized, startCall, startShare, useCall } from '../rooms/engine.ts';
 import { ScreenPicker } from '../rooms/RoomUi.tsx';
 import { FormBuilder, FormCard } from './forms.tsx';
@@ -44,12 +45,14 @@ import { Dialog } from '../ui.tsx';
 import { formatTime, timeOpts, useTimeFormat } from '../time.ts';
 import { KeepMenu, MsgFlags, PIN_FOR, StartSpaceDialog, StickerSheet, namedPeople, openWithQuote, pinEnd, runAction, useActions } from './wire.tsx';
 import { useMsgLayout } from './prefs.ts';
+import { InviteGuestDialog, canInviteGuest } from './SpaceGuests.tsx';
 import { LinkCards } from './linkcards.tsx';
 import { DecisionBuilder, DecisionCard } from './decisions.tsx';
 import { ActionDialog, ActionPreview, ApStrip, actionWords, logAction, ownerPool, ownerText, useActionDraft } from '../meet/actions.tsx';
 import { MeetCardView } from '../meet/threadcards.tsx';
 import { NibOffer } from '../nib/offer.tsx';
-import { nibBotId } from '../nib/store.ts';
+import { firstWeekDid, nibBotId } from '../nib/store.ts';
+import { clearWaiting, markWaiting, useIsWaiting } from '../desk/waiting.ts';
 // Nib's cards (a lead's transmittal, the register…) load with the first one on screen
 const NibMessageCard = lazy(() => import('../nib/cards.tsx'));
 import { ReactionInsightsPanel } from './insights.tsx';
@@ -77,6 +80,8 @@ const RUN_GAP = 5 * 60 * 1000;
  */
 const READING = new Map<string, { id: string; top: number }>();
 const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+/** A touch screen: the message box waits for a tap there, since focusing it on its own brings the on-screen keyboard up over the conversation. */
+const touchOnly = () => !!window.matchMedia?.('(hover: none) and (pointer: coarse)').matches;
 /** A time tick on the spine every ten minutes of activity. */
 const TICK = 10 * 60 * 1000;
 
@@ -345,6 +350,9 @@ export function Pane({ convId, users, meId, isAdmin, online, live, onBack, sessi
               )}
               {sheetNo && sheetNo.of > 1 && <span className="sheet-no mono">Sheet {sheetNo.n}/{sheetNo.of}</span>}
               {conv.muted && <span className="sheet-no mono hushed">Hushed</span>}
+              {!botHead && kindLabel(conv) && (
+                <span className="kind-chip">{kindLabel(conv)}{spaceKind(conv) === 'project' && <>{' · '}<span className="code" translate="no">{jobCode(conv)}</span></>}</span>
+              )}
               {!botHead && <span className="pane-sub" translate={conv.kind === 'space' && !conv.topic ? undefined : 'no'}>{subtitle}</span>}
             </p>
           </div>
@@ -363,7 +371,7 @@ export function Pane({ convId, users, meId, isAdmin, online, live, onBack, sessi
               <button role="menuitem" onClick={() => { setHeadMenu(false); window.dispatchEvent(new CustomEvent('dex-search', { detail: conv.id })); }}><Icon name="search" size={16} />Search this conversation</button>
               <button role="menuitem" onClick={() => { setHeadMenu(false); setDatePick(true); }}><Icon name="history" size={16} />Jump to a date…</button>
               <button role="menuitem" onClick={() => { setHeadMenu(false); window.dispatchEvent(new CustomEvent('dex-automations', { detail: conv.id })); }}><Icon name="repeat" size={16} />Automations…</button>
-              {window.dex.popOut && !location.hash.startsWith('#popout=') && <button role="menuitem" className="wide-only" onClick={() => { setHeadMenu(false); void window.dex.popOut!(conv.id, title); }}><Icon name="open" size={16} />Open in a new window</button>}
+              {window.dex.popOut && !location.hash.startsWith('#popout=') && <button role="menuitem" className="wide-only" onClick={() => { setHeadMenu(false); firstWeekDid('popout'); void window.dex.popOut!(conv.id, title); }}><Icon name="open" size={16} />Open in a new window</button>}
               {narrow && <>
                 <div className="menu-label label">Sheets</div>
                 {SHEETS.map((s) => <button key={s.kind} role="menuitem" onClick={() => { setHeadMenu(false); setSide(openSheet(s.kind)); }}><Icon name={s.icon} size={16} />{s.label}</button>)}
@@ -381,7 +389,8 @@ export function Pane({ convId, users, meId, isAdmin, online, live, onBack, sessi
                 setDatePick(false);
                 void window.dex.request('msg.at', { convId: conv.id, at: new Date(`${v}T00:00:00`).getTime() }).then((r) => {
                   if (r.messageId) window.dispatchEvent(new CustomEvent('dex-jump', { detail: { convId: conv.id, messageId: r.messageId, parentId: null } }));
-                }).catch(() => {});
+                  else toast('No messages from that date on.');
+                }).catch((e: Error) => toast(e.message, true));
               }}>
                 <input name="d" type="date" className="input" autoFocus max={new Date().toISOString().slice(0, 10)} aria-label="Date" />
                 <button className="btn primary sm">Go</button>
@@ -416,9 +425,9 @@ export function Pane({ convId, users, meId, isAdmin, online, live, onBack, sessi
             <b className="mono">{selected.size} picked</b>
             <button className="btn sm" disabled={!selected.size} onClick={() => setFwdMany(true)}><Icon name="forward" size={14} />Forward</button>
             <button className="btn sm" disabled={!selected.size} onClick={() => { void navigator.clipboard.writeText(picked().map((m) => `${users.get(m.authorId)?.displayName ?? ''} (${new Date(m.createdAt).toLocaleString()}):\n${m.body}`).join('\n\n')); toast('Copied'); }}><Icon name="copy" size={14} />Copy</button>
-            <button className="btn sm" disabled={!selected.size} onClick={() => void Promise.all(picked().filter((m) => !deskState().saved.has(m.id)).map((m) => toggleSaved(m as never).catch(() => null))).then(() => toast('Kept on your Desk'))}><Icon name="drawer" size={14} />Keep</button>
+            <button className="btn sm" disabled={!selected.size} onClick={() => void Promise.allSettled(picked().filter((m) => !deskState().saved.has(m.id)).map((m) => toggleSaved(m as never))).then((rs) => { const bad = rs.filter((r) => r.status === 'rejected'); if (bad.length) toast(`${rs.length - bad.length} of ${rs.length} kept: ${((bad[0] as PromiseRejectedResult).reason as Error).message}`, true); else toast('Kept on your Desk'); })}><Icon name="drawer" size={14} />Keep</button>
             {picked().length > 0 && picked().every((m) => m.authorId === meId || (isAdmin && conv.kind === 'space')) && (
-              <button className="btn sm danger" onClick={() => void confirmAction({ title: `Delete ${selected.size} messages for everyone?`, confirm: 'Delete', danger: true }).then((ok) => { if (ok) void Promise.all(picked().map((m) => window.dex.request('msg.delete', { messageId: m.id }).catch(() => null))).then(() => { toast('Deleted'); setSelected(null); }); })}><Icon name="trash" size={14} />Delete</button>
+              <button className="btn sm danger" onClick={() => void confirmAction({ title: `Delete ${selected.size} messages for everyone?`, confirm: 'Delete', danger: true }).then((ok) => { if (ok) void Promise.allSettled(picked().map((m) => window.dex.request('msg.delete', { messageId: m.id }))).then((rs) => { const bad = rs.filter((r) => r.status === 'rejected'); if (bad.length) toast(`${rs.length - bad.length} of ${rs.length} deleted: ${((bad[0] as PromiseRejectedResult).reason as Error).message}`, true); else toast('Deleted'); setSelected(null); }); })}><Icon name="trash" size={14} />Delete</button>
             )}
             <span style={{ flex: 1 }} />
             <button className="btn ghost sm" onClick={() => setSelected(null)}>Done</button>
@@ -936,6 +945,20 @@ const STEP = 60;
 /** A block's height before it was ever drawn: what the browser assumes for a run (chat.css). */
 const GUESS: Record<string, number> = { day: 44, tick: 20, notice: 30, run: 72 };
 
+/** Who can see a conversation, said for its kind (a group, a project group, a meeting's chat). */
+function beginningLine(c: Conversation): string[] {
+  if (c.kind !== 'space') return ['Only the people here can see these messages.'];
+  const reach = c.private ? 'A private group: only people who were added can see it.' : 'An open group: anyone in the office can find and join it.';
+  const kind = spaceKind(c);
+  if (kind === 'meeting') {
+    return [meetingSort(c) === 'backstage'
+      ? 'A webinar’s backstage: only its organiser and panelists can see it.'
+      : 'A meeting’s chat: what is written in the meeting, its recaps and action points are kept here. Only the people invited can see it.'];
+  }
+  if (kind === 'project') return [`A project group for ${jobCode(c)}: it is listed under Spaces and under Projects.`, ' ', reach];
+  return [reach];
+}
+
 /** The head of the conversation: a title block, "SHEET 1 · started 12 Mar 2025 by Vikram". */
 function Beginning({ ctx }: { ctx: Ctx }) {
   const c = ctx.conv;
@@ -947,7 +970,7 @@ function Beginning({ ctx }: { ctx: Ctx }) {
         <h3 translate="no">{convTitle(c, ctx.users, ctx.meId)}</h3>
         <div className="tl-start-line mono">Sheet 1 · started {fullDate(c.createdAt)} by {by}</div>
         {c.topic && <p className="muted" translate="no">{c.topic}</p>}
-        <p className="faint" style={{ fontSize: 12.5 }}>{c.kind === 'space' ? (c.private ? 'A private Space: only people who were added can see it.' : 'An open Space: anyone in the office can find and join it.') : 'Only the people here can see these messages.'}</p>
+        <p className="faint" style={{ fontSize: 12.5 }}>{beginningLine(c)}</p>
       </div>
     </div>
   );
@@ -1101,6 +1124,9 @@ function MessageItemView({ ctx, m, onTrack, activeTrack, inTrack }: ItemProps) {
   const mentioned = m.mentions.includes(ctx.meId) || (m.mentions.includes('all') && !mine);
   const guest = ctx.users.get(ctx.meId)?.role === 'guest';
   const named = namedPeople(m as Message, ctx.meId, ctx.users);
+  // my own message, waiting for an answer (docs/WAITING.md): only I see the mark
+  const waiting = useIsWaiting(m.id);
+  const canWait = mine && !m.id.startsWith('~') && !m.deleted && m.e2e !== 'locked' && !m.poll && !m.form;
   const author = ctx.users.get(m.authorId);
   // a group Direct with the people named, unless that is just the author (Take to Direct does that)
   const canTakeNamed = !pending && m.e2e !== 'locked' && named.length > 0 && !(named.length === 1 && named[0] === m.authorId && ctx.conv.kind === 'space');
@@ -1172,6 +1198,7 @@ function MessageItemView({ ctx, m, onTrack, activeTrack, inTrack }: ItemProps) {
             {m.plain && <PlainMark m={m as Message} users={ctx.users} />}
             {renderBody(m.body, ctx.users, ctx.meId, m.authorId)}
             {m.editedAt && <span className="edited"> (edited)</span>}
+            {waiting && <span className="waiting-mark" title="Waiting for an answer. Only you see this; it is on your Desk under Waiting on.">WAITING</span>}
             {m.via === 'direct' && <span className="via-direct" title="Passed straight between PCs while the hub was off">sent directly</span>}
             {m.e2e === 'unverified' && <span className="unverified" title="Encrypted, but this device could not confirm which device sent it"><Icon name="warning" size={12} /></span>}
           </div>
@@ -1289,9 +1316,12 @@ function MessageItemView({ ctx, m, onTrack, activeTrack, inTrack }: ItemProps) {
               )}
               <button role="menuitem" onClick={() => close(() => { void navigator.clipboard.writeText(`dexconnect://message/${m.convId}/${m.id}`); toast('Reference copied: paste it anywhere in Dexterity Connect'); })}><Icon name="open" size={16} />Copy reference</button>
               {m.body && !sticker && <button role="menuitem" onClick={() => close(() => { void navigator.clipboard.writeText(m.body); toast('Copied'); })}><Icon name="copy" size={16} />Copy text</button>}
-              {!inTrack && !m.parentId && <>
+              {((!inTrack && !m.parentId) || canWait) && <>
                 <div className="menu-label label">Later</div>
-                <button role="menuitem" onClick={() => close(() => void act(markUnreadFrom(m), 'Left unread from here'))}><Icon name="unread" size={16} />Come back to this</button>
+                {!inTrack && !m.parentId && <button role="menuitem" onClick={() => close(() => void act(markUnreadFrom(m), 'Left unread from here'))}><Icon name="unread" size={16} />Come back to this</button>}
+                {canWait && (waiting
+                  ? <button role="menuitem" onClick={() => close(() => void act(clearWaiting(m.id), 'No longer waiting'))}><Icon name="clock" size={16} />Stop waiting for an answer</button>
+                  : <button role="menuitem" onClick={() => close(() => void act(markWaiting(m as Message), 'On your Desk under Waiting on'))}><Icon name="clock" size={16} />Waiting for an answer</button>)}
               </>}
               {actions.length > 0 && m.e2e !== 'locked' && <>
                 <div className="menu-label label">Integrations</div>
@@ -1455,7 +1485,7 @@ function Dock({ convId, parentId, ctx, live, placeholder, direct = false }: { co
     const fresh = startUploads(files.slice(0, room), (k, patch) =>
       setAttachments((list) => (patch === null ? list.filter((a) => a.key !== k) : list.map((a) => (a.key === k ? { ...a, ...patch } : a)))), convId);
     setAttachments((list) => [...list, ...fresh]);
-    ref.current?.focus();
+    if (!touchOnly()) ref.current?.focus();
   };
   useEffect(() => {
     const onQuote = (e: Event) => {
@@ -1499,7 +1529,7 @@ function Dock({ convId, parentId, ctx, live, placeholder, direct = false }: { co
   const uploading = attachments.some((a) => !a.info && !a.error);
   const ready = attachments.filter((a) => a.info);
 
-  useEffect(() => { setText(chatState().drafts.get(key) ?? ''); setMention(null); setHash(null); picked.current = []; ref.current?.focus(); }, [key]);
+  useEffect(() => { setText(chatState().drafts.get(key) ?? ''); setMention(null); setHash(null); picked.current = []; if (!touchOnly()) ref.current?.focus(); }, [key]);
   // # suggestions: tags from the hub (as you type), and Spaces you are in or could join
   const hashOn = hash !== null;
   useEffect(() => { if (hashOn) void openSpaces().then(setOpenList); }, [hashOn]);
@@ -1752,7 +1782,7 @@ function Dock({ convId, parentId, ctx, live, placeholder, direct = false }: { co
               </> : <>
                 <ConvTile c={c.conv} users={ctx.users} meId={ctx.meId} />
                 <span className="hash-name" translate="no">{c.conv.name}</span>
-                <span className="faint mono hash-meta">{c.joined ? 'Space' : 'Open Space · not in it'}</span>
+                <span className="faint mono hash-meta">{kindLabel(c.conv) ?? 'Space'}{!c.joined && ' · '}{!c.joined && 'not in it'}</span>
               </>}
             </li>
           ))}
@@ -1963,6 +1993,10 @@ function MembersPanel({ ctx, onClose }: { ctx: Ctx; onClose: () => void }) {
   const candidates = [...ctx.users.values()].filter((u) => !c.members.includes(u.id) && u.role !== 'bot');
   const canModerate = ctx.isAdmin || c.createdBy === ctx.meId || c.moderators.includes(ctx.meId);
   const [spaceName, setSpaceName] = useState<string | null>(null);
+  const policy = usePolicy();
+  const meUser = ctx.users.get(ctx.meId);
+  const [inviting, setInviting] = useState(false);
+  const canInvite = canInviteGuest(c, meUser, policy.spaceGuestInvites === true);
   return (
     <aside className="side-panel" aria-label="People">
       <header className="side-head"><span className="label">People · {members.length}</span><button className="icon-btn" onClick={onClose} aria-label="Close"><Icon name="x" size={16} /></button></header>
@@ -1973,8 +2007,14 @@ function MembersPanel({ ctx, onClose }: { ctx: Ctx; onClose: () => void }) {
               setAdding(false);
               if (ids.length) void window.dex.request('conv.addMembers', { convId: c.id, userIds: ids }).then(() => toast('Added')).catch((e: Error) => toast(e.message, true));
             }} />
-          ) : <button className="btn" style={{ marginBottom: 12 }} onClick={() => setAdding(true)}><Icon name="plus" size={15} />Add people</button>
+          ) : (
+            <div className="row-actions" style={{ marginBottom: 12, justifyContent: 'flex-start' }}>
+              <button className="btn" onClick={() => setAdding(true)}><Icon name="plus" size={15} />Add people</button>
+              {canInvite && <button className="btn ghost" title="A client or consultant, to this Space only" onClick={() => setInviting(true)}><Icon name="globe" size={15} />Invite a guest</button>}
+            </div>
+          )
         )}
+        {inviting && meUser && <InviteGuestDialog c={c} me={meUser} onClose={() => setInviting(false)} />}
         {members.sort((a, b) => Number(ctx.online.has(b.id)) - Number(ctx.online.has(a.id))).map((u) => (
           <div key={u.id} className="member-row">
             <Avatar user={u} presence={presenceFor(u.id)} size="sm" />
