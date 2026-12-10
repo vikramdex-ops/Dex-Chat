@@ -132,7 +132,14 @@ export interface Settings {
   sendTo?: boolean;
   /** Windows: show No interruptions while Windows Focus assist / Do not disturb is on (docs/WINDOWS-FOCUS.md). Unset means off. */
   followWindowsFocus?: boolean;
+  /** Minutes after which one reminder sums up Direct messages and mentions still unread while away; 0 is off. Unset means 5. */
+  remindAfter?: 0 | 5 | 15 | 30;
+  /** "While you were away" on coming back to the app. Unset means on. */
+  awayList?: boolean;
 }
+
+/** How the taskbar and tray show what needs you (drawn by the window, which has a canvas). */
+export interface BadgeLook { overlay?: string; tooltip?: string; label?: string }
 
 export type MessageSound = 'chime' | 'tick' | 'drop' | 'none';
 export const SETTINGS_EXTRA_DEFAULTS = { sound: 'chime', notifyFor: 'all', showPreviews: true, density: 'comfortable', textSize: 100, timeFormat: 'system', quietFrom: null, quietTo: null } as const;
@@ -278,13 +285,25 @@ export interface DexBridge {
   request<K extends OpName>(op: K, data?: Ops[K]['req']): Promise<Ops[K]['res']>;
   setSettings(patch: Partial<Settings>): Promise<Settings>;
   /** A system notification; for a message, `msg` lets it be answered and marked read from the notification (Windows). */
-  notify(title: string, body: string, link?: string, msg?: { convId: string; messageId: string; parentId: string | null; reply: boolean }): void;
+  /**
+   * A message notification is one per conversation (a newer one replaces it in the Action Center);
+   * `imageId` is a single picture the notification may show. `tag` names a notification that
+   * belongs to no conversation, so notifyClear(tag) can take it back.
+   */
+  notify(title: string, body: string, link?: string, msg?: { convId: string; messageId: string; parentId: string | null; reply: boolean; imageId?: string }, tag?: string): void;
+  /** The conversation was read (or a tagged notification is done with): it leaves the Action Center (Windows). */
+  notifyClear?(convId: string): void;
+  /** Flash the taskbar button until the window is in front (a Direct message, mention or file while away). */
+  flash?(): void;
   /** A reply typed in a message notification (docs/NOTIFICATION-REPLY.md). */
   onNotifyReply?(cb: (r: { convId: string; messageId: string; parentId: string | null; text: string }) => void): () => void;
   /** Mark read pressed on a message notification. */
   onNotifyRead?(cb: (r: { convId: string; messageId: string }) => void): () => void;
-  /** Unread attention count for the taskbar / dock badge. */
-  setBadge?(count: number): void;
+  /**
+   * Unread attention count for the taskbar / dock badge; on Windows with the overlay (the count
+   * drawn, PNG data URL) and the tray's tooltip.
+   */
+  setBadge?(count: number, look?: BadgeLook): void;
   /** Files (desktop only; absent on phones for now). */
   /** With `convId`, a file for an end-to-end encrypted Direct conversation is encrypted on this device before it leaves. */
   uploadFile?(uploadId: string, src: { path?: string; data?: ArrayBuffer; name: string; mime?: string; convId?: string }): Promise<import('@dex/core').FileInfo>;
