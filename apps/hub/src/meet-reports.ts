@@ -3,7 +3,7 @@
 // breakouts; and the office's meeting totals by week for the Control room. Attendance is written
 // as people come and go, so a report survives the hub restarting mid-meeting.
 import type { DatabaseSync } from 'node:sqlite';
-import { GUEST_POSITION_MAX, isWebGuest } from '@dex/core';
+import { GUEST_LINE_MAX, isWebGuest } from '@dex/core';
 import type { MeetingKind, MeetingReport, MeetingReportPerson, MeetingUsage, PublicUser, RecordingInfo, RoomInfo, WebinarReport } from '@dex/core';
 import type { Meeting } from './meetings.ts';
 
@@ -118,7 +118,7 @@ export class MeetReports implements RoomTracker {
   joined(roomId: string, userId: string, deviceId: string, name: string, position: string | null = null, now = Date.now()): void {
     if (this.db.prepare('SELECT 1 FROM meeting_attendance WHERE room_id = ? AND device_id = ? AND left_at IS NULL').get(roomId, deviceId)) return;
     this.db.prepare('INSERT INTO meeting_attendance (room_id, user_id, device_id, name, guest, joined_at, position) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .run(roomId, userId, deviceId, name.slice(0, 80), isWebGuest(userId) ? 1 : 0, now, isWebGuest(userId) && position ? position.slice(0, GUEST_POSITION_MAX) : null);
+      .run(roomId, userId, deviceId, name.slice(0, 80), isWebGuest(userId) ? 1 : 0, now, isWebGuest(userId) && position ? position.slice(0, GUEST_LINE_MAX) : null);
     const here = (this.db.prepare('SELECT COUNT(DISTINCT user_id) AS n FROM meeting_attendance WHERE room_id = ? AND left_at IS NULL').get(roomId) as { n: number }).n;
     this.db.prepare('UPDATE meeting_sessions SET peak = MAX(peak, ?) WHERE room_id = ?').run(here, roomId);
   }

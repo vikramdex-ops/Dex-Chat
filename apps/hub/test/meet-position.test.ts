@@ -72,6 +72,11 @@ test('a call started in a Direct chat: its https link, and a colleague with no a
   }
   assert.equal(hub.meetGuests.summary().waiting, 0);
 
+  // the company is checked the same way
+  for (const bad of [7, 'c'.repeat(61), 'Acme (India)']) {
+    asha.send({ t: 'join', name: 'Asha Rao', passcode: page.passcode, company: bad });
+    assert.match((await asha.wait('error')).message, /company/i, JSON.stringify(bad));
+  }
   // a good one: the lobby (a browser guest always waits), named with the position
   const knocked = nextEvent<KnockView>(priya, 'meet.knocked');
   const seen = nextEvent<RoomInfo>(priya, 'room.updated', (r) => (r.lobby ?? []).length === 1);

@@ -5,7 +5,7 @@
 // A guest has no office account: no Directory, no conversations, no presence, and the names of
 // the people in the meeting are all they learn about the office. Guests always wait in the lobby.
 import crypto from 'node:crypto';
-import { GUEST_FILE_CHUNK, GUEST_FILE_MAX, GUEST_NAME_MAX, MEETING_ID_RE, WEB_GUEST_DEVICE_PREFIX, WEB_GUEST_PREFIX, cleanPosition, controlEndText, formatMeetingId, isWebGuest, isWebGuestDevice, positionProblem, presenterRefusal, ulid } from '@dex/core';
+import { GUEST_FILE_CHUNK, GUEST_FILE_MAX, GUEST_NAME_MAX, MEETING_ID_RE, WEB_GUEST_DEVICE_PREFIX, WEB_GUEST_PREFIX, cleanPosition, companyProblem, guestLine, controlEndText, formatMeetingId, isWebGuest, isWebGuestDevice, positionProblem, presenterRefusal, ulid } from '@dex/core';
 import type { ControlEndReason, GuestDown, GuestRoomView, IceServer, PublicUser, RoomChatLine, RoomInfo, RoomVisitor, WebinarDown } from '@dex/core';
 import { decodeInputBatch } from '@dex/core/assist';
 import type { Meeting, Meetings } from './meetings.ts';
@@ -29,7 +29,7 @@ interface Session {
   kind: 'meeting' | 'webinar';
   state: 'new' | 'waiting' | 'in';
   name: string;
-  /** The position they typed beside their name ("Piping Lead"), checked but never verified; '' for none. */
+  /** The position and company they typed beside their name, as one line ("Piping Lead, Acme Engineering"), checked but never verified; '' for none. */
   position: string;
   userId: string;
   deviceId: string;
@@ -188,8 +188,12 @@ export class MeetGuests {
     const position = pass ? '' : cleanPosition(f.position);
     const badPosition = f.position != null && typeof f.position !== 'string' ? 'A position is text.' : positionProblem(position);
     if (badPosition) { this.host.send(s.gid, { t: 'error', message: badPosition }); return; }
+    // the company too; the two are kept as one line ("Piping Lead, Acme Engineering")
+    const company = pass ? '' : cleanPosition(f.company);
+    const badCompany = f.company != null && typeof f.company !== 'string' ? 'A company name is text.' : companyProblem(company);
+    if (badCompany) { this.host.send(s.gid, { t: 'error', message: badCompany }); return; }
     s.name = name;
-    s.position = position;
+    s.position = guestLine(position, company);
     if (pass) this.host.webinars?.().speakerJoined(m.id, s.userId, pass);
     const live = this.host.rooms.live(m.id);
     if (live?.mode === 'relay') {
