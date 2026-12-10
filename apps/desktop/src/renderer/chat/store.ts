@@ -9,6 +9,7 @@ import { toShareable } from './sharepaths.ts';
 import { isQuestion } from '@dex/core/waiting';
 import type { Conversation, FileInfo, Message, PublicUser } from '@dex/core';
 import { plainPreview } from './format.tsx';
+import { notifyTitle, summarize } from './message-summary.ts';
 import { observeMessages, startLocalSearch } from '../localsearch/service.ts';
 
 export interface PendingMessage extends Message {
@@ -406,11 +407,10 @@ function notifyIncoming(m: Message): void {
   if (directory().find((u) => u.id === state.meId)?.availability === 'dnd') return; // no interruptions
   const users = new Map(directory().map((u) => [u.id, u] as const));
   const who = users.get(m.authorId)?.displayName ?? 'Someone';
-  // "@ you in P-12 Piping · Vikram", "Side-track in P-12 Piping · Vikram", "P-12 Piping · Vikram"
-  const where = c?.kind === 'space' ? c.name ?? 'a Space' : c && c.members.length > 2 ? 'a group' : '';
-  const title = mentioned ? `@ you${where ? ` in ${where}` : ''} · ${who}`
-    : m.parentId ? `Side-track${where ? ` in ${where}` : ''} · ${who}`
-      : where ? `${where} · ${who}` : who;
+  // "parthiban.M", "parthiban.M in P-12 Piping", "parthiban.M mentioned you in P-12 Piping"
+  const title = notifyTitle({ who, where: c?.kind === 'space' ? c.name ?? 'a Space' : '', group: !!c && c.kind !== 'space' && c.members.length > 2, mentioned, sideTrack: !!m.parentId });
+  // the words for every kind of message (a file, a voice note, a Nib card…): never a blank notification
+  const summary = summarize(m, { preview: (t) => plainPreview(t, users), nameOf: (id) => users.get(id)?.displayName ?? 'Someone' });
   const personal = mentioned || c?.kind === 'direct' || (!!m.parentId && state.timelines.get(tlKey(m.convId))?.messages.some((p) => p.id === m.parentId && p.authorId === state.meId));
-  alertUser(personal ? 'personal' : 'message', title, plainPreview(m.body, users).slice(0, 200), `dexconnect://conversation/${m.convId}`, { convId: m.convId, messageId: m.id, parentId: m.parentId ?? null });
+  alertUser(personal ? 'personal' : 'message', title, summary.body.slice(0, 300), `dexconnect://conversation/${m.convId}`, { convId: m.convId, messageId: m.id, parentId: m.parentId ?? null });
 }
