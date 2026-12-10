@@ -14,7 +14,10 @@
 :is(.lightbox, .pdfv-inline).pdfv .btn.ghost:hover { background: var(--subtle); color: var(--text); }
 .pdfv-title { display: grid; gap: 2px; min-width: 0; flex: 1 1 160px; padding-left: 10px; border-left: 2px solid var(--accent); }
 .pdfv-title .sb-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pdfv-meta { font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+/* the words give way (ellipsis) before the label after them: "No text to search" / "Searchable text" is never cut off */
+.pdfv-meta { display: flex; align-items: center; min-width: 0; font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--text-3); white-space: nowrap; overflow: hidden; font-variant-numeric: tabular-nums; }
+.pdfv-meta-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pdfv-meta .pdfv-kind { flex: none; }
 .pdfv-tools { display: flex; align-items: center; min-width: 0; }
 .pdfv-group { display: flex; align-items: center; gap: 2px; padding: 0 6px; border-left: 1px solid var(--stroke); }
 .pdfv-group:first-child { border-left: 0; }

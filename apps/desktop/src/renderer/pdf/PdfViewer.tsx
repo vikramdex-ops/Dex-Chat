@@ -483,7 +483,7 @@ export default function PdfViewer({ name, size, load, onDownload, onOpenExternal
       <header className="pdfv-head">
         <span className="pdfv-title">
           <span className="sb-name" translate="no" title={name}>{name}</span>
-          <span className="pdfv-meta mono">{meta.map((m, k) => <span key={k}>{k ? ' · ' : ''}<span translate={k === 1 && status.kind === 'ready' ? undefined : 'no'}>{m}</span></span>)}
+          <span className="pdfv-meta mono"><span className="pdfv-meta-text">{meta.map((m, k) => <span key={k}>{k ? ' · ' : ''}<span translate={k === 1 && status.kind === 'ready' ? undefined : 'no'}>{m}</span></span>)}</span>
             {ready && textKind !== 'checking' && textKind !== 'unknown' && (noText
               ? <span className="pdfv-kind scan" title="Its pages hold no text: it is a scan, or a drawing whose text was turned into lines. It can be read, but not searched or copied from here."><Glyph name="scan" size={11} /><span>No text to search</span></span>
               : <button className="pdfv-kind" title="Find in this PDF (Ctrl+F)" onClick={openFind}><Icon name="search" size={11} /><span>{textKind === 'all' ? 'Searchable text' : `Searchable text on ${scan!.withText} of ${scan!.read} pages`}</span></button>)}
