@@ -10,6 +10,8 @@ import { startOffice, launch, sleep, OUT } from './harness.mts';
 const [oneUrl, oneToken] = (process.env.DEX_E2E_ONE ?? '').split('|');
 if (!oneUrl || !oneToken) { console.log('NIBONE E2E SKIPPED: DEX_E2E_ONE is not set, nothing was tested.'); process.exit(0); }
 const snap = (page: any, name: string) => page.screenshot({ path: path.join(OUT, `nibone-${name}.png`) });
+// open Nib's tray on its home view: late in the day it opens on a prompt (who gave you work, the wrap-up) instead
+const openTray = async (page: any) => { await page.locator('.nib-btn').click(); await page.locator('.nib-tray').waitFor(); await sleep(400); const back = page.getByRole('button', { name: 'Back to Nib' }); if (await back.count()) await back.click(); };
 const day = (n: number) => { const d = new Date(); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const { hub, owner } = await startOffice('nibone');
 const apps: any[] = [];
@@ -28,7 +30,7 @@ try {
   for (const pg of [P, R]) { await pg.reload(); await pg.locator('.frame').waitFor(); }
 
   // 1. Priya's tray: One's ask for the late arrival, her tasks and the running timer
-  await P.locator('.nib-btn').click();
+  await openTray(P);
   await P.locator('.nib-tray .nib-one-box').waitFor({ timeout: 15000 });
   await P.locator('.nib-one-ask').waitFor({ timeout: 15000 }).catch(async (e: Error) => { console.log('tray without the ask:', (await P.locator('.nib-one-box').textContent()) ?? ''); throw e; });
   console.log('tray:', ((await P.locator('.nib-one-box').textContent()) ?? '').replace(/\s+/g, ' ').slice(0, 400));
@@ -92,7 +94,7 @@ try {
   assert.equal((await P.evaluate(() => window.dex.request('nib.me'))).leave, null, 'nothing noted until One approves');
 
   // 3. Ravi's tray: waiting for him, Approve
-  await R.locator('.nib-btn').click();
+  await openTray(R);
   // not linked: nothing of anyone's, only the one step. A wrong password is refused by One, in its words; the right one links
   const linkBox = R.locator('.nib-tray .nib-one-link');
   await linkBox.waitFor({ timeout: 15000 });
@@ -108,13 +110,14 @@ try {
   const unlinkedMsg = R.getByText('You are not linked to a Dexterity One account yet, so this is noted in Connect only. Link it in Nib (Dexterity One) and apply for the leave there.');
   await unlinkedMsg.waitFor({ timeout: 15000 });
   console.log('leave, not linked:', ((await R.locator('.nib-leave').textContent()) ?? '').replace(/\s+/g, ' ').slice(0, 260));
-  assert.doesNotMatch((await R.locator('.nib-leave').textContent()) ?? '', /one-unlinked/, 'the reason code itself is not shown as a line');
+  assert.match((await R.locator('.nib-leave .nib-line').first().textContent()) ?? '', /^Noted in Connect only\.$/);
+  assert.doesNotMatch((await R.locator('.nib-leave').textContent()) ?? '', /one-unlinked|Enjoy the time off/, 'the reason code itself is not shown as a line');
   await snap(R, '03c-leave-unlinked');
   const mine = (await R.evaluate(() => window.dex.request('nib.me'))).leave!;
   assert.equal(mine.from, day(1));
   await R.evaluate((id: string) => window.dex.request('nib.leave.cancel', { id }), mine.id);
   await R.reload(); await R.locator('.frame').waitFor();
-  await R.locator('.nib-btn').click();
+  await openTray(R);
   await linkBox.waitFor({ timeout: 15000 });
   await linkBox.getByLabel('Dexterity One email').fill('ravi@dexterity.example');
   await linkBox.getByLabel('Dexterity One password').fill('not-his-password');
@@ -140,7 +143,7 @@ try {
   const me = await P.evaluate(() => window.dex.request('nib.me'));
   assert.equal(me.leave?.from, d1);
   await P.reload(); await P.locator('.frame').waitFor();
-  await P.locator('.nib-btn').click();
+  await openTray(P);
   await P.locator('.nib-tray').waitFor();
   await P.locator('.nib-skill', { hasText: 'Going on leave' }).click();
   await P.getByText(/You have leave noted/).waitFor();
@@ -255,7 +258,7 @@ try {
     process.kill(Number(process.env.DEX_E2E_ONE_PID));
     await sleep(1500);
     await P.reload(); await P.locator('.frame').waitFor();
-    await P.locator('.nib-btn').click();
+    await openTray(P);
     await P.locator('.nib-tray').waitFor();
     await P.locator('.nib-skill', { hasText: 'Going on leave' }).click();
     await P.locator('.nib-leave').waitFor();
@@ -265,7 +268,8 @@ try {
     const awayMsg = P.getByText('Dexterity One did not answer, so this is noted in Connect only. Apply for it in Dexterity One too when it is back; this note then follows it.');
     await awayMsg.waitFor({ timeout: 40000 });
     console.log('leave, One away:', ((await P.locator('.nib-leave').textContent()) ?? '').replace(/\s+/g, ' ').slice(0, 260));
-    assert.doesNotMatch((await P.locator('.nib-leave').textContent()) ?? '', /token|one-away|Asked for in Dexterity One/);
+    assert.doesNotMatch((await P.locator('.nib-leave').textContent()) ?? '', /token|one-away|Asked for in Dexterity One|Enjoy the time off/);
+    assert.match((await P.locator('.nib-leave .nib-line').first().textContent()) ?? '', /^Noted in Connect only\.$/);
     assert.equal((await P.evaluate(() => window.dex.request('nib.me'))).leave?.from, day(1), 'noted in Connect');
     await snap(P, '11-leave-one-away');
   } else console.log('Leave with One away: SKIPPED (DEX_E2E_ONE_PID is not set)');

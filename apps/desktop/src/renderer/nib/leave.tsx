@@ -74,7 +74,7 @@ export default function LeaveView({ session, users, from: seedFrom }: { session:
     const words: Record<string, string> = { away: 'You are shown as away, with your cover as the contact.', 'away-later': 'You will be shown as away from the first day.', calendar: 'Your calendar is blocked.', cover: `${firstName(name(cover ?? ''))} has the handover.` };
     return (
       <div className="nib-leave">
-        <p className="nib-line">Done. Enjoy the time off. I’ll keep your desk.</p>
+        <p className="nib-line">{done.some((d) => d === 'one-away' || d === 'one-unlinked') ? 'Noted in Connect only.' : 'Done. Enjoy the time off. I’ll keep your desk.'}</p>
         {done.includes('one-away') && <p className="nib-line" role="status">Dexterity One did not answer, so this is noted in Connect only. Apply for it in Dexterity One too when it is back; this note then follows it.</p>}
         {done.includes('one-unlinked') && <p className="nib-line" role="status">You are not linked to a Dexterity One account yet, so this is noted in Connect only. Link it in Nib (Dexterity One) and apply for the leave there.</p>}
         <ul className="nib-did">
