@@ -273,3 +273,208 @@ test('who may invite a guest: administrators, a group\'s owner and admins, and p
   }
   await toSpace(owner, 'K');
 });
+
+// ---------------------------------------------------------------------------------------------- re-check, 10 December 2026
+function person(o: Office, username: string, code: string, identity: Identity = createIdentity()): HubClient {
+  const g = new HubClient({ identity, account: { username, domain: 'CLIENTCO', displayName: `${username[0].toUpperCase()}${username.slice(1)} Client`, hostname: `${username}-LAPTOP` } });
+  cleanups.push(() => g.disconnect());
+  g.setInvite(code);
+  g.connect({ host: '127.0.0.1', port: o.hub.port, fp: o.hub.fingerprint });
+  return g;
+}
+const grants = (o: Office, userId: string) => o.hub.store.db.prepare('SELECT conv_id, kind, invite_id, invited_by, until, ended_at FROM guest_grants WHERE user_id = ? ORDER BY created_at').all(userId) as Array<{ conv_id: string; kind: string; invite_id: string | null; invited_by: string | null; until: number | null; ended_at: number | null }>;
+
+test('every way of putting a guest into a conversation asks the same question: a plain member cannot, by any of them', async () => {
+  const o = await office();
+  const { owner, priya, ravi } = o;
+  const meera = await staff(o, 'meera'); // a plain member: owns and runs no group
+  const sp = await priya.request('conv.create', { kind: 'space', name: 'Pipe rack', private: true, members: [me(meera)] });
+  const ana = guest(o, (await priya.request('guests.inviteToSpace', { convId: sp.id, name: 'Ana Client', days: 30 })).code);
+  await until(ana, (s) => s.kind === 'ready');
+  const anaId = me(ana);
+  const no = /Guests are invited by/;
+
+  // a Direct, a group Direct, Add people
+  await assert.rejects(meera.request('conv.create', { kind: 'direct', members: [anaId] }), no);
+  await assert.rejects(meera.request('conv.create', { kind: 'direct', members: [anaId, me(ravi)] }), no);
+  const hers = await owner.request('conv.create', { kind: 'space', name: 'Meera is in this', private: true, members: [me(meera)] });
+  await assert.rejects(meera.request('conv.addMembers', { convId: hers.id, userIds: [anaId] }), no);
+  assert.equal((await ana.request('conv.list')).length, 1, 'none of it happened');
+
+  // with the office's switch off: nor a new Space with the guest in it, nor a group conversation turned into one
+  const group = await owner.request('conv.create', { kind: 'direct', members: [anaId, me(meera)] }); // an administrator may
+  await owner.request('admin.policy.set', { spaceGuestInvites: false });
+  const off = /turned off guest invites/;
+  await assert.rejects(meera.request('conv.create', { kind: 'direct', members: [anaId] }), off);
+  await assert.rejects(meera.request('conv.create', { kind: 'space', name: 'Mine, with a guest', members: [anaId] }), off);
+  await assert.rejects(meera.request('conv.toSpace', { convId: group.id, name: 'Was a group chat' }), off);
+  assert.equal((await owner.request('conv.list')).find((c) => c.id === group.id)!.kind, 'direct');
+  await assert.rejects(priya.request('conv.create', { kind: 'direct', members: [anaId] }), off, 'the owner of a group too, while it is off');
+  await owner.request('admin.policy.set', { spaceGuestInvites: true });
+
+  // someone who may (the owner of a group) starts a Direct with the guest: an access of its own, with an end
+  const dm = await priya.request('conv.create', { kind: 'direct', members: [anaId] });
+  const g = grants(o, anaId).find((x) => x.conv_id === dm.id)!;
+  assert.deepEqual([g.kind, g.invited_by, g.ended_at], ['direct', me(priya), null]);
+  assert.ok(g.until !== null && Math.abs(g.until - (Date.now() + 30 * DAY)) < 60_000);
+  // a group conversation with a guest that becomes a Space keeps the guest's access, as a Space's
+  await owner.request('conv.toSpace', { convId: group.id, name: 'Was a group chat' });
+  assert.equal(grants(o, anaId).find((x) => x.conv_id === group.id)!.kind, 'space');
+  assert.equal((await owner.request('guests.forConv', { convId: group.id })).guests[0].userId, anaId);
+});
+
+test('a guest whose access has ended is not put back by anyone, and no access is ever written without an end', async () => {
+  const o = await office();
+  const { hub, owner, priya, ravi } = o;
+  const sp = await priya.request('conv.create', { kind: 'space', name: 'Pipe rack', private: true, members: [me(owner)] });
+  const other = await owner.request('conv.create', { kind: 'space', name: 'Other', private: true });
+  const identity = createIdentity();
+  const ana = guest(o, (await priya.request('guests.inviteToSpace', { convId: sp.id, name: 'Ana Client', days: 30 })).code, identity);
+  await until(ana, (s) => s.kind === 'ready');
+  const anaId = me(ana);
+  await priya.request('guests.end', { userId: anaId, convId: sp.id });
+  await until(ana, (s) => s.kind === 'rejected');
+  // even if she were still listed (a device left approved), an administrator cannot add her or write to her
+  hub.store.setDeviceStatus(identity.deviceId, 'approved', null);
+  assert.ok(hub.store.activeUsers().some((u) => u.id === anaId));
+  await assert.rejects(owner.request('conv.addMembers', { convId: other.id, userIds: [anaId] }), /guest access has ended\. Send them a new invite/);
+  await assert.rejects(owner.request('conv.create', { kind: 'direct', members: [anaId] }), /guest access has ended/);
+  await assert.rejects(owner.request('conv.create', { kind: 'space', name: 'New', members: [anaId] }), /guest access has ended/);
+  assert.equal(grants(o, anaId).filter((g) => g.ended_at === null).length, 0);
+  assert.equal((hub.store.db.prepare('SELECT COUNT(*) AS n FROM conv_members WHERE user_id = ?').get(anaId) as { n: number }).n, 0);
+
+  // someone made a guest by an administrator has no dated access: added to a group, they get no grant (so none without an end)
+  await owner.request('admin.setRole', { userId: me(ravi), role: 'guest' });
+  await owner.request('conv.addMembers', { convId: other.id, userIds: [me(ravi)] });
+  assert.ok((await ravi.request('conv.list')).some((c) => c.id === other.id));
+  assert.deepEqual(grants(o, me(ravi)), []);
+  assert.equal((hub.store.db.prepare('SELECT COUNT(*) AS n FROM guest_grants WHERE until IS NULL').get() as { n: number }).n, 0);
+});
+
+test('a guest with no invite behind them is not signed out by someone ending a one-to-one', async () => {
+  const o = await office();
+  const { hub, owner, priya, ravi } = o;
+  const meera = await staff(o, 'meera');
+  await priya.request('conv.create', { kind: 'space', name: 'Priya runs this', private: true });
+  const kept = await owner.request('conv.create', { kind: 'space', name: 'Ravi is in this', private: true, members: [me(ravi)] });
+  await owner.request('admin.setRole', { userId: me(ravi), role: 'guest' }); // made a guest by an administrator: no grants
+  await assert.rejects(meera.request('conv.create', { kind: 'direct', members: [me(ravi)] }), /Guests are invited by/, 'a plain member cannot open the Direct to begin with');
+  const dm = await priya.request('conv.create', { kind: 'direct', members: [me(ravi)] });
+  assert.deepEqual(grants(o, me(ravi)), []);
+  await assert.rejects(priya.request('guests.end', { userId: me(ravi), direct: true }), /not found/);
+  await assert.rejects(priya.request('guests.end', { userId: me(ravi) }), /not found/);
+  // and if such a guest did hold one dated access to a Direct, ending it takes them out of that Direct only
+  hub.store.db.prepare('INSERT INTO guest_grants (id, user_id, conv_id, kind, invite_id, invited_by, until, created_at) VALUES (?, ?, ?, ?, NULL, ?, ?, ?)').run('G1', me(ravi), dm.id, 'direct', me(priya), Date.now() + DAY, Date.now());
+  await assert.rejects(meera.request('guests.end', { userId: me(ravi), direct: true }), /not found/, 'only who invited them, the group\'s owner or admins, or an administrator');
+  await priya.request('guests.end', { userId: me(ravi), direct: true });
+  assert.equal(ravi.state.kind, 'ready', 'still signed in');
+  const left = (await ravi.request('conv.list')).map((c) => c.id);
+  assert.ok(left.includes(kept.id) && !left.includes(dm.id));
+});
+
+test('guests from before grants: moved over once, whole, and a second run changes nothing', async () => {
+  const o = await office();
+  const { hub, owner, priya, ravi } = o;
+  const db = hub.store.db;
+  const sp = await priya.request('conv.create', { kind: 'space', name: 'Pipe rack', private: true, members: [me(ravi)] });
+  const running = person(o, 'ana', (await priya.request('guests.inviteToSpace', { convId: sp.id, name: 'Ana', days: 30 })).code);
+  const idB = createIdentity();
+  const ended = person(o, 'bob', (await priya.request('guests.inviteToSpace', { convId: sp.id, name: 'Bob', days: 30 })).code, idB);
+  await until(running, (s) => s.kind === 'ready');
+  await until(ended, (s) => s.kind === 'ready');
+  const [anaId, bobId] = [me(running), me(ended)];
+  const anaUntil = Date.now() + 12 * DAY;
+  // the database as an older hub left it: no grants; Ana's access running, Bob's ended (no date, no device) but still listed
+  ended.disconnect();
+  db.exec("DELETE FROM guest_grants; DELETE FROM meta WHERE key = 'guest_grants_migrated'");
+  db.prepare('UPDATE guest_access SET until = ?, ended_at = NULL WHERE user_id = ?').run(anaUntil, anaId);
+  db.prepare('UPDATE guest_access SET until = NULL, ended_at = NULL WHERE user_id = ?').run(bobId);
+  hub.store.setDeviceStatus(idB.deviceId, 'revoked', null);
+  const membersBefore = (await priya.request('conv.list')).find((c) => c.id === sp.id)!.members;
+  assert.ok(membersBefore.includes(bobId));
+
+  hub.guests.migrateGrants();
+
+  const a = grants(o, anaId);
+  assert.deepEqual(a.map((g) => [g.conv_id, g.kind, g.invited_by, g.until, g.ended_at]), [[sp.id, 'space', me(priya), anaUntil, null]]);
+  assert.deepEqual(grants(o, bobId), []);
+  const now = (await priya.request('conv.list')).find((c) => c.id === sp.id)!.members;
+  assert.deepEqual([...now].sort(), [me(priya), me(ravi), anaId].sort(), 'the ended guest is out; people from the office and the running guest are not touched');
+  const told = (await system(priya, sp.id)).at(-1)!;
+  assert.deepEqual([told.kind, told.why, told.users], ['removed', 'guestEnded', [bobId]]);
+  assert.ok(db.prepare("SELECT 1 FROM meta WHERE key = 'guest_grants_migrated'").get());
+  assert.equal(running.state.kind, 'ready');
+  // Bob comes back only by a new invite
+  await owner.request('conv.addMembers', { convId: (await owner.request('conv.create', { kind: 'space', name: 'Other', private: true })).id, userIds: [bobId] });
+  assert.equal((db.prepare('SELECT COUNT(*) AS n FROM conv_members WHERE user_id = ?').get(bobId) as { n: number }).n, 0);
+
+  // again: nothing changes, even with the flag cleared (a guest who has grants is done)
+  const count = () => [(db.prepare('SELECT COUNT(*) AS n FROM guest_grants').get() as { n: number }).n, (db.prepare('SELECT COUNT(*) AS n FROM messages WHERE conv_id = ?').get(sp.id) as { n: number }).n];
+  const before = count();
+  hub.guests.migrateGrants();
+  db.exec("DELETE FROM meta WHERE key = 'guest_grants_migrated'");
+  hub.guests.migrateGrants();
+  assert.deepEqual(count(), before);
+});
+
+test('one guest whose expiry goes wrong does not hold up the others', async () => {
+  const o = await office();
+  const { hub, priya } = o;
+  const sp = await priya.request('conv.create', { kind: 'space', name: 'Pipe rack', private: true });
+  const one = person(o, 'ana', (await priya.request('guests.inviteToSpace', { convId: sp.id, name: 'Ana', days: 7 })).code);
+  const two = person(o, 'bob', (await priya.request('guests.inviteToSpace', { convId: sp.id, name: 'Bob', days: 7 })).code);
+  await until(one, (s) => s.kind === 'ready');
+  await until(two, (s) => s.kind === 'ready');
+  const [first, second] = [me(one), me(two)].sort(); // the timer takes them in this order
+  const drop = hub.messaging.dropGuest.bind(hub.messaging);
+  hub.messaging.dropGuest = (convId, guestId, actorId, why) => { if (guestId === first) throw new Error('disk full'); drop(convId, guestId, actorId, why); };
+  const problems: string[] = [];
+  hub.guests.problem = (what) => { problems.push(what); };
+  assert.doesNotThrow(() => hub.guests.tick(Date.now() + 8 * DAY));
+  hub.messaging.dropGuest = drop;
+  assert.equal(problems.length, 1);
+  assert.ok(!(await priya.request('conv.list')).find((c) => c.id === sp.id)!.members.includes(second), 'the guest after the one that failed was still taken out');
+});
+
+test('an ended guest comes back only on an invite made after their access ended; a device an administrator removed does not come back', async () => {
+  const o = await office();
+  const { owner, priya } = o;
+  const sp = await priya.request('conv.create', { kind: 'space', name: 'Pipe rack', private: true, members: [me(owner)] });
+  const many = await owner.request('admin.guests.invite', { spaceIds: [sp.id], accessDays: 30, validDays: 7, uses: 5 });
+  const first = createIdentity();
+  const ana = person(o, 'ana', many.code, first);
+  await until(ana, (s) => s.kind === 'ready');
+  const anaId = me(ana);
+  await owner.request('admin.guests.end', { userId: anaId });
+  await until(ana, (s) => s.kind === 'rejected');
+
+  // the code still has uses and days left: not for her, on a new device or the old one
+  for (const again of [person(o, 'ana', many.code), person(o, 'ana', many.code, first)]) {
+    await until(again, (s) => s.kind === 'rejected');
+    assert.match(reason(again), /made before your guest access ended/);
+  }
+  assert.ok(!(await priya.request('conv.list')).find((c) => c.id === sp.id)!.members.includes(anaId));
+  // someone else may still use it
+  const bob = person(o, 'bob', many.code);
+  await until(bob, (s) => s.kind === 'ready');
+  // and an invite made now lets her back
+  const back = person(o, 'ana', (await priya.request('guests.inviteToSpace', { convId: sp.id, name: 'Ana', days: 7 })).code, first);
+  await until(back, (s) => s.kind === 'ready');
+  assert.equal(me(back), anaId);
+
+  // ended from one group only, she does not get it back from the old code on another device either
+  const b = await priya.request('conv.create', { kind: 'space', name: 'Second', private: true });
+  await priya.request('conv.addMembers', { convId: b.id, userIds: [anaId] });
+  await priya.request('guests.end', { userId: anaId, convId: sp.id });
+  assert.equal(back.state.kind, 'ready');
+  const phone = person(o, 'ana', many.code);
+  await until(phone, (s) => s.kind === 'ready');
+  assert.deepEqual(await names(phone), ['Second']);
+
+  // a device an administrator removed is not let back by an invite
+  await owner.request('admin.revoke', { deviceId: first.deviceId });
+  await until(back, (s) => s.kind === 'rejected');
+  const removed = person(o, 'ana', (await priya.request('guests.inviteToSpace', { convId: b.id, name: 'Ana', days: 7 })).code, first);
+  await until(removed, (s) => s.kind === 'rejected');
+  assert.match(reason(removed), /removed by an administrator/);
+});

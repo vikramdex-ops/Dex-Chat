@@ -354,7 +354,7 @@ export class Messaging {
    * needs (`error` gives the reason when they may not; convId null for a Space being made), and the guest's
    * place in it is recorded as an access of its own (`done`).
    */
-  guestEntry: { error: (convId: string | null, by: PublicUser) => string | null; done: (convId: string, kind: 'space' | 'direct', guestIds: string[], by: PublicUser) => void } | null = null;
+  guestEntry: { error: (to: string | null, by: PublicUser, guestIds: string[]) => string | null; done: (convId: string, kind: 'space' | 'direct', guestIds: string[], by: PublicUser) => void } | null = null;
   /** Set by guests.ts: when a deleted Space is restored, is this guest still to be in it? */
   guestAllowed: (convId: string, userId: string) => boolean = () => true;
   /** Told when a Space is deleted, and when one is restored (open invites are withdrawn; its automations stop and start). */
@@ -373,8 +373,14 @@ export class Messaging {
   dropGuest(convId: string, guestId: string, actorId: string, why: 'ended' | 'expired'): void {
     const c = this.conv(convId);
     if (!c || !this.isMember(convId, guestId)) return;
-    const name = (this.db.prepare('SELECT display_name FROM users WHERE id = ?').get(guestId) as { display_name: string } | undefined)?.display_name;
     this.db.prepare('DELETE FROM conv_members WHERE conv_id = ? AND user_id = ?').run(convId, guestId);
+    this.guestGone(convId, guestId, actorId, why);
+  }
+
+  /** The telling, for a guest already taken out of a conversation. */
+  guestGone(convId: string, guestId: string, actorId: string, why: 'ended' | 'expired'): void {
+    if (!this.conv(convId)) return;
+    const name = (this.db.prepare('SELECT display_name FROM users WHERE id = ?').get(guestId) as { display_name: string } | undefined)?.display_name;
     this.deliver([guestId], 'conv.removed', () => ({ convId }));
     this.pushConv(convId);
     // apps from before this read it as "removed"; newer ones say whose access ended and why
@@ -839,7 +845,7 @@ export class Messaging {
         const people = new Set<string>([src.author_id, ...replies.map((r) => r.author_id), ...(Array.isArray(d.members) ? d.members.filter((x): x is string => typeof x === 'string') : [])]);
         people.delete(me.id);
         // guests who wrote in the thread come along only when this person may bring guests into a Space
-        if (this.guestEntry?.error(null, me)) for (const g of this.guestsAmong([...people])) people.delete(g);
+        for (const g of this.guestsAmong([...people])) if (this.guestEntry?.error(null, me, [g])) people.delete(g);
         const conv = this.handle('conv.create', me, { kind: 'space', name: d.name, private: d.private === true, members: [...people] }) as Conversation;
         const c = this.memberConv(conv.id, me.id);
         const stamp = `${Date.now().toString(36)}-${src.id}`;
@@ -866,11 +872,15 @@ export class Messaging {
           const key = [me.id, ...others].sort().join(',');
           const existing = this.db.prepare('SELECT * FROM conversations WHERE direct_key = ?').get(key) as ConvRow | undefined;
           if (existing) return this.view(existing, me.id);
+          // someone from the office starting a conversation with a guest in it: as for inviting a guest to a one-to-one
+          const directGuests = me.role === 'guest' ? [] : this.guestsAmong(others);
+          const no = directGuests.length ? this.guestEntry?.error('direct', me, directGuests) : null;
+          if (no) throw new MsgError(no);
           const id = ulid();
           this.db.prepare(`INSERT INTO conversations (id, kind, private, direct_key, created_by, created_at) VALUES (?, 'direct', 1, ?, ?, ?)`).run(id, key, me.id, Date.now());
           for (const u of [me.id, ...others]) this.addMember(id, u);
-          // someone from the office writing to a guest: the guest's place in it ends with the rest of their access
-          if (me.role !== 'guest') { const g = this.guestsAmong(others); if (g.length) this.guestEntry?.done(id, 'direct', g, me); }
+          // the guest's place in it ends with the rest of their access
+          if (directGuests.length) this.guestEntry?.done(id, 'direct', directGuests, me);
           this.pushConv(id);
           return this.view(this.conv(id)!, me.id);
         }
@@ -880,7 +890,7 @@ export class Messaging {
         if (taken) throw new MsgError('A Space with that name already exists.');
         // a guest in a new Space: what inviting a guest to a Space needs
         const newGuests = this.guestsAmong(others);
-        const refused = newGuests.length ? this.guestEntry?.error(null, me) : null;
+        const refused = newGuests.length ? this.guestEntry?.error(null, me, newGuests) : null;
         if (refused) throw new MsgError(refused);
         const id = ulid();
         const topic = str(d.topic, 240) || null;
@@ -980,7 +990,12 @@ export class Messaging {
         if (me.role === 'guest') throw new MsgError('Guests cannot create Spaces.');
         const name = str(d.name, 60);
         if (!name) throw new MsgError('Give the Space a name.');
+        // a Space with a guest in it, owned by whoever converts it: as for making a Space with a guest in it
+        const inside = this.guestsAmong(this.members(c.id));
+        const refused = inside.length ? this.guestEntry?.error(null, me, inside) : null;
+        if (refused) throw new MsgError(refused);
         this.db.prepare("UPDATE conversations SET kind = 'space', private = 1, name = ?, created_by = ? WHERE id = ?").run(name, me.id, c.id);
+        if (inside.length) this.guestEntry?.done(c.id, 'space', inside, me);
         this.pushConv(c.id);
         this.notice(c.id, me.id, 'renamed', [], name);
         return this.view(this.conv(c.id)!, me.id);
@@ -1018,7 +1033,7 @@ export class Messaging {
         const fresh = [...new Set(ids)].filter((u) => !this.isMember(c.id, u));
         // a guest comes into a Space the way an invite would bring them: by someone who may invite guests to it
         const newGuests = this.guestsAmong(fresh);
-        const refused = newGuests.length ? this.guestEntry?.error(c.id, me) : null;
+        const refused = newGuests.length ? this.guestEntry?.error(c.id, me, newGuests) : null;
         if (refused) throw new MsgError(refused);
         for (const u of ids) this.addMember(c.id, u);
         if (newGuests.length) this.guestEntry?.done(c.id, 'space', newGuests, me);

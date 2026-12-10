@@ -330,6 +330,7 @@ export class Hub {
       }
     });
     this.guests.invitesAllowed = () => this.policies.get().spaceGuestInvites === true;
+    this.guests.problem = (what, err) => this.log('error', what, { error: err.message });
     this.compliance = new Compliance(this.store, this.messaging, this.files);
     this.policies = new Policies(this.store, this.files, (p) => {
       this.emit('policy.updated', p);
@@ -1523,7 +1524,7 @@ export class Hub {
     conn.deviceId = device.id;
     conn.userId = device.userId;
     // a guest whose access ended may hold a new invite: ask the app to register again, which carries it
-    if (device.status === 'revoked' && this.guests.mayReturn(device.userId)) { this.send(conn, { t: 'unknown' }); return; }
+    if (device.status === 'revoked' && this.guests.mayReturn(device.id)) { this.send(conn, { t: 'unknown' }); return; }
     this.continueAs(conn, device);
   }
 
@@ -1562,10 +1563,11 @@ export class Hub {
       conn.deviceId = existingDevice.id;
       conn.userId = existingDevice.userId;
       // the device of a guest whose access ended, back with a new invite: it gets what that invite names, nothing from before
-      if (existingDevice.status === 'revoked' && typeof frame.invite === 'string' && frame.invite.trim() && this.guests.mayReturn(existingDevice.userId) && !this.offboarding.hasLeft(existingDevice.userId)) {
-        const again = this.guests.check(frame.invite.slice(0, 40));
+      if (existingDevice.status === 'revoked' && typeof frame.invite === 'string' && frame.invite.trim() && this.guests.mayReturn(existingDevice.id) && !this.offboarding.hasLeft(existingDevice.userId)) {
+        const again = this.guests.check(frame.invite.slice(0, 40), existingDevice.userId);
         if ('error' in again) { this.send(conn, { t: 'rejected', reason: again.error }); conn.ws.close(); return; }
         const back = this.store.setDeviceStatus(existingDevice.id, 'approved', null);
+        this.guests.cameBack(existingDevice.id);
         this.guests.admit(existingDevice.userId, again.invite);
         const who = this.store.userById(existingDevice.userId);
         if (who) this.emit('user.added', who);
@@ -1593,7 +1595,7 @@ export class Hub {
         conn.ws.close();
         return;
       }
-      invite = this.guests.check(frame.invite.slice(0, 40));
+      invite = this.guests.check(frame.invite.slice(0, 40), user?.id);
       if ('error' in invite) {
         this.send(conn, { t: 'rejected', reason: invite.error });
         conn.ws.close();
