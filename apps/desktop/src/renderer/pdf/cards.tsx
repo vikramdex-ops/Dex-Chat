@@ -6,11 +6,16 @@ import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { FileInfo } from '@dex/core';
 import { Icon, useToast } from '../ui.tsx';
-import { chipThumbnail } from './thumbs.ts';
+import { chipThumbnail, firstPage } from './thumbs.ts';
 import { fileBlob, fileCommands } from './source.ts';
 import './cards.css';
 
 const PdfViewer = lazy(() => import('./PdfViewer.tsx'));
+// The viewer's code is fetched when a PDF's card first shows. Once it is here it is used
+// directly: a lazy component shows its spinner first even when its code is loaded, and React
+// then holds the real screen back for 300 ms.
+let Loaded: typeof PdfViewer | null = null;
+const preloadViewer = () => { void import('./PdfViewer.tsx').then((m) => { Loaded = m.default as unknown as typeof PdfViewer; }).catch(() => {}); };
 
 const ext = (name: string) => name.split('.').pop()?.toLowerCase() ?? '';
 export const isPdf = (f: Pick<FileInfo, 'name' | 'mime'>) => f.mime === 'application/pdf' || ext(f.name) === 'pdf';
@@ -54,7 +59,8 @@ function ChipThumb({ f }: { f: FileInfo }) {
     const io = new IntersectionObserver((e) => {
       if (!e.some((x) => x.isIntersecting)) return;
       io.disconnect();
-      void chipThumbnail(f).then((u) => { if (alive) setSrc(u); });
+      // the viewer's own code is fetched now, so opening does not wait for it
+      void chipThumbnail(f).then((u) => { if (alive) setSrc(u); preloadViewer(); });
     }, { rootMargin: '120px' });
     io.observe(el);
     return () => { alive = false; io.disconnect(); };
@@ -66,11 +72,16 @@ function ChipThumb({ f }: { f: FileInfo }) {
   );
 }
 
-export function PdfChip({ f, onOpen, dragProps }: { f: FileInfo; onOpen: () => void; dragProps?: Record<string, unknown> }) {
+export function PdfChip({ f, dragProps }: { f: FileInfo; /** Unused: the card opens its own viewer. */ onOpen?: () => void; dragProps?: Record<string, unknown> }) {
   const cmd = fileCommands(f);
   const { busy, run } = useRun();
+  // The card opens the viewer itself. Opening through the conversation meant drawing the whole
+  // conversation again first: 0.3 s between the click and the viewer's first frame.
+  const [open, setOpen] = useState(false);
+  const onOpen = () => setOpen(true);
   return (
     <div className="file-card pdf-chip" {...dragProps}>
+      {open && <PdfFileViewer file={f} onClose={() => setOpen(false)} />}
       <button className="pdf-chip-thumb" onClick={onOpen} aria-label={`View ${f.name}`} title="View"><ChipThumb f={f} /></button>
       <button className="pdf-chip-open" onClick={onOpen} title={f.name}>
         <span className="sb-name" translate="no">{f.name}</span>
@@ -107,9 +118,10 @@ export function OfficeCard({ f, dragProps }: { f: FileInfo; dragProps?: Record<s
 /** The PDF viewer for a file in a conversation. */
 export function PdfFileViewer({ file, onClose }: { file: FileInfo; onClose: () => void }) {
   const cmd = fileCommands(file);
+  const View = Loaded ?? PdfViewer;
   return (
     <Suspense fallback={createPortal(<div className="lightbox pdfv" role="dialog" aria-modal="true" aria-label={file.name}><div className="pdfv-wait"><span className="spinner" /></div></div>, document.body)}>
-      <PdfViewer name={file.name} size={file.size} load={() => fileBlob(file)}
+      <View name={file.name} size={file.size} load={() => fileBlob(file)} first={firstPage(file.id)}
         onDownload={cmd.canDownload ? (b) => cmd.download(b) : undefined}
         onOpenExternal={cmd.canOpen ? (b) => cmd.openExternal(b) : undefined}
         onClose={onClose} />

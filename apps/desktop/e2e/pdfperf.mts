@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { startOffice, launch, sleep, OUT } from './harness.mts';
-import { a2Isometrics } from '../../../apps/desktop/test/pdf-fixtures.ts';
+import { a2Isometrics, makePdf } from '../../../apps/desktop/test/pdf-fixtures.ts';
 
 const { owner, hub } = await startOffice('pdfperf');
 const { app, page } = await launch('priya', 'Priya Raman', { width: 1920, height: 1040 });
@@ -15,37 +15,43 @@ const file = process.env.PDFPERF_FILE ?? path.join(OUT, 'MM5162-868-PA.pdf');
 if (!process.env.PDFPERF_FILE) fs.writeFileSync(file, a2Isometrics(6, Number(process.env.PDFPERF_TEXTS ?? 1400)));
 const errors: string[] = [];
 page.on('pageerror', (e: Error) => errors.push(e.message));
-page.on('console', (m: any) => { if (m.type() === 'error') errors.push(m.text()); if (process.env.PDFPERF_LOG) console.log('[console]', m.type(), m.text().slice(0, 300)); });
+page.on('console', (m: any) => { if (m.type() === 'error') errors.push(m.text()); if (process.env.PDFPERF_LOG && m.text().startsWith('PDFT')) console.log('[console]', m.type(), m.text().slice(0, 300)); });
 
-/** Runs `act` in the page, then watches frames until the drawing has not changed for `quiet` ms. */
-const measure = (name: string, act: string, quiet = 1200) => page.evaluate(async ({ act, quiet }) => {
+/**
+ * Runs `act` in the page and watches every frame. firstPaintMs: something of the sheet at the
+ * middle of the view is on screen; sharpMs: the last frame on which that sheet was not yet drawn
+ * at this zoom (0 when it was sharp all along); doneMs, with `until`: when that became true.
+ */
+const measure = (name: string, act: string, until = '', quiet = 700) => page.evaluate(async ({ act, until, quiet }) => {
   const stage = document.querySelector<HTMLElement>('.pdfv-stage')!;
-  const keys = () => [...document.querySelectorAll<HTMLElement>('.pdfv-layer > *')].map((c) => `${c.dataset.key}`).sort().join(';');
-  const shown = () => {
-    const r = stage.getBoundingClientRect();
-    const p = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest('.pdfv-page');
-    return !p || !!p.querySelector('.pdfv-layer > *');
-  };
+  const mid = () => { const r = stage.getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest('.pdfv-page')?.querySelector<HTMLElement>('.pdfv-layer') ?? null; };
+  const cond = until ? new Function('stage', `return (${until});`) : null;
   const t0 = performance.now();
-  let last = t0, lastChange = t0, first = -1, blank = 0, worst = 0, long = 0, frames = 0, k = keys();
-  const done = (new Function('stage', `return (async () => { ${act} })()`))(stage) as Promise<void>;
+  let last = t0, first = -1, unsharp = t0, everUnsharp = false, blank = 0, worst = 0, long = 0, frames = 0, done = -1;
+  const run = (new Function('stage', `return (async () => { ${act} })()`))(stage) as Promise<void>;
   let acting = true;
-  void done.then(() => { acting = false; });
+  void run.then(() => { acting = false; });
   await new Promise<void>((res) => {
     const tick = (t: number) => {
       const dt = t - last; last = t; frames++;
-      if (dt > worst) worst = dt;
-      if (dt > 34) long++;
-      if (!shown()) blank += dt; else if (first < 0) first = t - t0;
-      const now = keys();
-      if (now !== k) { k = now; lastChange = t; }
-      if ((!acting && t - lastChange > quiet) || t - t0 > 60000) res(); else requestAnimationFrame(tick);
+      if (frames > 1) { if (dt > worst) worst = dt; if (dt > 34) long++; }
+      const layer = mid();
+      if (layer && !layer.childElementCount) blank += dt; else if (first < 0) first = t - t0;
+      if (!layer || layer.dataset.sharp !== '1') { unsharp = t; everUnsharp = true; }
+      if (cond && done < 0 && cond(stage)) done = t - t0;
+      if ((!acting && t - unsharp > quiet && (!cond || done >= 0)) || t - t0 > 60000) res(); else requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
   });
-  return { firstPaintMs: Math.round(first), sharpMs: Math.round(lastChange - t0), blankMs: Math.round(blank), worstFrameMs: Math.round(worst), longFrames: long, frames };
-}, { act, quiet }).then((r) => { console.log(JSON.stringify({ name, ...r })); return r; });
+  return { firstPaintMs: Math.round(first), sharpMs: everUnsharp ? Math.round(unsharp - t0 + 16) : 0, ...(cond ? { doneMs: Math.round(done) } : {}), blankMs: Math.round(blank), worstFrameMs: Math.round(worst), longFrames: long, frames };
+}, { act, until, quiet }).then((r) => { console.log(JSON.stringify({ name, ...r })); return r; });
 
+/** Memory of the whole app (every process), in MB, after asking the window to collect what it can. */
+const memory = async (label: string) => {
+  await sleep(1500);
+  const mb = await app.evaluate(({ app: a }: any) => Math.round(a.getAppMetrics().reduce((n: number, p: any) => n + p.memory.workingSetSize, 0) / 1024));
+  console.log(JSON.stringify({ name: `memory: ${label}`, appMB: mb }));
+};
 const frame = 'await new Promise((r) => requestAnimationFrame(r));';
 const click = (label: string) => `document.querySelector('.pdfv [aria-label="${label}"]').click();`;
 const zoomTo = async (label: RegExp) => { await page.locator('.pdfv-zoom').click(); };
@@ -61,12 +67,44 @@ try {
   await page.locator('.pdf-chip-thumb img').waitFor({ timeout: 30000 });
   await sleep(1500);
 
-  // open: from the click to the first page drawn
-  const t0 = Date.now();
-  await page.locator('.pdf-chip').getByRole('button', { name: 'View', exact: true }).click();
-  await page.waitForFunction(() => document.querySelectorAll('.pdfv-layer > *').length > 0, null, { timeout: Number(process.env.PDFPERF_OPEN_MS ?? 60000), polling: 50 });
-  console.log(JSON.stringify({ name: 'open: click to first page', firstPaintMs: Date.now() - t0 }));
-  await measure('open: until sharp, thumbnails drawn', '', 1500);
+  await memory('before opening');
+  if (process.env.PDFPERF_MEM_ONLY) {
+    // works on any build: open, look at every sheet, close
+    await page.locator('.pdf-chip').getByRole('button', { name: 'View', exact: true }).click();
+    await page.locator('.pdfv [aria-label="Next page"]').waitFor({ timeout: 120000 });
+    await sleep(4000);
+    for (let n = 0; n < 5; n++) { await page.locator('.pdfv [aria-label="Next page"]').click(); await sleep(Number(process.env.PDFPERF_MEM_WAIT ?? 2500)); }
+    await memory('open, all sheets seen');
+    await page.locator('.pdfv [aria-label="Close"]').click();
+    await sleep(4000);
+    await memory('closed again');
+    console.log('PDFPERF E2E PASSED');
+    await app.close(); owner.disconnect(); await hub.stop(); process.exit(0);
+  }
+  // open: from the click to the first page on screen, and to that page sharp, timed inside the window
+  const open = await page.evaluate(async () => {
+    const btn = [...document.querySelectorAll<HTMLElement>('.pdf-chip button')].find((b) => b.textContent?.trim() === 'View' || b.getAttribute('aria-label')?.startsWith('View'))!;
+    const t0 = performance.now();
+    btn.click();
+    let first = -1, sharp = -1, tools = -1, worst = 0, last = t0;
+    await new Promise<void>((res) => {
+      const tick = (t: number) => {
+        if (t - last > worst) worst = t - last;
+        last = t;
+        const layer = document.querySelector<HTMLElement>('.pdfv-layer');
+        if (first < 0 && layer?.childElementCount) first = t - t0;
+        if (tools < 0 && document.querySelector('.pdfv [aria-label="Next page"]')) tools = t - t0;
+        if (sharp < 0 && layer?.dataset.sharp === '1') sharp = t - t0;
+        if ((first >= 0 && sharp >= 0 && tools >= 0) || t - t0 > 120000) res(); else requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    });
+    return { firstPaintMs: Math.round(first), toolbarMs: Math.round(tools), sharpMs: Math.round(sharp), worstFrameMs: Math.round(worst) };
+  });
+  console.log(JSON.stringify({ name: 'open: click to first page', ...open }));
+  await page.waitForFunction(() => /text|scan/i.test(document.querySelector('.pdfv-kind')?.textContent ?? '') || !document.querySelector('.pdfv-meta'), null, { timeout: 60000 }).catch(() => {});
+  console.log(JSON.stringify({ name: 'label', text: await page.locator('.pdfv-kind').innerText().catch(() => '(none)') }));
+  await sleep(2500);
 
   const results: Array<{ blankMs: number }> = [];
   for (const z of ['Fit width', '50%', '100%', '200%']) {
@@ -92,6 +130,39 @@ try {
   const wheel = (dy: number) => `for (let i = 0; i < 40; i++) { const r = stage.getBoundingClientRect(); stage.dispatchEvent(new WheelEvent('wheel', { deltaY: ${dy}, ctrlKey: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, bubbles: true, cancelable: true })); ${frame} }`;
   await measure('Ctrl+wheel zoom in, 40 steps', wheel(-40));
   await measure('Ctrl+wheel zoom out, 40 steps', wheel(40));
+  // the other tools: rotate, select text, find
+  await page.locator('.pdfv-zoom').click();
+  await page.getByRole('menuitemradio', { name: /^Fit page/ }).click();
+  await page.keyboard.press('Home');
+  await sleep(1500);
+  await measure('rotate', click('Rotate'));
+  await measure('rotate back (3 more turns)', `for (let i = 0; i < 3; i++) { ${click('Rotate')} ${frame} }`);
+  await measure('select text: tool on to text selectable', click('Select text'), `!!document.elementFromPoint(stage.getBoundingClientRect().left + stage.clientWidth / 2, stage.getBoundingClientRect().top + stage.clientHeight / 2)?.closest('.pdfv-page')?.querySelector('.textLayer span')`);
+  await measure('select text: next page', click('Next page'), `!!document.elementFromPoint(stage.getBoundingClientRect().left + stage.clientWidth / 2, stage.getBoundingClientRect().top + stage.clientHeight / 2)?.closest('.pdfv-page')?.querySelector('.textLayer span')`);
+  await page.keyboard.press('h');
+  const q = process.env.PDFPERF_QUERY ?? 'MM5162';
+  await measure('find: open the bar', click('Find in this PDF'), `document.activeElement?.getAttribute('aria-label') === 'Find in this PDF'`);
+  await measure(`find: type "${q}" to matches shown`, `const i = document.querySelector('.pdfv-find input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, ${JSON.stringify(q)}); i.dispatchEvent(new Event('input', { bubbles: true }));`, `/of [0-9]|No matches/.test(document.querySelector('.pdfv-count')?.textContent ?? '')`);
+  console.log(JSON.stringify({ name: 'find result', text: await page.locator('.pdfv-count').innerText().catch(() => '') }));
+  await measure('find: next match', click('Next match'), `!!document.querySelector('.pdfv-hit.on')`);
+  await memory('open, after every measure');
+  await page.keyboard.press('Escape');
+  await page.locator('.pdfv [aria-label="Close"]').click();
+  await sleep(3000);
+  await memory('closed again');
+  // a PDF with no text says so, and its search and text tools are off
+  const bare = path.join(OUT, 'Site scan.pdf');
+  fs.writeFileSync(bare, makePdf([1, 2].map(() => ({ w: 595, h: 842, ops: '1 w 60 60 475 722 re S 100 100 m 400 700 l S\n' }))));
+  await page.locator('.dock input[type=file]').setInputFiles([bare]);
+  await page.waitForFunction(() => document.querySelectorAll('.attach-chip.done').length === 1, null, { timeout: 30000 });
+  await page.locator('.dock textarea').first().press('Enter');
+  const card = page.locator('.pdf-chip', { hasText: 'Site scan' });
+  await card.locator('.pdf-chip-thumb img').waitFor({ timeout: 30000 });
+  await card.getByRole('button', { name: 'View', exact: true }).click();
+  await page.locator('.pdfv-kind.scan').waitFor({ timeout: 30000 });
+  assert.equal(await page.locator('.pdfv [aria-label="Select text"]').isDisabled(), true);
+  await page.locator('.pdfv [aria-label="Find in this PDF"]').click();
+  console.log(JSON.stringify({ name: 'no-text PDF', label: await page.locator('.pdfv-kind').innerText(), find: await page.locator('.pdfv-find-none').innerText() }));
   console.log(JSON.stringify({ name: 'errors', errors }));
   if (process.env.PDFPERF_STRICT) {
     assert.equal(results.reduce((n, r) => n + r.blankMs, 0), 0, 'a page in view was blank');
