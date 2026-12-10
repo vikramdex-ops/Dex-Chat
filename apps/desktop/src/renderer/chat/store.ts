@@ -66,9 +66,15 @@ function changed(): void {
   state.version++;
   snapshot = { ...state };
   for (const l of listeners) l();
+  // attention.tsx draws the count and the tray's words once it runs; until then the bare count
+  if (badgeElsewhere) return;
   const badge = attentionCount();
   if (badge !== lastBadge && !isPopout) { lastBadge = badge; window.dex.setBadge?.(badge); }
 }
+let badgeElsewhere = false;
+export function badgeHandledElsewhere(on: boolean): void { badgeElsewhere = on; }
+/** Listen to every change of the chat state (outside React). */
+export function watchChat(f: () => void): () => void { listeners.add(f); return () => { listeners.delete(f); }; }
 
 export function useChat<T>(select: (s: ChatState) => T): T {
   return useSyncExternalStore(
@@ -403,14 +409,25 @@ function notifyIncoming(m: Message): void {
   const c = state.conversations.get(m.convId);
   const mentioned = m.mentions.includes(state.meId) || m.mentions.includes('all');
   if (c?.muted && !mentioned) return;
-  if (onScreen.has(m.convId) && document.hasFocus()) return;
-  if (directory().find((u) => u.id === state.meId)?.availability === 'dnd') return; // no interruptions
+  const focused = document.hasFocus();
+  if (onScreen.has(m.convId) && focused) return;
   const users = new Map(directory().map((u) => [u.id, u] as const));
   const who = users.get(m.authorId)?.displayName ?? 'Someone';
-  // "parthiban.M", "parthiban.M in P-12 Piping", "parthiban.M mentioned you in P-12 Piping"
-  const title = notifyTitle({ who, where: c?.kind === 'space' ? c.name ?? 'a Space' : '', group: !!c && c.kind !== 'space' && c.members.length > 2, mentioned, sideTrack: !!m.parentId });
+  const personal = mentioned || c?.kind === 'direct' || (!!m.parentId && !!state.timelines.get(tlKey(m.convId))?.messages.some((p) => p.id === m.parentId && p.authorId === state.meId));
   // the words for every kind of message (a file, a voice note, a Nib card…): never a blank notification
-  const summary = summarize(m, { preview: (t) => plainPreview(t, users), nameOf: (id) => users.get(id)?.displayName ?? 'Someone' });
-  const personal = mentioned || c?.kind === 'direct' || (!!m.parentId && state.timelines.get(tlKey(m.convId))?.messages.some((p) => p.id === m.parentId && p.authorId === state.meId));
-  alertUser(personal ? 'personal' : 'message', title, summary.body.slice(0, 300), `dexconnect://conversation/${m.convId}`, { convId: m.convId, messageId: m.id, parentId: m.parentId ?? null });
+  const summary = summarize(m, { preview: (b) => plainPreview(b, users), nameOf: (id) => users.get(id)?.displayName ?? 'Someone' });
+  // "While you were away", the reminder and the count in the title (attention.tsx)
+  const count = incomingObserver?.({ convId: m.convId, who, short: summary.short, at: m.createdAt, personal, focused }) ?? 1;
+  if (directory().find((u) => u.id === state.meId)?.availability === 'dnd') return; // no interruptions
+  // "parthiban.M", "parthiban.M in P-12 Piping", "parthiban.M mentioned you in P-12 Piping · 3 new"
+  const title = notifyTitle({ who, where: c?.kind === 'space' ? c.name ?? 'a Space' : '', group: !!c && c.kind !== 'space' && c.members.length > 2, mentioned, sideTrack: !!m.parentId, count });
+  const picture = summary.imageId && (m.files.find((f) => f.id === summary.imageId)?.size ?? Infinity) <= 5e6 ? summary.imageId : undefined;
+  const shown = alertUser(personal ? 'personal' : 'message', title, summary.body.slice(0, 300), `dexconnect://conversation/${m.convId}`, { convId: m.convId, messageId: m.id, parentId: m.parentId ?? null, ...(picture ? { imageId: picture } : {}) });
+  // the taskbar button flashes until the window is in front: for something for you, or a file
+  if (shown && !focused && (personal || m.files.length > 0)) window.dex.flash?.();
 }
+
+/** What arrived, for attention.tsx; returns how many are new in that conversation since it was read. */
+export interface Incoming { convId: string; who: string; short: string; at: number; personal: boolean; focused: boolean }
+let incomingObserver: ((i: Incoming) => number) | null = null;
+export function observeIncoming(f: ((i: Incoming) => number) | null): void { incomingObserver = f; }

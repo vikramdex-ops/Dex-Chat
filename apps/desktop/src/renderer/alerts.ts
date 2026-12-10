@@ -4,15 +4,20 @@ import { SETTINGS_EXTRA_DEFAULTS, type Settings } from '../shared/bridge.ts';
 import { tr } from './i18n/index.ts';
 import { playSound } from './sounds.ts';
 
-type AlertPrefs = Pick<Settings, 'sound' | 'notifyFor' | 'showPreviews' | 'quietFrom' | 'quietTo'>;
+type AlertPrefs = Pick<Settings, 'sound' | 'notifyFor' | 'showPreviews' | 'quietFrom' | 'quietTo' | 'remindAfter' | 'awayList'>;
 let prefs: AlertPrefs = { ...SETTINGS_EXTRA_DEFAULTS };
 /** Android plays the notification's own sound. */
 let nativeSound = false;
 
 export function setAlertPrefs(s: Partial<Settings>, platform?: string): void {
   nativeSound = platform === 'android';
-  prefs = { sound: s.sound ?? prefs.sound, notifyFor: s.notifyFor ?? prefs.notifyFor, showPreviews: s.showPreviews ?? prefs.showPreviews, quietFrom: s.quietFrom ?? null, quietTo: s.quietTo ?? null };
+  prefs = {
+    sound: s.sound ?? prefs.sound, notifyFor: s.notifyFor ?? prefs.notifyFor, showPreviews: s.showPreviews ?? prefs.showPreviews, quietFrom: s.quietFrom ?? null, quietTo: s.quietTo ?? null,
+    remindAfter: s.remindAfter ?? prefs.remindAfter, awayList: s.awayList ?? prefs.awayList,
+  };
 }
+/** The person's notification choices as they stand (attention.tsx reads them). */
+export const alertPrefs = (): Readonly<AlertPrefs> => prefs;
 
 /**
  * kind 'message': an ordinary message; 'personal': a Direct message, a mention or a reply to
@@ -31,15 +36,24 @@ export function inQuietHours(now = new Date()): boolean {
 export const isPopout = typeof location !== 'undefined' && location.hash.startsWith('#popout=');
 
 /** A message's notification can be answered in place (Windows), unless the person hides message text. */
-export interface AlertMessage { convId: string; messageId: string; parentId: string | null }
+export interface AlertMessage { convId: string; messageId: string; parentId: string | null; imageId?: string }
 
-export function alertUser(kind: 'message' | 'personal' | 'reminder', title: string, body: string, link?: string, msg?: AlertMessage): void {
-  if (isPopout) return;
+/**
+ * `privateBody`: what to say instead of the body when message text is hidden (default "New
+ * message"). Returns whether a notification was shown.
+ */
+export function alertUser(kind: 'message' | 'personal' | 'reminder', title: string, body: string, link?: string, msg?: AlertMessage, opts?: { privateBody?: string }): boolean {
+  if (isPopout) return false;
   if (kind !== 'reminder') {
-    if (prefs.notifyFor === 'none' || inQuietHours()) return;
-    if (prefs.notifyFor === 'mentions' && kind === 'message') return;
+    if (prefs.notifyFor === 'none' || inQuietHours()) return false;
+    if (prefs.notifyFor === 'mentions' && kind === 'message') return false;
   }
+  // a picture is shown only where message text may be
+  const m = msg && kind !== 'reminder'
+    ? { convId: msg.convId, messageId: msg.messageId, parentId: msg.parentId, reply: prefs.showPreviews, ...(prefs.showPreviews && msg.imageId ? { imageId: msg.imageId } : {}) }
+    : undefined;
   // a reminder's title is the app's own words (translated); a message's title is a name or conversation, kept as written
-  window.dex.notify(kind === 'reminder' ? tr(title) : title, prefs.showPreviews || kind === 'reminder' ? body : tr('New message'), link, msg && kind !== 'reminder' ? { ...msg, reply: prefs.showPreviews } : undefined);
+  window.dex.notify(kind === 'reminder' ? tr(title) : title, prefs.showPreviews || kind === 'reminder' ? body : opts?.privateBody ?? tr('New message'), link, m);
   if (!nativeSound) playSound(prefs.sound);
+  return true;
 }

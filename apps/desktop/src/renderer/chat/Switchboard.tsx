@@ -199,12 +199,13 @@ export function Switchboard({ chip, setChip, users, meId, folded, setFolded, onN
   }, [live, chip, botPeer]);
   const myDrawers = useMemo(() => [...new Set([...conversations.values()].map((c) => c.section).filter((x): x is string => !!x))].sort(), [conversations]);
   const chipAttention = useMemo(() => {
-    const out: Record<Chip, boolean> = { all: false, people: false, spaces: false, projects: false };
+    // how many things need you under each lens chip: the taskbar's rule (unread Direct messages, mentions)
+    const out: Record<Chip, number> = { all: 0, people: 0, spaces: 0, projects: 0 };
     for (const c of conversations.values()) {
       if (!c.joined || c.muted && !c.mentions) continue;
-      const needs = c.mentions > 0 || (c.kind === 'direct' && c.unread > 0);
+      const needs = c.kind === 'direct' && !c.muted ? c.unread : c.mentions;
       if (!needs) continue;
-      for (const k of ['people', 'spaces', 'projects'] as Chip[]) if (inChip(c, k)) out[k] = true;
+      for (const k of CHIPS.map((x) => x.id)) if (inChip(c, k)) out[k] += needs;
     }
     return out;
   }, [conversations]);
@@ -237,8 +238,9 @@ export function Switchboard({ chip, setChip, users, meId, folded, setFolded, onN
         <>
           <div className="sb-lenses" role="group" aria-label="Show">
             {CHIPS.map((x) => (
-              <button key={x.id} aria-pressed={chip === x.id} onClick={() => setChip(x.id)}>
-                {x.label}{chipAttention[x.id] && chip !== x.id && <i className="sb-lens-dot" aria-label="needs you" />}
+              <button key={x.id} aria-pressed={chip === x.id} onClick={() => setChip(x.id)}
+                aria-label={chipAttention[x.id] ? `${x.label}, ${chipAttention[x.id]} unread for you` : undefined}>
+                {x.label}{chipAttention[x.id] > 0 && <span className="sb-lens-count mono" aria-hidden="true">{chipAttention[x.id] > 99 ? '99+' : chipAttention[x.id]}</span>}
               </button>
             ))}
           </div>
@@ -355,7 +357,10 @@ const SbRow = memo(function SbRow({ c, users, meId, state, folded, onMenu, menuO
             </span>
             <span className="sb-preview">{last && <span className="sb-time">{shortTime(last.createdAt)}</span>}<span translate={last?.body || (!last && c.topic) ? 'no' : undefined}>{preview}</span></span>
           </span>
-          {c.mentions > 0 ? <span className="badge" aria-label={`${c.mentions} for you`}>{c.mentions}</span> : c.pinnedAt && !folded ? <Icon name="pin" size={11} className="sb-pin" /> : null}
+          {c.mentions > 0 ? <span className="badge" aria-label={`${c.mentions} for you`}>{c.mentions}</span>
+            // unread: amber in a Direct conversation (it is for you), a quiet count in a Space
+            : c.unread > 0 && !c.muted ? <span className={c.kind === 'direct' ? 'badge' : 'sb-count mono'} aria-label={`${c.unread} unread`}>{c.unread > 99 ? '99+' : c.unread}</span>
+              : c.pinnedAt && !folded ? <Icon name="pin" size={11} className="sb-pin" /> : null}
         </button>
         {!folded && (
           <button className="sb-more" aria-label={`Options for ${title}: lay it beside, keep on top, drawer, hush`} title="Lay it beside, keep on top, put in a drawer, hush"

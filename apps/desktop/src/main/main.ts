@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import { app, BrowserWindow, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, Notification, powerMonitor, session, shell, Tray } from 'electron';
 import type { OpName } from '@dex/core';
-import type { JoinRequest, Settings } from '../shared/bridge.ts';
+import type { BadgeLook, JoinRequest, Settings } from '../shared/bridge.ts';
 import { detectAccount } from './account.ts';
 import { Controller } from './controller.ts';
 import { loadConfig, loadEncKeys, loadIdentity, saveConfig } from './persist.ts';
@@ -207,16 +207,43 @@ function routeDeepLink(url: string): void {
 
 const shownNotifications = new Set<Notification>();
 /** A message notification can be answered (a reply box, Windows only) and marked read without opening the app. */
-interface NotifyMessage { convId: string; messageId: string; parentId: string | null; reply: boolean }
+interface NotifyMessage { convId: string; messageId: string; parentId: string | null; reply: boolean; imageId?: string }
 /** Message notifications stay answerable from the Action Center: their objects are kept (the newest 50). */
 const answerable: Notification[] = [];
+/**
+ * The latest notification of each conversation. A newer one carries the same tag and replaces it
+ * in the Action Center (one per conversation, its title counting what is new); it is taken away
+ * only when the conversation is read.
+ */
+const byConversation = new Map<string, Notification>();
+/** A picture shared in a message, from the local file cache (set once signed in). */
+let pictureFor: ((fileId: string) => Promise<string>) | null = null;
+const PICTURE_WAIT_MS = 2000;
+async function picture(fileId: string | undefined): Promise<string | null> {
+  if (!fileId || !pictureFor) return null;
+  try {
+    const p = await Promise.race([pictureFor(fileId), new Promise<null>((r) => setTimeout(() => r(null), PICTURE_WAIT_MS))]);
+    if (!p) return null;
+    const img = nativeImage.createFromPath(p);
+    return img.isEmpty() ? null : p;
+  } catch { return null; }
+}
 function notify(title: string, body: string, link?: string, msg?: NotifyMessage): void {
   if (!Notification.isSupported()) return;
+  // a single picture shows in the notification, if it arrives quickly (otherwise the words alone)
+  if (msg?.imageId) { void picture(msg.imageId).then((p) => showNotification(title, body, link, msg, p)); return; }
+  showNotification(title, body, link, msg, null);
+}
+function showNotification(title: string, body: string, link: string | undefined, msg: NotifyMessage | undefined, pictureAt: string | null): void {
   const onWindows = process.platform === 'win32';
   const n = new Notification({
-    title, body, icon: iconPath(), silent: false,
-    ...(msg && onWindows ? { hasReply: msg.reply, replyPlaceholder: 'Reply', actions: [{ type: 'button' as const, text: 'Mark read' }] } : {}),
+    title, body, icon: pictureAt ?? iconPath(), silent: false,
+    ...(msg && onWindows ? {
+      hasReply: msg.reply, replyPlaceholder: 'Reply', actions: [{ type: 'button' as const, text: 'Mark read' }],
+      id: `c-${msg.convId}`, groupId: 'messages',
+    } : {}),
   });
+  if (msg) byConversation.set(msg.convId, n);
   shownNotifications.add(n); // keep a reference so the click handler survives garbage collection
   n.on('click', () => { showWindow(); if (link) routeDeepLink(link); });
   n.on('close', () => shownNotifications.delete(n));
@@ -233,23 +260,75 @@ function notify(title: string, body: string, link?: string, msg?: NotifyMessage)
   n.show();
 }
 
+/** The conversation was read (here or on another device): its notification leaves the Action Center. */
+function clearNotification(convId: string): void {
+  const n = byConversation.get(convId);
+  if (!n) return;
+  byConversation.delete(convId);
+  try { n.close(); } catch { /* already gone */ }
+}
+
+/** A PNG drawn by the window (BadgeLook); anything else is ignored. */
+function pngFrom(dataUrl: unknown): Electron.NativeImage | null {
+  if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/png;base64,') || dataUrl.length > 200_000) return null;
+  const img = nativeImage.createFromDataURL(dataUrl);
+  return img.isEmpty() ? null : img;
+}
+
 /** Taskbar overlay (Windows) / dock badge (macOS) for things that need you. */
 let badgeImage: Electron.NativeImage | null = null;
-function setBadge(count: number): void {
+let lastBadgeCount = 0;
+/** The tray's words for what needs you (replaces its connection status while there is something). */
+let attentionTip = '';
+let trayBase: Electron.NativeImage | null = null;
+function setBadge(count: number, look?: BadgeLook): void {
   const n = Math.max(0, Math.floor(count));
+  const more = n > lastBadgeCount;
+  lastBadgeCount = n;
   if (process.platform === 'darwin') { app.dock?.setBadge(n ? String(n > 99 ? '99+' : n) : ''); return; }
   app.setBadgeCount(n);
   if (win && isWin) {
     badgeImage ??= nativeImage.createFromPath(resource('badge.png'));
-    win.setOverlayIcon(n ? badgeImage : null, n ? `${n} need you` : '');
-    if (n && !win.isFocused()) win.flashFrame(true);
+    // the count drawn by the window (1 to 9, 9+); the plain mark if it could not draw it
+    win.setOverlayIcon(n ? pngFrom(look?.overlay) ?? badgeImage : null, n ? `${look?.label ?? n} unread for you` : '');
+    // only when something new arrives, not when one of several is read on another device
+    if (more && !win.isFocused()) win.flashFrame(true);
   }
-  tray?.setToolTip(n ? `Dexterity Connect — ${n} need you` : 'Dexterity Connect');
+  attentionTip = n && typeof look?.tooltip === 'string' ? look.tooltip.slice(0, 127) : '';
+  if (tray && !tray.isDestroyed()) {
+    trayBase ??= nativeImage.createFromPath(resource('tray.png')).resize({ width: 16, height: 16, quality: 'best' });
+    trayMarked ??= markTray(trayBase);
+    tray.setImage(n ? trayMarked : trayBase);
+    tray.setToolTip(attentionTip || (n ? `Dexterity Connect - ${n} unread` : trayStatusTip));
+  }
 }
+let trayMarked: Electron.NativeImage | null = null;
+/** The tray icon with an amber mark in its lower right corner (the app's "needs you" colour), drawn into its pixels. */
+function markTray(base: Electron.NativeImage): Electron.NativeImage {
+  const { width: w, height: h } = base.getSize();
+  if (!w || !h) return base;
+  const px = Buffer.from(base.toBitmap()); // BGRA
+  const r = Math.max(3, Math.round(w * 0.24)), cx = w - r - 0.5, cy = h - r - 0.5;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const d = Math.hypot(x - cx, y - cy);
+      if (d > r + 1) continue;
+      const i = (y * w + x) * 4;
+      // a dark ring keeps the mark readable on a light or dark taskbar
+      const [b, g, rr] = d > r ? [0x00, 0x23, 0x3a] : [0x44, 0xaf, 0xf7];
+      px[i] = b; px[i + 1] = g; px[i + 2] = rr; px[i + 3] = 0xff;
+    }
+  }
+  return nativeImage.createFromBitmap(px, { width: w, height: h });
+}
+/** The tray's tooltip when nothing needs you: the connection status. */
+let trayStatusTip = 'Dexterity Connect';
 
 function buildTray(): void {
   const image = nativeImage.createFromPath(resource('tray.png')).resize({ width: 16, height: 16, quality: 'best' });
   tray = new Tray(image);
+  trayBase = image;
+  if (lastBadgeCount) tray.setImage(trayMarked ??= markTray(image));
   tray.setToolTip('Dexterity Connect');
   const refresh = () => {
     const s = controller?.state();
@@ -259,7 +338,9 @@ function buildTray(): void {
       : s.phase === 'offline' ? 'Hub unreachable — retrying'
       : s.phase === 'welcome' ? 'Not set up yet'
       : 'Connecting…';
-    tray?.setToolTip(`Dexterity Connect — ${status}`);
+    trayStatusTip = `Dexterity Connect — ${status}`;
+    // what needs you comes before the connection status while there is something
+    tray?.setToolTip(attentionTip || (lastBadgeCount ? `Dexterity Connect - ${lastBadgeCount} unread` : trayStatusTip));
     tray?.setContextMenu(Menu.buildFromTemplate([
       { label: 'Open Dexterity Connect', click: showWindow },
       { label: status, enabled: false },
@@ -311,6 +392,8 @@ function wireIpc(c: Controller): void {
     if (patch.timeFormat === 'system' || patch.timeFormat === '12' || patch.timeFormat === '24') safe.timeFormat = patch.timeFormat;
     if (typeof patch.sendTo === 'boolean') safe.sendTo = patch.sendTo;
     if (typeof patch.followWindowsFocus === 'boolean') safe.followWindowsFocus = patch.followWindowsFocus;
+    if (patch.remindAfter === 0 || patch.remindAfter === 5 || patch.remindAfter === 15 || patch.remindAfter === 30) safe.remindAfter = patch.remindAfter;
+    if (typeof patch.awayList === 'boolean') safe.awayList = patch.awayList;
     for (const k of ['quietFrom', 'quietTo'] as const) {
       const v = patch[k];
       if (v === null || (typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v))) safe[k] = v;
@@ -455,13 +538,24 @@ function wireIpc(c: Controller): void {
   ipcMain.on('app:notify', (_e, title: unknown, body: unknown, link: unknown, msg: unknown) => {
     if (typeof title === 'string' && typeof body === 'string') {
       const m = msg as Partial<NotifyMessage> | null | undefined;
-      const message = m && typeof m.convId === 'string' && typeof m.messageId === 'string'
-        ? { convId: m.convId, messageId: m.messageId, parentId: typeof m.parentId === 'string' ? m.parentId : null, reply: m.reply === true }
+      const message = m && typeof m.convId === 'string' && /^[0-9A-Za-z_-]{1,40}$/.test(m.convId) && typeof m.messageId === 'string'
+        ? {
+          convId: m.convId, messageId: m.messageId, parentId: typeof m.parentId === 'string' ? m.parentId : null, reply: m.reply === true,
+          ...(typeof m.imageId === 'string' && /^[0-9A-Z]{26}$/.test(m.imageId) ? { imageId: m.imageId } : {}),
+        }
         : undefined;
       notify(title.slice(0, 120), body.slice(0, 400), typeof link === 'string' && link.startsWith(`${PROTOCOL}://`) ? link : undefined, message);
     }
   });
-  ipcMain.on('app:badge', (_e, count: unknown) => { if (typeof count === 'number') setBadge(count); });
+  ipcMain.on('app:notifyClear', (_e, convId: unknown) => { if (typeof convId === 'string') clearNotification(convId); });
+  ipcMain.on('app:flash', () => { if (win && !win.isFocused()) win.flashFrame(true); });
+  ipcMain.on('app:badge', (_e, count: unknown, look: unknown) => {
+    if (typeof count !== 'number') return;
+    const l = look && typeof look === 'object' ? look as Partial<BadgeLook> : undefined;
+    setBadge(count, l ? { overlay: typeof l.overlay === 'string' ? l.overlay : undefined, tooltip: typeof l.tooltip === 'string' ? l.tooltip : undefined, label: typeof l.label === 'string' ? l.label.slice(0, 4) : undefined } : undefined);
+  });
+  // a picture in a message notification: the same cache entry the window's dexfile: images use
+  pictureFor = (id) => cachedFile(access(), id, 'image');
 
   c.on('state', (s) => { win?.webContents.send('app:state', s); for (const p of popouts.values()) p.webContents.send('app:state', s); });
   c.on('hub-event', (name: string, data: unknown) => {
