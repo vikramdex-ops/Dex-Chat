@@ -4,7 +4,9 @@
 // Fonts are the standard Helvetica, not embedded, as CAD programs often write them.
 import { createHash } from 'node:crypto';
 
-export interface FixturePage { w: number; h: number; ops: string }
+type Obj = string | { dict: string; stream: Uint8Array };
+/** `more` adds objects of the page's own (mark-ups, form objects, fonts) and gives what goes into its resources and its page entry. */
+export interface FixturePage { w: number; h: number; ops: string; more?: (add: (o: Obj) => number, font: number) => { resources?: string; page?: string } }
 
 const latin1 = (s: string) => Uint8Array.from(s, (c) => c.charCodeAt(0) & 0xff);
 const esc = (s: string) => s.replace(/[\\()]/g, (c) => `\\${c}`);
@@ -29,7 +31,7 @@ const hex = (b: Uint8Array) => Buffer.from(b).toString('hex');
 
 /** A PDF of these pages; with `password`, encrypted so that it opens only with it. */
 export function makePdf(pages: FixturePage[], opts: { password?: string; title?: string } = {}): Uint8Array {
-  const objs: Array<string | { dict: string; stream: Uint8Array }> = [];
+  const objs: Obj[] = [];
   const add = (o: (typeof objs)[number]) => { objs.push(o); return objs.length; };
   const catalog = add('');
   const pagesId = add('');
@@ -37,7 +39,8 @@ export function makePdf(pages: FixturePage[], opts: { password?: string; title?:
   const kids: number[] = [];
   for (const p of pages) {
     const content = add({ dict: '', stream: latin1(p.ops) });
-    kids.push(add(`<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${p.w} ${p.h}] /Resources << /Font << /F1 ${font} 0 R >> >> /Contents ${content} 0 R >>`));
+    const more = p.more?.(add, font) ?? {};
+    kids.push(add(`<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${p.w} ${p.h}] /Resources << /Font << /F1 ${font} 0 R >> ${more.resources ?? ''} >> /Contents ${content} 0 R ${more.page ?? ''} >>`));
   }
   objs[catalog - 1] = `<< /Type /Catalog /Pages ${pagesId} 0 R >>`;
   objs[pagesId - 1] = `<< /Type /Pages /Kids [${kids.map((k) => `${k} 0 R`).join(' ')}] /Count ${kids.length} >>`;
@@ -72,7 +75,7 @@ export function makePdf(pages: FixturePage[], opts: { password?: string; title?:
       body = latin1(`${n} 0 obj\n${s}\nendobj\n`);
     } else {
       const data = key && n !== encrypt ? rc4(objKey(n), o.stream) : o.stream;
-      const head = latin1(`${n} 0 obj\n<< /Length ${data.length} >>\nstream\n`);
+      const head = latin1(`${n} 0 obj\n<< ${o.dict} /Length ${data.length} >>\nstream\n`);
       const tail = latin1('\nendstream\nendobj\n');
       body = new Uint8Array(head.length + data.length + tail.length);
       body.set(head); body.set(data, head.length); body.set(tail, head.length + data.length);
@@ -198,4 +201,71 @@ export function a2Isometrics(n = 6, texts = 1400): Uint8Array {
     pages.push({ w: W, h: H, ops });
   }
   return makePdf(pages, { title: 'DEMO-ISO-0001' });
+}
+
+/** Where the mark-ups of `markedUpPdf` sit on their pages, in points from the bottom left: [x0, y0, x1, y1]. `blank` has nothing in it. */
+export const MARKS = {
+  highlight: [72, 640, 272, 656], polygon: [320, 560, 420, 640], stamp: [72, 480, 192, 520], freeText: [240, 480, 400, 500],
+  note: [72, 700, 92, 720], field: [72, 600, 272, 622], blank: [72, 200, 272, 300],
+};
+/** What each page of `markedUpPdf` holds, and whether PDFium may draw it (PDF.js draws the others). */
+export const MARKED_PAGES = [
+  { what: 'a highlight, a polygon, a stamp and free text, each with its own picture', pdfium: true },
+  { what: 'a note without a picture of its own', pdfium: false },
+  { what: 'a form field', pdfium: false },
+  { what: 'plain text in a standard font', pdfium: true },
+  { what: 'text only inside a form object, in a font the file does not carry', pdfium: false },
+  { what: 'text inside a form object inside another, in a standard font', pdfium: true },
+  { what: 'a note with a picture of its own', pdfium: true },
+  { what: 'form objects nested deeper than is looked into', pdfium: false },
+] as const;
+
+/**
+ * Eight A4 pages of made-up mark-ups and form objects (see MARKED_PAGES): which pages PDFium may
+ * draw and which go to PDF.js, and whether a mark-up's own picture is drawn.
+ */
+export function markedUpPdf(): Uint8Array {
+  const { w, h } = A4;
+  type Add = (o: Obj) => number;
+  const form = (add: Add, bw: number, bh: number, ops: string, resources = '') =>
+    add({ dict: `/Type /XObject /Subtype /Form /BBox [0 0 ${bw} ${bh}] /Resources << ${resources} >>`, stream: latin1(ops) });
+  const mark = (add: Add, subtype: string, rect: number[], rest: string, ap?: number) =>
+    add(`<< /Type /Annot /Subtype /${subtype} /Rect [${rect.join(' ')}] /F 4 ${rest}${ap ? ` /AP << /N ${ap} 0 R >>` : ''} >>`);
+  const size = (r: number[]) => [r[2] - r[0], r[3] - r[1]] as const;
+  const heading = (k: number) => text(72, 780, 12, `Sample sheet ${k + 1}: ${MARKED_PAGES[k].what}`);
+  const pages: FixturePage[] = [];
+
+  pages.push({ w, h, ops: heading(0), more: (add, font) => {
+    const f = `/Font << /F1 ${font} 0 R >>`;
+    const [hw, hh] = size(MARKS.highlight), [pw, ph] = size(MARKS.polygon), [sw, sh] = size(MARKS.stamp), [fw, fh] = size(MARKS.freeText);
+    const q = MARKS.highlight;
+    const marks = [
+      mark(add, 'Highlight', q, `/C [1 1 0] /QuadPoints [${q[0]} ${q[3]} ${q[2]} ${q[3]} ${q[0]} ${q[1]} ${q[2]} ${q[1]}]`, form(add, hw, hh, `1 1 0 rg 0 0 ${hw} ${hh} re f\n`)),
+      mark(add, 'Polygon', MARKS.polygon, '/C [0 0.5 0] /Vertices [325 565 415 565 370 635]', form(add, pw, ph, `0 0.5 0 RG 2 w 5 5 m ${pw - 5} 5 l ${pw / 2} ${ph - 5} l h S\n`)),
+      mark(add, 'Stamp', MARKS.stamp, '/Name /Draft', form(add, sw, sh, `1 0 0 RG 2 w 1 1 ${sw - 2} ${sh - 2} re S\n1 0 0 rg BT /F1 14 Tf 14 14 Td (REVIEWED) Tj ET\n`, f)),
+      mark(add, 'FreeText', MARKS.freeText, '/DA (/F1 12 Tf 0 0 1 rg) /Contents (Check slope here)', form(add, fw, fh, '0 0 1 rg BT /F1 12 Tf 4 6 Td (Check slope here) Tj ET\n', f)),
+    ];
+    return { page: `/Annots [${marks.map((n) => `${n} 0 R`).join(' ')}]` };
+  } });
+  pages.push({ w, h, ops: heading(1), more: (add) => ({ page: `/Annots [${mark(add, 'Text', MARKS.note, '/Contents (Confirm the gasket type) /Name /Comment /C [1 0.8 0]')} 0 R]` }) });
+  pages.push({ w, h, ops: heading(2), more: (add, font) => {
+    const [fw, fh] = size(MARKS.field);
+    const ap = form(add, fw, fh, `0.9 g 0 0 ${fw} ${fh} re f\n0 g BT /F1 11 Tf 4 6 Td (Bay 7) Tj ET\n`, `/Font << /F1 ${font} 0 R >>`);
+    return { page: `/Annots [${mark(add, 'Widget', MARKS.field, '/FT /Tx /T (location) /V (Bay 7) /DA (/F1 11 Tf 0 g)', ap)} 0 R]` };
+  } });
+  pages.push({ w, h, ops: heading(3) + text(72, 700, 11, 'Nothing on this sheet but its own text.') });
+  pages.push({ w, h, ops: '/X1 Do\n', more: (add) => {
+    // not one of the standard fonts, and not in the file: PDFium has no stand-in for it
+    const odd = add('<< /Type /Font /Subtype /Type1 /BaseFont /Quillmark-Sans /Encoding /WinAnsiEncoding >>');
+    return { resources: `/XObject << /X1 ${form(add, w, h, 'BT /F9 14 Tf 72 700 Td (Text in a font this file does not carry) Tj ET\n', `/Font << /F9 ${odd} 0 R >>`)} 0 R >>` };
+  } });
+  const nested = (depth: number, line: string): FixturePage => ({ w, h, ops: '/X1 Do\n', more: (add, font) => {
+    let inner = form(add, w, h, text(72, 700, 12, line), `/Font << /F1 ${font} 0 R >>`);
+    for (let d = 1; d < depth; d++) inner = form(add, w, h, '/X1 Do\n', `/XObject << /X1 ${inner} 0 R >>`);
+    return { resources: `/XObject << /X1 ${inner} 0 R >>` };
+  } });
+  pages.push(nested(2, 'Text two form objects down, in a standard font'));
+  pages.push({ w, h, ops: heading(6), more: (add) => ({ page: `/Annots [${mark(add, 'Text', MARKS.note, '/Contents (Confirm the gasket type) /Name /Comment', form(add, 20, 20, '1 0.8 0 rg 0 0 20 20 re f\n'))} 0 R]` }) });
+  pages.push(nested(16, 'Text sixteen form objects down'));
+  return makePdf(pages, { title: 'Sample mark-ups' });
 }
