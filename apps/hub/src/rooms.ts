@@ -471,7 +471,7 @@ export class Rooms {
         if (!allow) continue;
         this.preAdmit(m.id, w.userId);
         if (r) { r.admittedUsers.add(w.userId); r.removedUsers.delete(w.userId); }
-        if (!isWebGuest(w.userId)) this.host.meetings?.admitted(m, w.userId);
+        if (!isWebGuest(w.userId)) this.host.meetings?.admitted(m, w.userId, me);
       }
       // the knocks module hears first, so it can tell a let-in person's arrival apart
       this.host.lobby?.decided(m.id, early.map((w) => w.deviceId), allow ? 'admitted' : 'declined', me.id);
@@ -491,7 +491,7 @@ export class Rooms {
       if (!allow) continue;
       r.admittedUsers.add(l.userId);
       r.removedUsers.delete(l.userId);
-      if (r.meeting) this.host.meetings?.admitted(r.meeting, l.userId);
+      if (r.meeting) this.host.meetings?.admitted(r.meeting, l.userId, me);
     }
     if (r.meeting) this.host.lobby?.decided(r.meeting.id, picked.map((l) => l.deviceId), allow ? 'admitted' : 'declined', me.id);
     for (const l of picked) this.host.deliverToDevice(l.deviceId, 'meet.lobby', { meetingId: r.meeting?.id ?? '', state: allow ? 'admitted' : 'denied' });

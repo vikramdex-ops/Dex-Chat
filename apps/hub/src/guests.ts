@@ -404,7 +404,7 @@ export class Guests {
       try {
         const id = this.messaging.ensureDirect(userId, uid);
         if (barred(id)) continue;
-        this.messaging.ensureMember(id, userId); // back in, when an earlier access to it had ended
+        this.messaging.guestBack(id, userId); // back in, when an earlier access to it had ended
         this.grant(userId, id, 'direct', invite.id, invite.createdBy, until);
       } catch { /* not possible now */ }
     }

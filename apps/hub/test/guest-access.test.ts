@@ -515,3 +515,60 @@ test('an invite never puts a new device on the account of another guest: the nam
   assert.equal(me(laptop), anaId);
   assert.deepEqual(await names(laptop), ['Ana only', 'Tender']);
 });
+
+test('meetings are no side door: a guest joins a meeting thread or a meeting Space only as Add people would let them, and with an end', async () => {
+  const o = await office();
+  const { hub, owner, priya, ravi } = o;
+  const site = await priya.request('conv.create', { kind: 'space', name: 'Site', private: true, members: [me(owner)] });
+  const ana = person(o, 'ana', (await priya.request('guests.inviteToSpace', { convId: site.id, name: 'Ana', days: 30 })).code);
+  const bea = person(o, 'bea', (await priya.request('guests.inviteToSpace', { convId: site.id, name: 'Bea', days: 30 })).code);
+  await until(ana, (s) => s.kind === 'ready');
+  await until(bea, (s) => s.kind === 'ready');
+  const [anaId, beaId] = [me(ana), me(bea)];
+  await owner.request('admin.guests.end', { userId: beaId });
+  const inConv = async (who: HubClient, convId: string, userId: string) => (await who.request('conv.list')).find((c) => c.id === convId)!.members.includes(userId);
+  const join = (c: HubClient, id: string) => c.request('meet.join', { id }) as Promise<{ room?: { id: string }; waiting?: string }>;
+
+  // the office has guest invites outside the Control room turned off
+  await owner.request('admin.policy.set', { spaceGuestInvites: false });
+  const start = Date.now() + 3600_000;
+  const ev = await ravi.request('cal.create', { title: 'Tie-in review', startAt: start, endAt: start + 3600_000, attendees: [me(priya)], online: true }) as { id: string; convId: string };
+  assert.ok(ev.convId, 'the meeting has its thread');
+  // (i) the organiser puts a guest on the invitation: the thread does not take her
+  await ravi.request('cal.update', { eventId: ev.id, attendees: [me(priya), anaId] });
+  assert.equal(await inConv(ravi, ev.convId, anaId), false);
+  // (ii) nor by naming her the owner of an action point
+  const said = await send(ravi, ev.convId, 'Send the tie-in list');
+  await assert.rejects(ravi.request('ap.create', { messageId: said.id, ownerId: anaId }), /is a guest and is not in this conversation/);
+  assert.equal(await inConv(ravi, ev.convId, anaId), false);
+  // (iii) let into a meeting from its lobby, she is in the call and not in the Space behind it
+  const m = await priya.request('meet.create', { title: 'Quick call', settings: { lobby: 'everyone' } }) as { id: string; convId: string };
+  const room = (await join(priya, m.id)).room!;
+  assert.equal((await join(ana, m.id)).waiting, 'admit');
+  await priya.request('room.admit', { roomId: room.id, all: true, allow: true });
+  assert.ok((await join(ana, m.id)).room, 'in the call');
+  const space = (await priya.request('meet.get', { id: m.id }) as { convId: string }).convId;
+  assert.equal(await inConv(priya, space, anaId), false);
+  assert.deepEqual(grants(o, anaId).map((g) => g.conv_id), [site.id]);
+
+  // with the switch on, the thread's organiser may bring a guest into it, as its owner may with Add people
+  await owner.request('admin.policy.set', { spaceGuestInvites: true });
+  await ravi.request('cal.update', { eventId: ev.id, attendees: [me(priya), anaId, beaId] });
+  assert.equal(await inConv(ravi, ev.convId, anaId), true);
+  const g = grants(o, anaId).find((x) => x.conv_id === ev.convId)!;
+  assert.ok(g && g.until !== null && g.invited_by === me(ravi), 'with an access of its own that ends');
+  // someone whose access has ended is not brought back by an invitation, an action point or a lobby
+  assert.equal(await inConv(ravi, ev.convId, beaId), false);
+  await assert.rejects(ravi.request('ap.create', { messageId: said.id, ownerId: beaId }), /is a guest and is not in this conversation|was not found/);
+  assert.equal(hub.messaging.ensureMember(ev.convId, beaId, o.hub.store.userById(me(owner))), false, 'not by an administrator either');
+  assert.equal(hub.messaging.ensureMember(site.id, anaId), true, 'already in it');
+  assert.equal(hub.messaging.ensureMember(space, anaId), false, 'nobody bringing her: no');
+  // a host who may invite there lets her in from the lobby: now the Space too, with an end
+  const m2 = await priya.request('meet.create', { title: 'Second call', settings: { lobby: 'everyone' } }) as { id: string };
+  const room2 = (await join(priya, m2.id)).room!;
+  await join(ana, m2.id);
+  await priya.request('room.admit', { roomId: room2.id, all: true, allow: true });
+  const space2 = (await priya.request('meet.get', { id: m2.id }) as { convId: string }).convId;
+  assert.equal(await inConv(priya, space2, anaId), true);
+  assert.ok(grants(o, anaId).find((x) => x.conv_id === space2)!.until !== null);
+});

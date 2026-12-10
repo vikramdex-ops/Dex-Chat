@@ -362,7 +362,8 @@ export class Messaging {
   readonly onRestored: Array<(convId: string) => void> = [];
 
   private guestsAmong(ids: string[]): string[] {
-    const guests = new Set(this.users().filter((u) => u.role === 'guest').map((u) => u.id));
+    // asked of the table itself: a guest whose devices are all signed out is still a guest
+    const guests = new Set((this.db.prepare("SELECT id FROM users WHERE role = 'guest'").all() as Array<{ id: string }>).map((u) => u.id));
     return ids.filter((u) => guests.has(u));
   }
 
@@ -775,9 +776,32 @@ export class Messaging {
     return r?.id ?? null;
   }
 
-  ensureMember(convId: string, userId: string): void {
-    if (this.conv(convId)?.deleted_at) return; // a deleted Space takes no one in
-    if (!this.isMember(convId, userId)) { this.addMember(convId, userId); this.pushConv(convId); }
+  /**
+   * Put someone into a conversation when they are not in it. Every part of the hub that adds a person outside
+   * the conversation's own operations comes through here (meeting threads, people let into a meeting, bots,
+   * hand-overs), so the rule for guests is kept here and no caller can skip it: a guest comes in only when
+   * `by`, the person bringing them, may bring a guest there (the same check as Add people), never when their
+   * access has ended, and then with an access of its own that ends (guests.ts). No `by`, no guest.
+   * False when they are not in it afterwards.
+   */
+  ensureMember(convId: string, userId: string, by: PublicUser | null = null): boolean {
+    const c = this.conv(convId);
+    if (c?.deleted_at) return false; // a deleted Space takes no one in
+    if (this.isMember(convId, userId)) return true;
+    const guest = this.guestsAmong([userId]).length > 0;
+    const kind = c?.kind === 'space' ? 'space' : 'direct';
+    if (guest && (!by || !this.guestEntry || this.guestEntry.error(kind === 'space' ? convId : 'direct', by, [userId]))) return false;
+    this.addMember(convId, userId);
+    if (guest) this.guestEntry!.done(convId, kind, [userId], by!);
+    this.pushConv(convId);
+    return true;
+  }
+
+  /** A guest back in a Direct conversation their new invite names. Only guests.ts calls this, and writes the access with it. */
+  guestBack(convId: string, guestId: string): void {
+    if (this.conv(convId)?.deleted_at || this.isMember(convId, guestId)) return;
+    this.addMember(convId, guestId);
+    this.pushConv(convId);
   }
 
   // ------------------------------------------------------------ lifecycle

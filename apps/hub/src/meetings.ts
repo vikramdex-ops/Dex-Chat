@@ -277,13 +277,17 @@ export class Meetings {
     return convId;
   }
 
-  /** Someone came in by the meeting's ID: an instant meeting or personal room adds them to its Space (its chat, polls, board and files). */
-  admitted(m: Meeting, userId: string): void {
+  /**
+   * Someone came in by the meeting's ID: an instant meeting or personal room adds them to its Space (its chat, polls, board and files).
+   * `by`: the host who let them in from the lobby, when one did. A signed-in guest joins the Space only when that
+   * host may bring a guest there, and then with an access that ends; otherwise they are in the call and no more.
+   */
+  admitted(m: Meeting, userId: string, by: PublicUser | null = null): void {
     // guests from a browser have no account: they never join a conversation
     if (isWebGuest(userId)) return;
-    if ((m.kind === 'instant' || m.kind === 'personal') && m.convId) this.messaging.ensureMember(m.convId, userId);
+    if ((m.kind === 'instant' || m.kind === 'personal') && m.convId) this.messaging.ensureMember(m.convId, userId, by);
     // a Calendar meeting's own thread: colleagues let in from outside the invitation can come back to it
-    else if (m.kind === 'event' && m.convId && this.ownThread(m.convId)) this.messaging.ensureMember(m.convId, userId);
+    else if (m.kind === 'event' && m.convId && this.ownThread(m.convId)) this.messaging.ensureMember(m.convId, userId, by);
   }
 
   update(m: Meeting, me: PublicUser, d: Record<string, unknown>): Meeting {

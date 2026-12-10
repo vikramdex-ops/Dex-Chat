@@ -2432,7 +2432,7 @@ export class Hub {
               const id = (result as { id: string }).id;
               try {
                 const had = (result as { convId: string | null }).convId;
-                this.meetThreads.eventSaved(id, before);
+                this.meetThreads.eventSaved(id, before, me);
                 if (!had) { this.calendar.pushEvent(id); return this.calendar.handle('cal.get', me, { eventId: id }); }
               } catch (err) { this.log('warn', 'meeting thread not made', { error: (err as Error).message }); }
             }
