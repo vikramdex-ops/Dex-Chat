@@ -11,6 +11,7 @@ import { jobCodeIn, kindLabel } from './spaceKind.ts';
 import { addConversation, useChat } from './store.ts';
 import { CONV_DRAG, closePane, focusPane, openBeside, openInPane, prunePanes, usePanes } from './panes.ts';
 import { RefHost } from './refs.tsx';
+import { InviteGuestDialog } from './SpaceGuests.tsx';
 
 const FOLD_KEY = 'dex-sb-open';
 /** A Space's tile draws without anyone's name (Find Spaces has no people to hand it). */
@@ -93,7 +94,7 @@ export function ChatView({ chip, setChip, state, session }: {
         )}
         {drop && <div className="pane-drop" style={{ left: drop.x }}><span className="mono">Lay beside</span></div>}
       </div>
-      {dialog === 'new' && <NewConversation kind={chip === 'people' || guest ? 'direct' : 'space'} users={session.users.filter((u) => u.id !== meId && u.role !== 'bot')} online={online}
+      {dialog === 'new' && <NewConversation kind={chip === 'people' || guest ? 'direct' : 'space'} users={session.users.filter((u) => u.id !== meId && u.role !== 'bot')} me={session.me} online={online}
         onClose={() => setDialog(null)} onCreated={(c) => { addConversation(c); openInPane(c.id); setDialog(null); }} />}
       <RefHost users={users} meId={meId} />
       {dialog === 'browse' && <BrowseSpaces onClose={() => setDialog(null)} onJoined={(c) => { addConversation(c); openInPane(c.id); setDialog(null); }} />}
@@ -101,10 +102,11 @@ export function ChatView({ chip, setChip, state, session }: {
   );
 }
 
-function NewConversation({ kind, users, online, onClose, onCreated }: {
-  kind: 'direct' | 'space'; users: PublicUser[]; online: Set<string>; onClose: () => void; onCreated: (c: Conversation) => void;
+function NewConversation({ kind, users, me, online, onClose, onCreated }: {
+  kind: 'direct' | 'space'; users: PublicUser[]; me?: PublicUser; online: Set<string>; onClose: () => void; onCreated: (c: Conversation) => void;
 }) {
   const toast = useToast();
+  const [inviting, setInviting] = useState(false);
   const [mode, setMode] = useState<'direct' | 'space'>(kind);
   const [name, setName] = useState('');
   const [topic, setTopic] = useState('');
@@ -131,6 +133,13 @@ function NewConversation({ kind, users, online, onClose, onCreated }: {
         <>
           <p className="muted">Pick one person for a one-to-one conversation, or several for a small group.</p>
           <PeoplePicker users={users} online={online} cta="Start" onDone={(ids) => (ids.length ? void create(ids) : onClose())} />
+          {me && me.role !== 'guest' && me.role !== 'bot' && (
+            <div className="invite-outside">
+              <span className="faint">Someone outside the office, a client or a consultant?</span>
+              <button type="button" className="btn sm" onClick={() => setInviting(true)}><Icon name="globe" size={15} />Invite a guest</button>
+            </div>
+          )}
+          {inviting && me && <InviteGuestDialog me={me} staff={users} onClose={() => setInviting(false)} />}
         </>
       )}
       {mode === 'space' && step === 'details' && (

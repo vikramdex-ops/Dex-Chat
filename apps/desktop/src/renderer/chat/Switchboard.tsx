@@ -17,6 +17,7 @@ import { RefDropRow } from './refs.tsx';
 import { useProgressive } from '../progressive.ts';
 import { jobCode, kindLabel, kindTag, meetingSort, spaceKind } from './spaceKind.ts';
 import type { SpaceKind } from './spaceKind.ts';
+import { GuestBadge } from './SpaceGuests.tsx';
 
 export type Chip = 'all' | 'people' | 'spaces' | 'projects';
 export const CHIPS: Array<{ id: Chip; label: string; icon: IconName }> = [
@@ -386,6 +387,7 @@ const SbRow = memo(function SbRow({ c, users, meId, state, folded, onMenu, menuO
           <span className="sb-main">
             <span className="sb-title">
               <span className="sb-name" translate="no">{title}</span>
+              {c.kind === 'direct' && c.members.length === 2 && <GuestBadge user={users.get(c.members.find((m) => m !== meId) ?? '')} />}
               {tag && <span className={`tag kind-tag mono${tag.code ? ' code' : ''}`} translate={tag.code ? 'no' : undefined}>{tag.text}</span>}
               {kind && <span className="visually-hidden">{', '}{kind}</span>}
               {bot &&<span className="tag bot-tag" title="A bot, not a person: its answers are automatic">BOT</span>}

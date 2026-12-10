@@ -54,6 +54,20 @@ export function jobCodeIn(name: string, topic = ''): string | null {
   return `${name} ${topic}`.match(JOB)?.[0] ?? null;
 }
 
+/** A job number by itself, as someone types it in Group details. */
+export const JOB_ONLY = /^[A-Z]{1,3}-?\d{2,6}$/;
+
+/**
+ * A Space's topic with its project number set, changed or taken out. The number lives in the name
+ * or the topic (the hub keeps no kind on a Space), so Group details writes it at the front of the
+ * topic. Null when the number is in the name: renaming is how that one changes.
+ */
+export function topicWithJob(name: string, topic: string | null, code: string | null): string | null {
+  if (name.match(JOB)) return null;
+  const rest = (topic ?? '').replace(JOB, '').replace(/^[\s·:,-]+/, '').replace(/\s{2,}/g, ' ').trim();
+  return (code ? (rest ? `${code} · ${rest}` : code) : rest).slice(0, 240);
+}
+
 /** A Space's kind; null for a Direct conversation. The Office Space is always a group. */
 export function spaceKind(c: Conv): SpaceKind | null {
   if (c.kind !== 'space') return null;

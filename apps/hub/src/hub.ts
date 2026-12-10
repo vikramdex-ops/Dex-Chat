@@ -1108,7 +1108,8 @@ export class Hub {
     const rc = this.remoteConfig();
     if (!rc.enabled || !rc.url || !rc.allowJoin) return { ...r, outside: null };
     const code = setupCode({ url: rc.url, hubId: this.info.id, fp: this.fingerprint, name: this.info.name, invite: r.code });
-    return { ...r, outside: { code, link: `${rc.url.replace(/\/+$/, '')}/app/#${code}` } };
+    // the web app is served by the office's meeting site (the gateway sends /app/ there): no site, no browser link
+    return { ...r, outside: { code, link: rc.siteUrl ? `${rc.url.replace(/\/+$/, '')}/app/#${code}` : null } };
   }
 
   remoteConfig(): RemoteConfig {
@@ -1585,6 +1586,7 @@ export class Hub {
     const device = this.store.createDevice(frame.deviceId, user.id, frame.publicKey, account.hostname, first || invite ? 'approved' : 'pending');
     if (invite && 'invite' in invite) {
       this.guests.admit(user.id, invite.invite);
+      user = this.store.userById(user.id) ?? user; // with the badge and company the invite gave them
       this.emit('user.added', user);
     }
     if (first) {
@@ -2339,10 +2341,13 @@ export class Hub {
             throw err;
           }
         }
-        if (op === 'guests.inviteToSpace') {
+        if (typeof op === 'string' && op.startsWith('guests.')) {
           const me = this.store.userById(conn.userId!)!;
           try {
-            return this.guests.inviteToSpace(me, d, this.policies.get().spaceGuestInvites === true);
+            const result = this.guests.staffOp(op, me, d, this.policies.get().spaceGuestInvites === true);
+            // an invite also carries the way in from outside the office, when there is one
+            if ((op === 'guests.inviteToSpace' || op === 'guests.inviteDirect') && result) return this.guestOutside(result as Ops['admin.guests.invite']['res']);
+            if (result !== undefined) return result;
           } catch (err) {
             if (err instanceof GuestError || err instanceof MsgError) throw new OpError(err.message);
             throw err;

@@ -53,10 +53,10 @@ export async function launch(username: string, displayName: string, opts: { widt
   if (opts.rejoin) { await page.locator('.frame').waitFor({ timeout: 30000 }); return { app, page, userData }; }
   // join the hub
   if (opts.invite) {
-    await page.getByRole('button', { name: "I'm a guest with an invite code" }).click({ timeout: 20000 });
+    await page.getByRole('button', { name: "Join as a guest or client, with an invite code" }).click({ timeout: 20000 });
     await page.getByLabel('Guest invite code').fill(opts.invite);
     await page.locator('.hub-option').first().click({ timeout: 20000 });
-    await page.getByRole('button', { name: 'Join as a guest' }).click({ timeout: 20000 });
+    await page.getByRole('button', { name: 'Join as a guest or client', exact: true }).click({ timeout: 20000 });
   } else if (isoPort) {
     await page.locator('.onboard').waitFor({ timeout: 20000 });
     await page.locator('.stack-v .field .link').first().click();

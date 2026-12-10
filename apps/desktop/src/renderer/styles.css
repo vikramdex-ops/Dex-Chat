@@ -1648,3 +1648,31 @@ kbd { display: inline-grid; place-items: center; min-width: 24px; height: 22px; 
 @keyframes dictate-band { to { background-position: -300% 0; } }
 @keyframes dictate-pulse { 50% { opacity: .55; } }
 @media (prefers-reduced-motion: reduce) { .icon-btn.dictate.hearing, .dictate-pill, .icon-btn.dictate.hearing .dictate-pill span:last-child { animation: none; } .icon-btn.dictate.hearing .dictate-pill span:last-child { color: inherit; background: none; } .dictate-meter i { transition: none; } }
+
+/* Group details, roles, and the badge of anyone from outside the office (chat/GroupDetails.tsx, SpaceGuests.tsx) */
+.guest-badge, .role-chip { display: inline-flex; align-items: center; height: 15px; padding: 0 5px; border-radius: 3px; font: 600 9.5px/1 var(--font-mono); letter-spacing: .08em; text-transform: uppercase; vertical-align: 1px; white-space: nowrap; flex: none; }
+.guest-badge { background: var(--amber-soft); color: var(--amber-ink); }
+.guest-badge.client { background: var(--accent-soft); color: var(--accent-ink); }
+.guest-badge.pending { background: var(--subtle-2); color: var(--text-2); }
+.role-chip { background: var(--subtle-2); color: var(--text-2); }
+.role-chip.owner { background: var(--ok-soft); color: var(--ok); }
+.pane-title h2 .guest-badge { margin-left: 8px; }
+.group-details { display: grid; gap: 18px; }
+.group-details > section { display: grid; gap: 8px; padding-top: 14px; border-top: 1px dashed var(--stroke-strong); }
+.group-facts { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0; font-size: 12.5px; }
+.group-form { display: grid; gap: 6px; }
+.group-form .seg { justify-self: start; }
+.group-form textarea.input { resize: vertical; min-height: 52px; padding-top: 8px; padding-bottom: 8px; }
+.group-read { display: grid; gap: 4px; }
+.group-people { display: grid; max-height: 280px; overflow: auto; }
+.group-people .member-row { border-bottom: 1px solid var(--stroke); }
+.group-people .member-row:last-child { border-bottom: 0; }
+.member-acts { display: inline-flex; align-items: center; gap: 2px; flex: none; margin-left: auto; }
+.group-end { justify-content: space-between; }
+.guest-roster { display: grid; gap: 2px; }
+.guest-roster .label { margin-bottom: 4px; }
+.guest-roster .member-row .btn { margin-left: auto; flex: none; }
+.avatar.invite-tile { display: inline-grid; place-items: center; background: var(--subtle-2); color: var(--text-2); }
+.guest-with { display: grid; gap: 4px; max-height: 150px; overflow: auto; padding: 8px 10px; border: 1px solid var(--stroke); border-radius: var(--radius-m); }
+.guest-link { font-size: 12px; word-break: break-all; }
+.invite-outside { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--stroke-strong); font-size: 12.5px; }

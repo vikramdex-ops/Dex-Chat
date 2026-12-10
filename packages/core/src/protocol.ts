@@ -69,7 +69,14 @@ export interface PublicUser {
   readReceipts?: boolean;
   /** Out of office: until when, a note, and who to contact instead. */
   ooo: { until: number; message: string | null; delegateId: string | null } | null;
+  /** A guest's badge: someone from outside (a consultant) or a client, as their invite said; null or missing for a guest with no invite details and for everyone in the office. */
+  guestKind?: GuestKind | null;
+  /** A guest's company, from their invite. */
+  company?: string | null;
 }
+
+/** How a person from outside is badged: GUEST or CLIENT. */
+export type GuestKind = 'guest' | 'client';
 
 export interface Profile {
   departmentId: string | null;
@@ -125,6 +132,20 @@ export interface GuestInvite {
   /** Who it is for, as its maker wrote it (a Space invite asks for them). */
   guestName?: string | null;
   company?: string | null;
+  /** Where its maker means to send it (never used by the hub to send anything). */
+  email?: string | null;
+  /** The badge the guest gets: GUEST or CLIENT. */
+  kind?: GuestKind | null;
+  /** A one-to-one invite: the people in the office the guest gets a Direct conversation with (no Space). */
+  directWith?: string[];
+}
+
+/** Guests and open invites of one Space, or the ones a person made themselves. */
+export interface GuestRoster {
+  invites: GuestInvite[];
+  guests: Array<{ userId: string; until: number | null; invitedBy: string | null; inviteId: string | null; /** the viewer may end this guest's access */ canEnd: boolean }>;
+  /** The viewer may make and withdraw invites here. */
+  canInvite: boolean;
 }
 
 export interface CompliancePolicy {
@@ -373,6 +394,8 @@ export interface Conversation {
   archived: boolean;
   postPolicy: 'everyone' | 'moderators';
   moderators: string[];
+  /** Who adds people to a Space: any member, or its owner and admins only (missing on older hubs: any member). */
+  addPolicy?: 'everyone' | 'moderators';
 }
 
 export interface FileInfo {
@@ -417,7 +440,7 @@ export interface Message {
   /** A side-track reply also shown in the conversation: the message it answers. */
   inReplyTo?: { messageId: string; authorId: string } | null;
   /** A notice rather than something someone wrote: people joining, leaving, a rename. */
-  system?: { kind: 'joined' | 'left' | 'added' | 'removed' | 'renamed' | 'away'; users: string[]; name?: string; until?: number } | null;
+  system?: { kind: 'joined' | 'left' | 'added' | 'removed' | 'renamed' | 'away' | 'promoted' | 'demoted' | 'owner' | 'archived' | 'restored' | 'opened' | 'closed' | 'described'; users: string[]; name?: string; until?: number } | null;
   poll: PollView | null;
   form: FormView | null;
   /** An integration's interactive card (a step of a flow, Pick up where you left off…). */
@@ -953,11 +976,22 @@ export interface Ops extends FlowOps, BotOps, MessageKindOps, NibOps {
   'admin.guests.invite': {
     req: { spaceIds: string[]; accessDays: number; validDays: number; uses: number; note?: string };
     /** `outside`: when access from outside the office is on, a code (and browser link) that also carries the way in, so a guest can join from anywhere, in the app or a browser. */
-    res: GuestInvite & { code: string; outside: { code: string; link: string } | null };
+    /** `outside.link`: the web app with the code in it, for a browser with nothing installed; null until the office's meeting site (which serves the web app) is set up. */
+    res: GuestInvite & { code: string; outside: { code: string; link: string | null } | null };
   };
   'admin.guests.revokeInvite': { req: { id: string }; res: { ok: true } };
   /** Invite a guest to one Space, from that Space (its creator or moderators when the office allows it, or an administrator). Same result as the Control room's invite. */
-  'guests.inviteToSpace': { req: { convId: string; name: string; company?: string; days: number; note?: string }; res: Ops['admin.guests.invite']['res'] };
+  'guests.inviteToSpace': { req: { convId: string; name: string; company?: string; days: number; note?: string; email?: string; kind?: GuestKind }; res: Ops['admin.guests.invite']['res'] };
+  /** Invite a guest to a one-to-one with chosen people in the office: no Space; they get a Direct conversation with each. */
+  'guests.inviteDirect': { req: { userIds: string[]; name: string; company?: string; days: number; note?: string; email?: string; kind?: GuestKind }; res: Ops['admin.guests.invite']['res'] };
+  /** A Space's guests and its invites still open (for its people from the office). */
+  'guests.forConv': { req: { convId: string }; res: GuestRoster };
+  /** The one-to-one invites I made, and the guests who used them. */
+  'guests.mine': { req: void; res: GuestRoster };
+  /** Withdraw an invite: its maker, the Space's owner or admins, or an administrator. */
+  'guests.revokeInvite': { req: { id: string }; res: { ok: true } };
+  /** End a guest's access now: whoever invited them, the owner or admins of the Space they were invited to, or an administrator. */
+  'guests.end': { req: { userId: string }; res: { ok: true } };
   'admin.guests.list': { req: void; res: Array<{ user: PublicUser; until: number | null }> };
   'admin.guests.extend': { req: { userId: string; days: number }; res: { until: number } };
   'admin.guests.end': { req: { userId: string }; res: { ok: true } };
@@ -1030,7 +1064,9 @@ export interface Ops extends FlowOps, BotOps, MessageKindOps, NibOps {
   /** A Space's moderator takes someone out of it. */
   'conv.removeMember': { req: { convId: string; userId: string }; res: Conversation };
   'conv.addMembers': { req: { convId: string; userIds: string[] }; res: Conversation };
-  'conv.update': { req: { convId: string; name?: string; topic?: string | null }; res: Conversation };
+  'conv.update': { req: { convId: string; name?: string; topic?: string | null; /** closed (people are added) or open (anyone in the office can join) */ private?: boolean }; res: Conversation };
+  /** Hand a Space to another member: its owner, or an administrator. The owner before stays on as an admin. */
+  'conv.transfer': { req: { convId: string; userId: string }; res: Conversation };
   'conv.read': { req: { convId: string; messageId: string }; res: Conversation };
   /** This device received messages up to these (delivery receipts), several conversations at once. */
   'conv.delivered': { req: { items: Array<{ convId: string; messageId: string }> }; res: { ok: true } };
@@ -1040,7 +1076,7 @@ export interface Ops extends FlowOps, BotOps, MessageKindOps, NibOps {
   /** Spaces: archive (read-only) or restore; only its creator, a moderator or an administrator. */
   'conv.archive': { req: { convId: string; archived: boolean }; res: Conversation };
   /** Spaces: who may post, and moderators (they can pin, delete and change the Space). */
-  'conv.settings': { req: { convId: string; postPolicy?: 'everyone' | 'moderators'; moderators?: string[] }; res: Conversation };
+  'conv.settings': { req: { convId: string; postPolicy?: 'everyone' | 'moderators'; moderators?: string[]; /** who adds people: any member, or the owner and admins only */ addPolicy?: 'everyone' | 'moderators' }; res: Conversation };
   /** Mentions of you and replies in side-tracks you are part of (last 60 days), newest first. */
   'activity.list': { req: { kind?: 'all' | 'mentions' | 'replies'; before?: string }; res: { items: Array<{ kind: 'mention' | 'reply'; message: Message }>; hasMore: boolean } };
   /** Side-tracks you started or replied in, by latest reply. */

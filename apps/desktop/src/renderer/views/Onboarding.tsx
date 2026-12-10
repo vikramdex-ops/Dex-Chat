@@ -249,7 +249,7 @@ function Welcome({ state }: { state: AppState }) {
         </div>
       ) : (
         <div className="faint" style={{ fontSize: 13 }}>
-          <button type="button" className="link" onClick={() => setGuest(true)}>I'm a guest with an invite code</button>
+          <button type="button" className="link" onClick={() => setGuest(true)}>Join as a guest or client, with an invite code</button>
           {' · '}
           <button type="button" className="link" onClick={() => { setMode('pair'); setError(null); }}>I have a pairing code</button>
         </div>
@@ -261,7 +261,7 @@ function Welcome({ state }: { state: AppState }) {
       <button className="btn primary lg" type="submit" disabled={!canOffice || (guest && !/^DEX-?[A-Z2-9]{5}-?[A-Z2-9]{5}$/.test(invite.trim()))}
         title={busy ? undefined : !name.trim() ? 'Enter your name first' : manual && !address.trim() ? 'Enter the hub address first' : !manual && !selected ? 'Choose the office hub first' : guest && !/^DEX-?[A-Z2-9]{5}-?[A-Z2-9]{5}$/.test(invite.trim()) ? 'Enter the whole invite code first' : undefined}>
         {busy ? <span className="spinner" /> : null}
-        {guest ? 'Join as a guest' : 'Request access'}
+        {guest ? 'Join as a guest or client' : 'Request access'}
       </button>
     </form>
   );

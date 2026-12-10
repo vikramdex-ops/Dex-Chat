@@ -235,7 +235,11 @@ test('from outside the office: a guest joins with the code for outside from the 
   await owner.request('admin.remote.set', { allowJoin: true });
   const inv = await invite();
   assert.ok(inv.outside, 'a code for outside');
-  assert.equal(inv.outside.link, `${gateway!.url}/app/#${inv.outside.code}`);
+  assert.equal(inv.outside.link, null, 'no browser link until the meeting site, which serves the web app, is set up');
+  await owner.request('admin.remote.set', { siteUrl: 'http://127.0.0.1:8788' });
+  const withSite = await invite();
+  assert.equal(withSite.outside!.link, `${gateway!.url}/app/#${withSite.outside!.code}`);
+  await owner.request('admin.remote.set', { siteUrl: null });
   const r = parseSetupCode(inv.outside.code)!;
   assert.deepEqual(r, { url: gateway!.url, hubId: hub.info.id, fp: hub.fingerprint, name: hub.info.name, invite: inv.code });
 

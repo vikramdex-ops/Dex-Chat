@@ -38,13 +38,15 @@ export function GuestsAdmin({ users }: { users: PublicUser[] }) {
           <div className="guest-code">
             <div className="label">Invite code · shown once</div>
             <div className="code big selectable">{made.code}</div>
-            {made.outside ? (
-              <p className="faint" style={{ fontSize: 12.5, margin: 0 }}>Send your guest the <b>browser link</b>: it opens Dexterity Connect in their browser, from anywhere, with nothing to install. In the app, they paste the <b>code for the app</b> (it starts DXC1-) on the welcome screen. In your office, the short code above is enough: “I'm a guest with an invite code”.</p>
+            {made.outside && !made.outside.link ? (
+              <p className="faint" style={{ fontSize: 12.5, margin: 0 }}>From outside the office, your guest installs Dexterity Connect and pastes the <b>code for the app</b> (it starts DXC1-) on the welcome screen. There is no browser link yet: the web app is served by your office’s meeting site, which is not set up (Control room ▸ Outside the office). In your office, the short code above is enough.</p>
+            ) : made.outside ? (
+              <p className="faint" style={{ fontSize: 12.5, margin: 0 }}>Send your guest the <b>browser link</b>: it opens Dexterity Connect in their browser, from anywhere, with nothing to install. In the app, they paste the <b>code for the app</b> (it starts DXC1-) on the welcome screen. In your office, the short code above is enough: “Join as a guest or client, with an invite code”.</p>
             ) : (
-              <p className="faint" style={{ fontSize: 12.5, margin: 0 }}>Send this code to your guest. They install Dexterity Connect on your office network, choose “I'm a guest with an invite code” and paste it. To let guests join from anywhere, in a browser too, turn on access from outside (Control room ▸ Outside the office) and “New devices may ask to join from outside”, then make a new code.</p>
+              <p className="faint" style={{ fontSize: 12.5, margin: 0 }}>Send this code to your guest. They install Dexterity Connect on your office network, choose “Join as a guest or client, with an invite code” and paste it. To let guests join from anywhere, in a browser too, turn on access from outside (Control room ▸ Outside the office) and “New devices may ask to join from outside”, then make a new code.</p>
             )}
             <div className="row-actions">
-              {made.outside && <button className="btn primary" onClick={() => { void navigator.clipboard.writeText(made.outside!.link); toast('Browser link copied'); }}><Icon name="copy" size={15} />Copy browser link</button>}
+              {made.outside?.link && <button className="btn primary" onClick={() => { void navigator.clipboard.writeText(made.outside!.link!); toast('Browser link copied'); }}><Icon name="copy" size={15} />Copy browser link</button>}
               {made.outside && <button className="btn ghost" onClick={() => { void navigator.clipboard.writeText(made.outside!.code); toast('Code for the app copied'); }}><Icon name="copy" size={15} />Copy code for the app</button>}
               <button className={made.outside ? 'btn ghost' : 'btn primary'} onClick={() => { void navigator.clipboard.writeText(made.code); toast('Code copied'); }}><Icon name="copy" size={15} />Copy code</button>
               <button className="btn ghost" onClick={() => setMade(null)}>Done</button>

@@ -23,7 +23,7 @@ const toReport = (r: ReportRow): ReportItem => ({
 function parseSystem(raw: string): Message['system'] {
   try {
     const s = JSON.parse(raw) as { kind?: string; users?: unknown; name?: unknown };
-    if (!['joined', 'left', 'added', 'removed', 'renamed', 'away'].includes(String(s.kind))) return null;
+    if (!['joined', 'left', 'added', 'removed', 'renamed', 'away', 'promoted', 'demoted', 'owner', 'archived', 'restored', 'opened', 'closed', 'described'].includes(String(s.kind))) return null;
     return { kind: s.kind as NonNullable<Message['system']>['kind'], users: Array.isArray(s.users) ? s.users.map(String).slice(0, 50) : [], ...(typeof s.name === 'string' ? { name: s.name } : {}), ...(typeof (s as { until?: unknown }).until === 'number' ? { until: (s as { until: number }).until } : {}) };
   } catch { return null; }
 }
@@ -118,7 +118,7 @@ CREATE TABLE IF NOT EXISTS form_responses (
 CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(body, message_id UNINDEXED, conv_id UNINDEXED, tokenize = 'unicode61 remove_diacritics 2');
 `;
 
-interface ConvRow { id: string; kind: 'space' | 'direct'; name: string | null; topic: string | null; private: number; everyone: number; created_by: string; created_at: number; archived: number; post_policy: 'everyone' | 'moderators' }
+interface ConvRow { id: string; kind: 'space' | 'direct'; name: string | null; topic: string | null; private: number; everyone: number; created_by: string; created_at: number; archived: number; post_policy: 'everyone' | 'moderators'; add_policy?: 'everyone' | 'moderators' }
 export interface MsgRow { id: string; conv_id: string; author_id: string; body: string; parent_id: string | null; created_at: number; edited_at: number | null; deleted: number; pinned: number; pin_until?: number | null; client_id: string | null; forwarded: string | null; ref?: string | null; system?: string | null; reply_to?: string | null; removed_by?: string | null; removed_reason?: string | null; plain?: string | null }
 
 const SEALED_FILES_ONLY = 'Encrypted files stay in the end-to-end encrypted Direct conversation they were sent in. Save the file and attach it again to share it somewhere else.';
@@ -254,6 +254,8 @@ export class Messaging {
     add('conv_members', 'last_delivered_id', 'TEXT');
     add('conversations', 'archived', 'INTEGER NOT NULL DEFAULT 0');
     add('conversations', 'post_policy', "TEXT NOT NULL DEFAULT 'everyone'");
+    // who adds people to a Space: any member, or its owner and admins only
+    add('conversations', 'add_policy', "TEXT NOT NULL DEFAULT 'everyone'");
     // hubs upgraded from a version without search: index what is already there
     db.exec('CREATE TABLE IF NOT EXISTS search_rows (n INTEGER PRIMARY KEY, message_id TEXT NOT NULL UNIQUE)');
     const indexed = (db.prepare('SELECT COUNT(*) AS n FROM messages_fts').get() as { n: number }).n;
@@ -328,6 +330,11 @@ export class Messaging {
     return !!this.db.prepare('SELECT 1 FROM conv_members WHERE conv_id = ? AND user_id = ? AND moderator = 1').get(c.id, user.id);
   }
 
+  /** The Space's owner (whoever made it, or was handed it), or an administrator of the office. */
+  private owns(c: ConvRow, user: PublicUser): boolean {
+    return user.role === 'owner' || user.role === 'admin' || c.created_by === user.id;
+  }
+
   /** Called on the hub timer: timed mutes end. */
   tick(now = Date.now()): void {
     // pins that end by themselves
@@ -381,7 +388,7 @@ export class Messaging {
       reads: this.readsFor(c.id, viewer),
       delivered: this.deliveredFor(c.id),
       pinnedAt: m?.pinned_at ?? null, section: m?.section ?? null, mutedUntil: m?.muted_until ?? null,
-      archived: !!c.archived, postPolicy: c.post_policy ?? 'everyone',
+      archived: !!c.archived, postPolicy: c.post_policy ?? 'everyone', addPolicy: c.add_policy ?? 'everyone',
       moderators: (this.db.prepare('SELECT user_id FROM conv_members WHERE conv_id = ? AND moderator = 1').all(c.id) as Array<{ user_id: string }>).map((r) => r.user_id),
     };
   }
@@ -422,7 +429,7 @@ export class Messaging {
         reads: Object.fromEntries(list.filter((r) => r.user_id === viewer || (share && r.receipts !== 0)).map((r) => [r.user_id, r.last_read_id])),
         delivered: Object.fromEntries(list.flatMap((r) => (r.last_delivered_id ? [[r.user_id, r.last_delivered_id] as const] : []))),
         pinnedAt: o?.pinned_at ?? null, section: o?.section ?? null, mutedUntil: o?.muted_until ?? null,
-        archived: !!c.archived, postPolicy: c.post_policy ?? 'everyone',
+        archived: !!c.archived, postPolicy: c.post_policy ?? 'everyone', addPolicy: c.add_policy ?? 'everyone',
         moderators: list.filter((r) => r.moderator === 1).map((r) => r.user_id),
       };
     });
@@ -730,10 +737,23 @@ export class Messaging {
         if (c.everyone) throw new MsgError('Everyone stays in the Office space.');
         if (c.kind === 'direct' && this.members(c.id).length <= 2) throw new MsgError('You can mute a Direct conversation, but not leave it.');
         const before = this.members(c.id);
+        // an owner who leaves hands the Space on: to its longest-standing admin, else its longest-standing member from the office
+        let heir: string | null = null;
+        if (c.kind === 'space' && c.created_by === me.id) {
+          const staff = (this.db.prepare('SELECT user_id, moderator FROM conv_members WHERE conv_id = ? AND user_id != ? ORDER BY joined_at').all(c.id, me.id) as Array<{ user_id: string; moderator: number }>)
+            .filter((r) => { const u = this.users().find((x) => x.id === r.user_id); return !!u && u.role !== 'guest' && u.role !== 'bot'; });
+          heir = (staff.find((r) => r.moderator === 1) ?? staff[0])?.user_id ?? null;
+          if (!heir && before.length > 1) throw new MsgError('Only guests would be left here. Archive the Space, or add a colleague before you leave.');
+        }
         this.db.prepare('DELETE FROM conv_members WHERE conv_id = ? AND user_id = ?').run(c.id, me.id);
+        if (heir) {
+          this.db.prepare('UPDATE conversations SET created_by = ? WHERE id = ?').run(heir, c.id);
+          this.db.prepare('UPDATE conv_members SET moderator = 0 WHERE conv_id = ? AND user_id = ?').run(c.id, heir);
+        }
         this.deliver([me.id], 'conv.removed', () => ({ convId: c.id }));
         this.pushConv(c.id, before.filter((u) => u !== me.id));
         this.notice(c.id, me.id, 'left', [me.id]);
+        if (heir) this.notice(c.id, me.id, 'owner', [heir]);
         return { ok: true };
       }
 
@@ -803,6 +823,7 @@ export class Messaging {
         const uid = String(d.userId ?? '');
         if (uid === me.id) throw new MsgError('Leave the Space instead.');
         if (!this.isMember(c.id, uid)) throw new MsgError('They are not in this Space.');
+        if (uid === c.created_by && me.role !== 'owner' && me.role !== 'admin') throw new MsgError('The owner of a Space cannot be removed from it.');
         const before = this.members(c.id);
         this.db.prepare('DELETE FROM conv_members WHERE conv_id = ? AND user_id = ?').run(c.id, uid);
         this.deliver([uid], 'conv.removed', () => ({ convId: c.id }));
@@ -816,6 +837,8 @@ export class Messaging {
         if (c.everyone) throw new MsgError('Everyone is already in the Office space.');
         if (me.role === 'guest') throw new MsgError('Guests cannot add people.');
         if (c.kind === 'direct') throw new MsgError('Start a new Direct conversation or a Space to include more people.');
+        if (c.archived) throw new MsgError('This Space is archived. Restore it before adding anyone.');
+        if (c.add_policy === 'moderators' && !this.isModerator(c, me)) throw new MsgError('Only the owner and admins of this Space add people to it.');
         const ids = Array.isArray(d.userIds) ? (d.userIds.filter(knownUser) as string[]) : [];
         const fresh = ids.filter((u) => !this.isMember(c.id, u));
         for (const u of ids) this.addMember(c.id, u);
@@ -831,9 +854,15 @@ export class Messaging {
         const name = d.name !== undefined ? str(d.name, 60) : c.name;
         if (!name) throw new MsgError('A Space needs a name.');
         const topic = d.topic === undefined ? c.topic : d.topic === null ? null : str(d.topic, 240) || null;
-        this.db.prepare('UPDATE conversations SET name = ?, topic = ? WHERE id = ?').run(name, topic, c.id);
+        if (name.toLowerCase() !== (c.name ?? '').toLowerCase() && this.db.prepare(`SELECT 1 FROM conversations WHERE kind = 'space' AND name = ? COLLATE NOCASE AND id != ?`).get(name, c.id)) throw new MsgError('A Space with that name already exists.');
+        // open or closed: the owner's choice (the Office space is always open)
+        const priv = typeof d.private === 'boolean' && !c.everyone ? (d.private ? 1 : 0) : c.private;
+        if (priv !== c.private && !this.owns(c, me)) throw new MsgError('Only the owner of this Space or an administrator can open or close it.');
+        this.db.prepare('UPDATE conversations SET name = ?, topic = ?, private = ? WHERE id = ?').run(name, topic, priv, c.id);
         this.pushConv(c.id);
         if (name !== c.name) this.notice(c.id, me.id, 'renamed', [], name);
+        if (topic !== c.topic) this.notice(c.id, me.id, 'described', [], topic ?? undefined);
+        if (priv !== c.private) this.notice(c.id, me.id, priv ? 'closed' : 'opened', []);
         return this.view(this.conv(c.id)!, me.id);
       }
 
@@ -895,10 +924,30 @@ export class Messaging {
       case 'conv.archive': {
         const c = this.requireMember(String(d.convId), me.id);
         if (c.kind !== 'space' || c.everyone) throw new MsgError('Only Spaces can be archived.');
-        if (!this.isModerator(c, me)) throw new MsgError('Only the person who created this Space, a moderator or an administrator can archive it.');
-        this.db.prepare('UPDATE conversations SET archived = ? WHERE id = ?').run(d.archived === true ? 1 : 0, c.id);
+        if (!this.owns(c, me)) throw new MsgError(d.archived === true ? 'Only the owner of this Space or an administrator can archive it.' : 'Only the owner of this Space or an administrator can restore it.');
+        const archived = d.archived === true ? 1 : 0;
+        this.db.prepare('UPDATE conversations SET archived = ? WHERE id = ?').run(archived, c.id);
         this.pushConv(c.id);
+        if (archived !== c.archived) this.notice(c.id, me.id, archived ? 'archived' : 'restored', []);
         return this.view(this.conv(c.id)!, me.id);
+      }
+
+      case 'conv.transfer': {
+        const c = this.requireMember(String(d.convId), me.id);
+        if (c.kind !== 'space' || c.everyone) throw new MsgError('Only Spaces have an owner to change.');
+        if (!this.owns(c, me)) throw new MsgError('Only the owner of this Space or an administrator can hand it to someone else.');
+        const uid = String(d.userId ?? '');
+        const to = this.users().find((u) => u.id === uid);
+        if (!to || !this.isMember(c.id, uid)) throw new MsgError('Choose someone in this Space.');
+        if (to.role === 'guest' || to.role === 'bot') throw new MsgError('A Space is owned by someone from the office.');
+        if (uid === c.created_by) return this.view(c, me.id);
+        // the owner before stays on as an admin (when still in the Space)
+        this.db.prepare('UPDATE conv_members SET moderator = 1 WHERE conv_id = ? AND user_id = ?').run(c.id, c.created_by);
+        this.db.prepare('UPDATE conv_members SET moderator = 0 WHERE conv_id = ? AND user_id = ?').run(c.id, uid);
+        this.db.prepare('UPDATE conversations SET created_by = ? WHERE id = ?').run(uid, c.id);
+        this.pushConv(c.id);
+        this.notice(c.id, me.id, 'owner', [uid]);
+        return this.view(this.conv(c.id)!, me.id) satisfies Ops['conv.transfer']['res'];
       }
 
       case 'conv.settings': {
@@ -906,12 +955,29 @@ export class Messaging {
         if (c.kind !== 'space') throw new MsgError('Only Spaces have these settings.');
         if (!this.isModerator(c, me)) throw new MsgError('Only the person who created this Space, a moderator or an administrator can change it.');
         if (d.postPolicy === 'everyone' || d.postPolicy === 'moderators') this.db.prepare('UPDATE conversations SET post_policy = ? WHERE id = ?').run(d.postPolicy, c.id);
+        if (d.addPolicy === 'everyone' || d.addPolicy === 'moderators') this.db.prepare('UPDATE conversations SET add_policy = ? WHERE id = ?').run(d.addPolicy, c.id);
+        let promoted: string[] = [];
+        let demoted: string[] = [];
         if (Array.isArray(d.moderators)) {
-          const want = new Set(d.moderators.filter((x): x is string => typeof x === 'string'));
+          // admins are members from the office: never a guest, an integration or someone outside the Space
+          const people = new Map(this.users().map((u) => [u.id, u] as const));
+          const members = new Set(this.members(c.id));
+          const want = new Set(d.moderators.filter((x): x is string => typeof x === 'string' && x !== c.created_by));
+          for (const u of want) {
+            const p = people.get(u);
+            if (!members.has(u) || !p) throw new MsgError('Only people in this Space can be its admins.');
+            if (p.role === 'guest') throw new MsgError('A guest cannot be an admin of a Space.');
+            if (p.role === 'bot') throw new MsgError('An integration cannot be an admin of a Space.');
+          }
+          const had = new Set((this.db.prepare('SELECT user_id FROM conv_members WHERE conv_id = ? AND moderator = 1').all(c.id) as Array<{ user_id: string }>).map((r) => r.user_id));
+          promoted = [...want].filter((u) => !had.has(u));
+          demoted = [...had].filter((u) => !want.has(u));
           this.db.prepare('UPDATE conv_members SET moderator = 0 WHERE conv_id = ?').run(c.id);
           for (const u of want) this.db.prepare('UPDATE conv_members SET moderator = 1 WHERE conv_id = ? AND user_id = ?').run(c.id, u);
         }
         this.pushConv(c.id);
+        if (promoted.length) this.notice(c.id, me.id, 'promoted', promoted);
+        if (demoted.length) this.notice(c.id, me.id, 'demoted', demoted);
         return this.view(this.conv(c.id)!, me.id);
       }
 
@@ -1475,6 +1541,33 @@ export class Messaging {
     this.deliver(this.members(msg.conv_id), 'msg.removed', () => ({ convId: msg.conv_id, messageIds: ids }));
     this.pushConv(msg.conv_id);
     return ids.length;
+  }
+
+  /** A guest comes into a Space through an invite: they are added, and the Space is told who invited them. */
+  admitGuest(convId: string, guestId: string, inviterId: string): void {
+    const c = this.conv(convId);
+    if (!c || c.kind !== 'space' || c.everyone || this.isMember(convId, guestId)) return;
+    this.addMember(convId, guestId);
+    this.pushConv(convId);
+    this.notice(convId, inviterId, 'added', [guestId]);
+  }
+
+  /** The one-to-one Direct conversation of two people, made when there is none yet. */
+  ensureDirect(a: string, b: string): string {
+    const key = [a, b].sort().join(',');
+    const existing = this.db.prepare('SELECT id FROM conversations WHERE direct_key = ?').get(key) as { id: string } | undefined;
+    if (existing) return existing.id;
+    const id = ulid();
+    this.db.prepare(`INSERT INTO conversations (id, kind, private, direct_key, created_by, created_at) VALUES (?, 'direct', 1, ?, ?, ?)`).run(id, key, b, Date.now());
+    for (const u of [a, b]) this.addMember(id, u);
+    this.pushConv(id);
+    return id;
+  }
+
+  /** The Space's owner, or an administrator. */
+  ownsConv(convId: string, user: PublicUser): boolean {
+    const c = this.conv(convId);
+    return !!c && this.owns(c, user);
   }
 
   /** The conversation row for a member (throws otherwise). */

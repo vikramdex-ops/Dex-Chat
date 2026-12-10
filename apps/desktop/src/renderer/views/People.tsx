@@ -59,7 +59,7 @@ const PersonCard = memo(function PersonCard({ u, meId, selected, flash, online, 
           <span className="line" translate="no" title={u.displayName}>{u.displayName}</span>
           {u.id === meId && <span className="chip accent">You</span>}
           {(u.role === 'owner' || u.role === 'admin') && <span className="chip">{ROLE_LABEL[u.role]}</span>}
-          {u.role === 'guest' && <span className="chip guest">Guest</span>}
+          {u.role === 'guest' && <span className="chip guest">{u.guestKind === 'client' ? 'Client' : 'Guest'}{u.company ? ` · ${u.company}` : ''}</span>}
         </div>
         <div className="line muted" translate={u.title ? 'no' : undefined} title={u.title || undefined}>{u.title || (online ? 'Online' : 'Offline')}</div>
         <div className="line faint" translate="no">{department ?? u.account}</div>

@@ -4,12 +4,15 @@
 import crypto from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { ulid } from '@dex/core';
-import type { GuestInvite, Ops, PublicUser } from '@dex/core';
+import type { GuestInvite, GuestRoster, Ops, PublicUser } from '@dex/core';
 import { GUEST_NAME_LIMIT, SPACE_GUEST_DAYS, SPACE_INVITE_VALID_DAYS } from '@dex/core/spaceguests';
 import type { Store } from './store.ts';
 import type { Messaging } from './messaging.ts';
 
 export class GuestError extends Error {}
+
+/** An address someone could write to: one @, a dot in the domain, nothing that breaks a mail link. */
+const EMAIL_RE = /^[^\s@<>(),;:"'\\]+@[^\s@<>(),;:"'\\]+\.[^\s@<>(),;:"'\\.]{2,}$/;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS guest_invites (
@@ -33,7 +36,7 @@ CREATE TABLE IF NOT EXISTS guest_access (
 );
 `;
 
-interface InviteRow { id: string; code_hash: string; hint: string; space_ids: string; access_days: number; expires_at: number; uses: number; max_uses: number; note: string | null; created_by: string; created_at: number; revoked: number; created_in_space: string | null; guest_name: string | null; company: string | null }
+interface InviteRow { id: string; code_hash: string; hint: string; space_ids: string; access_days: number; expires_at: number; uses: number; max_uses: number; note: string | null; created_by: string; created_at: number; revoked: number; email?: string | null; kind?: string | null; direct_with?: string | null; created_in_space: string | null; guest_name: string | null; company: string | null }
 
 const DAY = 86400_000;
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -61,13 +64,27 @@ export class Guests {
     this.db.exec(SCHEMA);
     // invites made from a Space (docs/SPACE-GUESTS.md)
     const cols = new Set((this.db.prepare('PRAGMA table_info(guest_invites)').all() as Array<{ name: string }>).map((c) => c.name));
-    for (const col of ['created_in_space', 'guest_name', 'company']) if (!cols.has(col)) this.db.exec(`ALTER TABLE guest_invites ADD COLUMN ${col} TEXT`);
+    for (const col of ['created_in_space', 'guest_name', 'company', 'email', 'kind', 'direct_with']) if (!cols.has(col)) this.db.exec(`ALTER TABLE guest_invites ADD COLUMN ${col} TEXT`);
   }
 
   private view(r: InviteRow): GuestInvite {
     let spaceIds: string[] = [];
     try { spaceIds = JSON.parse(r.space_ids) as string[]; } catch { /* none */ }
-    return { id: r.id, hint: r.hint, spaceIds, accessDays: r.access_days, expiresAt: r.expires_at, uses: r.uses, maxUses: r.max_uses, note: r.note, createdBy: r.created_by, createdAt: r.created_at, revoked: !!r.revoked, createdInSpace: r.created_in_space, guestName: r.guest_name, company: r.company };
+    return { id: r.id, hint: r.hint, spaceIds, accessDays: r.access_days, expiresAt: r.expires_at, uses: r.uses, maxUses: r.max_uses, note: r.note, createdBy: r.created_by, createdAt: r.created_at, revoked: !!r.revoked, createdInSpace: r.created_in_space, guestName: r.guest_name, company: r.company,
+      email: r.email ?? null, kind: r.kind === 'client' ? 'client' : r.kind === 'guest' ? 'guest' : null, ...(r.direct_with ? { directWith: this.ids(r.direct_with) } : {}) };
+  }
+
+  private ids(raw: string | null | undefined): string[] {
+    try { const v = JSON.parse(raw ?? '[]') as unknown; return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []; } catch { return []; }
+  }
+
+  private row(id: string): InviteRow | undefined {
+    return this.db.prepare('SELECT * FROM guest_invites WHERE id = ?').get(id) as InviteRow | undefined;
+  }
+
+  /** Still usable: not withdrawn, not used up, not past its date. */
+  private open(r: InviteRow, now = Date.now()): boolean {
+    return !r.revoked && r.uses < r.max_uses && r.expires_at >= now;
   }
 
   /** A usable invite for this code, or a reason it cannot be used. */
@@ -86,8 +103,16 @@ export class Guests {
     const until = Date.now() + invite.accessDays * DAY;
     this.db.prepare('INSERT INTO guest_access (user_id, until, invite_id) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET until = excluded.until, invite_id = excluded.invite_id').run(userId, until, invite.id);
     for (const sid of invite.spaceIds) {
-      try { this.messaging.ensureMember(sid, userId); } catch { /* Space was deleted */ }
+      // a Space is told who invited them; anything else is joined quietly, as before
+      try { this.messaging.admitGuest(sid, userId, invite.createdBy); this.messaging.ensureMember(sid, userId); } catch { /* Space was deleted */ }
     }
+    // a one-to-one invite: a Direct conversation with each of the people it names who are still here
+    const staff = new Set(this.store.activeUsers().filter((u) => u.role !== 'guest' && u.role !== 'bot').map((u) => u.id));
+    for (const uid of invite.directWith ?? []) {
+      if (staff.has(uid)) try { this.messaging.ensureDirect(userId, uid); } catch { /* not possible now */ }
+    }
+    // the badge people see beside the guest's name: GUEST or CLIENT, and their company
+    if (invite.kind || invite.company) this.store.setGuestDetails(userId, invite.kind === 'client' ? 'client' : 'guest', invite.company ?? null);
     this.store.audit(null, 'guest.joined', userId, { invite: invite.hint, until });
   }
 
@@ -133,20 +158,119 @@ export class Guests {
     if (!admin && !(allowed && this.messaging.moderates(convId, me))) {
       throw new GuestError(allowed ? 'Only the person who created this Space, its moderators or an administrator can invite guests to it.' : 'Ask an administrator to invite guests: the office has not turned on guest invites from Spaces.');
     }
-    const name = typeof d.name === 'string' ? d.name.trim().slice(0, GUEST_NAME_LIMIT) : '';
+    return this.make(me, d, { spaceIds: [convId], space: convId, directWith: null });
+  }
+
+  /** What every invite for one named guest carries, checked: name, company, email, badge, days, note. */
+  private make(me: PublicUser, d: Record<string, unknown>, to: { spaceIds: string[]; space: string | null; directWith: string[] | null }): Ops['guests.inviteToSpace']['res'] {
+    const text = (v: unknown, label: string) => {
+      if (v !== undefined && v !== null && typeof v !== 'string') throw new GuestError(`${label} must be text.`);
+      // no line breaks or control characters: these go into an invitation and a mail link
+      return typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim() : '';
+    };
+    const name = text(d.name, 'The name').slice(0, GUEST_NAME_LIMIT);
     if (!name) throw new GuestError('Write the guest’s name.');
-    const company = typeof d.company === 'string' ? d.company.trim().slice(0, GUEST_NAME_LIMIT) || null : null;
+    const company = text(d.company, 'The company').slice(0, GUEST_NAME_LIMIT) || null;
+    const email = text(d.email, 'The email address') || null;
+    if (email && (email.length > 254 || !EMAIL_RE.test(email))) throw new GuestError('That email address does not look right.');
+    if (d.kind !== undefined && d.kind !== 'guest' && d.kind !== 'client') throw new GuestError('Choose Guest or Client.');
+    const kind = d.kind === 'client' ? 'client' : 'guest';
     if (!(SPACE_GUEST_DAYS as readonly number[]).includes(d.days as number)) throw new GuestError(`Choose ${SPACE_GUEST_DAYS.join(', ')} days.`);
     const accessDays = d.days as number;
-    const note = typeof d.note === 'string' ? d.note.trim().slice(0, 120) || null : null;
+    const note = text(d.note, 'The note').slice(0, 120) || null;
     const code = newCode();
     const id = ulid();
     const now = Date.now();
-    this.db.prepare(`INSERT INTO guest_invites (id, code_hash, hint, space_ids, access_days, expires_at, max_uses, note, created_by, created_at, created_in_space, guest_name, company) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)`)
-      .run(id, hash(code), code.slice(-4), JSON.stringify([convId]), accessDays, now + SPACE_INVITE_VALID_DAYS * DAY, note, me.id, now, convId, name, company);
-    this.store.audit(me.id, 'guest.invite', null, { hint: code.slice(-4), spaces: 1, accessDays, uses: 1, fromSpace: convId });
-    const r = this.db.prepare('SELECT * FROM guest_invites WHERE id = ?').get(id) as unknown as InviteRow;
-    return { ...this.view(r), code } satisfies Ops['guests.inviteToSpace']['res'];
+    this.db.prepare(`INSERT INTO guest_invites (id, code_hash, hint, space_ids, access_days, expires_at, max_uses, note, created_by, created_at, created_in_space, guest_name, company, email, kind, direct_with) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(id, hash(code), code.slice(-4), JSON.stringify(to.spaceIds), accessDays, now + SPACE_INVITE_VALID_DAYS * DAY, note, me.id, now, to.space, name, company, email, kind, to.directWith ? JSON.stringify(to.directWith) : null);
+    this.store.audit(me.id, 'guest.invite', null, { hint: code.slice(-4), spaces: to.spaceIds.length, accessDays, uses: 1, ...(to.space ? { fromSpace: to.space } : {}), ...(to.directWith ? { directWith: to.directWith.length } : {}) });
+    return { ...this.view(this.row(id)!), code, outside: null } satisfies Ops['guests.inviteToSpace']['res'];
+  }
+
+  /**
+   * Invite a guest to a one-to-one with chosen people in the office: no Space. An administrator
+   * chooses anyone; others (when the office allows guest invites outside the Control room) must be
+   * one of the people chosen. The guest sees only those people.
+   */
+  inviteDirect(me: PublicUser, d: Record<string, unknown>, allowed: boolean): Ops['guests.inviteDirect']['res'] {
+    if (me.role === 'guest' || me.role === 'bot') throw new GuestError('Only people in the office can invite guests.');
+    const admin = me.role === 'owner' || me.role === 'admin';
+    if (!admin && !allowed) throw new GuestError('Ask an administrator to invite guests: the office has not turned on guest invites from Spaces.');
+    if (!Array.isArray(d.userIds)) throw new GuestError('Choose who the guest will talk to.');
+    const staff = new Map(this.store.activeUsers().filter((u) => u.role !== 'guest' && u.role !== 'bot').map((u) => [u.id, u] as const));
+    const ids = [...new Set(d.userIds.filter((x): x is string => typeof x === 'string'))];
+    if (!ids.length) throw new GuestError('Choose who the guest will talk to.');
+    if (ids.length > 10) throw new GuestError('Choose up to 10 people. For more, invite the guest to a Space.');
+    if (ids.some((u) => !staff.has(u))) throw new GuestError('A guest can be put in touch with people in the office only.');
+    if (!admin && !ids.includes(me.id)) throw new GuestError('Include yourself: you can invite a guest to talk to you, and colleagues you choose as well.');
+    return this.make(me, d, { spaceIds: [], space: null, directWith: ids });
+  }
+
+  private mayManage(me: PublicUser, r: InviteRow | undefined): boolean {
+    if (me.role === 'owner' || me.role === 'admin') return true;
+    if (!r || me.role === 'guest' || me.role === 'bot') return false;
+    if (r.created_by === me.id) return true;
+    if (!r.created_in_space) return false;
+    try { return this.messaging.moderates(r.created_in_space, me); } catch { return false; }
+  }
+
+  private roster(me: PublicUser, invites: InviteRow[], guestIds: string[], canInvite: boolean): GuestRoster {
+    const access = (id: string) => this.db.prepare('SELECT until, invite_id FROM guest_access WHERE user_id = ?').get(id) as { until: number | null; invite_id: string | null } | undefined;
+    return {
+      invites: invites.filter((r) => this.open(r)).map((r) => this.view(r)),
+      guests: guestIds.map((userId) => {
+        const a = access(userId);
+        const inv = a?.invite_id ? this.row(a.invite_id) : undefined;
+        return { userId, until: a?.until ?? null, invitedBy: inv?.created_by ?? null, inviteId: inv?.id ?? null, canEnd: this.mayManage(me, inv) };
+      }),
+      canInvite,
+    };
+  }
+
+  /** The ops anyone in the office may call (each checks who is asking). `allowed`: the office lets Space admins invite guests. */
+  staffOp(op: string, me: PublicUser, d: Record<string, unknown>, allowed: boolean): unknown {
+    if (me.role === 'guest' || me.role === 'bot') throw new GuestError('Only people in the office can do that.');
+    const admin = me.role === 'owner' || me.role === 'admin';
+    switch (op) {
+      case 'guests.inviteToSpace': return this.inviteToSpace(me, d, allowed);
+      case 'guests.inviteDirect': return this.inviteDirect(me, d, allowed);
+
+      case 'guests.forConv': {
+        const convId = typeof d.convId === 'string' ? d.convId : '';
+        const c = this.messaging.memberConv(convId, me.id) as { kind: string; everyone: number; archived: number };
+        const people = new Map(this.store.activeUsers().map((u) => [u.id, u] as const));
+        const guests = this.messaging.members(convId).filter((u) => people.get(u)?.role === 'guest');
+        const invites = c.kind === 'space' ? this.db.prepare('SELECT * FROM guest_invites WHERE created_in_space = ? ORDER BY created_at DESC LIMIT 100').all(convId) as unknown as InviteRow[] : [];
+        const canInvite = c.kind === 'space' && !c.everyone && !c.archived && (admin || (allowed && this.messaging.moderates(convId, me)));
+        return this.roster(me, invites, guests, canInvite) satisfies Ops['guests.forConv']['res'];
+      }
+
+      case 'guests.mine': {
+        const invites = this.db.prepare('SELECT * FROM guest_invites WHERE created_by = ? AND direct_with IS NOT NULL ORDER BY created_at DESC LIMIT 100').all(me.id) as unknown as InviteRow[];
+        const active = new Set(this.store.activeUsers().filter((u) => u.role === 'guest').map((u) => u.id));
+        const guests = (this.db.prepare(`SELECT a.user_id FROM guest_access a JOIN guest_invites i ON i.id = a.invite_id WHERE i.created_by = ? AND i.direct_with IS NOT NULL`).all(me.id) as Array<{ user_id: string }>)
+          .map((r) => r.user_id).filter((u) => active.has(u));
+        return this.roster(me, invites, guests, admin || allowed) satisfies Ops['guests.mine']['res'];
+      }
+
+      case 'guests.revokeInvite': {
+        const r = this.row(String(d.id ?? ''));
+        if (!r || !this.mayManage(me, r)) throw new GuestError('Invite not found.');
+        this.db.prepare('UPDATE guest_invites SET revoked = 1 WHERE id = ?').run(r.id);
+        this.store.audit(me.id, 'guest.inviteRevoked', r.id, null);
+        return { ok: true } satisfies Ops['guests.revokeInvite']['res'];
+      }
+
+      case 'guests.end': {
+        const u = typeof d.userId === 'string' ? this.store.userById(d.userId) : null;
+        const a = u ? this.db.prepare('SELECT invite_id FROM guest_access WHERE user_id = ?').get(u.id) as { invite_id: string | null } | undefined : undefined;
+        if (!u || u.role !== 'guest' || !this.mayManage(me, a?.invite_id ? this.row(a.invite_id) : undefined)) throw new GuestError('Guest not found.');
+        this.db.prepare('UPDATE guest_access SET until = NULL WHERE user_id = ?').run(u.id);
+        this.end(u.id, me.id, 'guest.ended');
+        return { ok: true } satisfies Ops['guests.end']['res'];
+      }
+    }
+    return undefined;
   }
 
   handle(op: string, me: PublicUser, d: Record<string, unknown>): unknown {
