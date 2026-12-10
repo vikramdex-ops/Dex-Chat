@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { CalendarFeedInfo, Session } from '@dex/core';
 import type { AppState } from '../../shared/bridge.ts';
-import { Icon, Toggle, relativeTime, useToast } from '../ui.tsx';
+import { Icon, Toggle, relativeTime, useToast, confirmAction } from '../ui.tsx';
 import './continuity.css';
 import { ZohoCalendarSettings } from './ZohoCalendar.tsx';
 
@@ -98,7 +98,7 @@ export function CalendarFeedSettings({ state, session }: { state: AppState; sess
             <div>{info.lastFetchedAt ? `A calendar app last fetched it ${relativeTime(info.lastFetchedAt)}` : 'No calendar app has fetched it yet'}</div>
             <div className="faint">Shared it by mistake? Make a new address: the old one stops working at once.</div>
           </div>
-          {urls && <button className="btn" disabled={!live || busy} onClick={() => { if (confirm('Make a new calendar address? The old one stops working at once, so Outlook and your phone need the new one.')) void act(() => window.dex.request('cal.feed.reset'), 'New calendar address made: the old one no longer works'); }}>Make a new address</button>}
+          {urls && <button className="btn" disabled={!live || busy} onClick={() => { void confirmAction({ title: 'Make a new calendar address?', body: 'The old one stops working at once, so Outlook and your phone need the new one.', confirm: 'Make a new address' }).then((ok) => { if (ok) void act(() => window.dex.request('cal.feed.reset'), 'New calendar address made: the old one no longer works'); }); }}>Make a new address</button>}
         </div>
       )}
     </section>

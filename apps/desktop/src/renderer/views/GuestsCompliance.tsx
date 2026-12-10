@@ -2,7 +2,7 @@
 // (how long messages are kept, legal holds and exports).
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { CompliancePolicy, GuestInvite, LegalHold, Ops, PublicUser } from '@dex/core';
-import { Avatar, Icon, Segmented, relativeTime, useToast } from '../ui.tsx';
+import { Avatar, Icon, Segmented, ToggleRow, relativeTime, useToast, confirmAction } from '../ui.tsx';
 import { useChat } from '../chat/store.ts';
 
 const day = (t: number) => new Date(t).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
@@ -88,7 +88,7 @@ export function GuestsAdmin({ users }: { users: PublicUser[] }) {
             <span className="guest-name"><b>{g.user.displayName}</b><span className="faint mono">{g.user.account}</span></span>
             <span className={`chip${g.until && g.until - Date.now() < 3 * 86400_000 ? ' warn' : ''}`}>{g.until ? `until ${day(g.until)}` : 'ended'}</span>
             <button className="btn ghost sm" onClick={() => void window.dex.request('admin.guests.extend', { userId: g.user.id, days: 30 }).then(() => { toast('Extended by 30 days'); load(); }).catch((e: Error) => toast(e.message, true))}>+30 days</button>
-            <button className="btn ghost danger sm" onClick={() => { if (confirm(`End ${g.user.displayName}'s access now?`)) void window.dex.request('admin.guests.end', { userId: g.user.id }).then(() => { toast('Access ended'); load(); }).catch((e: Error) => toast(e.message, true)); }}>End access</button>
+            <button className="btn ghost danger sm" onClick={() => { void confirmAction({ title: `End ${g.user.displayName}'s access now?`, confirm: 'End access', danger: true }).then((ok) => { if (ok) void window.dex.request('admin.guests.end', { userId: g.user.id }).then(() => { toast('Access ended'); load(); }).catch((e: Error) => toast(e.message, true)); }); }}>End access</button>
           </div>
         ))}
       </section>
@@ -138,10 +138,10 @@ export function ComplianceAdmin({ users }: { users: PublicUser[] }) {
     for (const c of convs) m.set(c.id, c.kind === 'space' ? `Space: ${c.name}` : `Direct: ${c.name}`);
     return m;
   }, [users, convs]);
-  const setRetention = (k: 'spaceRetentionDays' | 'directRetentionDays', v: number | null) => {
+  const setRetention = async (k: 'spaceRetentionDays' | 'directRetentionDays', v: number | null) => {
     if (!policy) return;
     const next = { spaceRetentionDays: policy.spaceRetentionDays, directRetentionDays: policy.directRetentionDays, [k]: v };
-    if (v !== null && !confirm(`Messages older than ${RETENTION.find(([d]) => d === v)?.[1]} will be deleted for good, except anything on legal hold. Continue?`)) return;
+    if (v !== null && !(await confirmAction({ title: 'Delete older messages for good?', body: `Messages older than ${RETENTION.find(([d]) => d === v)?.[1]} will be deleted for good, except anything on legal hold.`, confirm: 'Delete older messages', danger: true }))) return;
     void window.dex.request('admin.compliance.setPolicy', next).then((p) => { setPolicy(p); toast('Retention saved'); }).catch((e: Error) => toast(e.message, true));
   };
   const runExport = async () => {
@@ -160,11 +160,11 @@ export function ComplianceAdmin({ users }: { users: PublicUser[] }) {
         <div className="eyebrow">How long messages are kept</div>
         <div className="form-row">
           <div className="field"><label htmlFor="r-space">Messages in Spaces</label>
-            <select id="r-space" className="input" value={policy.spaceRetentionDays ?? ''} onChange={(e) => setRetention('spaceRetentionDays', e.target.value ? Number(e.target.value) : null)}>
+            <select id="r-space" className="input" value={policy.spaceRetentionDays ?? ''} onChange={(e) => void setRetention('spaceRetentionDays', e.target.value ? Number(e.target.value) : null)}>
               {RETENTION.map(([d, l]) => <option key={String(d)} value={d ?? ''}>{l}</option>)}
             </select></div>
           <div className="field"><label htmlFor="r-direct">Direct messages</label>
-            <select id="r-direct" className="input" value={policy.directRetentionDays ?? ''} onChange={(e) => setRetention('directRetentionDays', e.target.value ? Number(e.target.value) : null)}>
+            <select id="r-direct" className="input" value={policy.directRetentionDays ?? ''} onChange={(e) => void setRetention('directRetentionDays', e.target.value ? Number(e.target.value) : null)}>
               {RETENTION.map(([d, l]) => <option key={String(d)} value={d ?? ''}>{l}</option>)}
             </select></div>
         </div>
@@ -178,7 +178,7 @@ export function ComplianceAdmin({ users }: { users: PublicUser[] }) {
           <div key={h.id} className="org-admin-row guest-row">
             <Icon name="shield" size={16} />
             <span className="guest-name"><b>{nameOf.get(h.targetId) ?? h.targetId}</b><span className="faint">{h.note ? `${h.note} · ` : ''}since {day(h.createdAt)}</span></span>
-            <button className="btn ghost sm" onClick={() => { if (confirm('Release this hold? Retention applies to it again.')) void window.dex.request('admin.compliance.release', { id: h.id }).then(() => { toast('Hold released'); load(); }).catch((e: Error) => toast(e.message, true)); }}>Release</button>
+            <button className="btn ghost sm" onClick={() => { void confirmAction({ title: 'Release this hold?', body: 'Retention applies to it again.', confirm: 'Release' }).then((ok) => { if (ok) void window.dex.request('admin.compliance.release', { id: h.id }).then(() => { toast('Hold released'); load(); }).catch((e: Error) => toast(e.message, true)); }); }}>Release</button>
           </div>
         ))}
         <div className="org-admin-add" style={{ marginTop: 10 }}>
@@ -211,7 +211,7 @@ export function ComplianceAdmin({ users }: { users: PublicUser[] }) {
         </div>
         <div className="row-actions">
           <Segmented<'html' | 'csv' | 'json'> label="Format" value={exp.format} onChange={(format) => setExp({ ...exp, format })} options={[{ value: 'html', label: 'Readable (HTML)' }, { value: 'csv', label: 'Spreadsheet (CSV)' }, { value: 'json', label: 'Data (JSON)' }]} />
-          <label className="toggle-row" onClick={(e) => { e.preventDefault(); setExp({ ...exp, includeHistory: !exp.includeHistory }); }}><input type="checkbox" readOnly checked={exp.includeHistory} />Include earlier versions (held)</label>
+          <ToggleRow checked={exp.includeHistory} onChange={(includeHistory) => setExp({ ...exp, includeHistory })} label="Include earlier versions (held)" />
           <span style={{ flex: 1 }} />
           <button className="btn primary" disabled={busy || (!exp.convIds.length && !exp.userIds.length)} onClick={() => void runExport()}>{busy ? <span className="spinner" /> : <Icon name="download" size={15} />}Export</button>
         </div>
