@@ -36,16 +36,23 @@ export function rotatedSize(s: Size, rotation: number): Size {
   return normRotation(rotation) % 180 === 0 ? { w: s.w, h: s.h } : { w: s.h, h: s.w };
 }
 
+/**
+ * A fitted page is this much smaller than the room it has. On a scaled display (150%) sizes land on
+ * fractions of a pixel: a page that fills its room exactly comes out a fraction too big, a scroll bar
+ * appears, the room shrinks, the fit is worked out again, the bar goes, and so on without end.
+ */
+const FIT_SLACK = 1;
+
 /** The zoom at which the page fills the width of the view (less the margins). */
 export function fitWidthZoom(page: Size, rotation: number, viewW: number, pad = PAGE_PAD): number {
   const r = rotatedSize(page, rotation);
-  return clampZoom(Math.max(1, viewW - 2 * pad) / (r.w * PDF_TO_CSS), FIT_MIN);
+  return clampZoom(Math.max(1, viewW - 2 * pad - FIT_SLACK) / (r.w * PDF_TO_CSS), FIT_MIN);
 }
 
 /** The zoom at which the whole page is in view. */
 export function fitPageZoom(page: Size, rotation: number, viewW: number, viewH: number, pad = PAGE_PAD): number {
   const r = rotatedSize(page, rotation);
-  return clampZoom(Math.min(Math.max(1, viewW - 2 * pad) / (r.w * PDF_TO_CSS), Math.max(1, viewH - 2 * pad) / (r.h * PDF_TO_CSS)), FIT_MIN);
+  return clampZoom(Math.min(Math.max(1, viewW - 2 * pad - FIT_SLACK) / (r.w * PDF_TO_CSS), Math.max(1, viewH - 2 * pad - FIT_SLACK) / (r.h * PDF_TO_CSS)), FIT_MIN);
 }
 
 /** The smallest zoom allowed: 25%, or less when that is what it takes to see the whole page. */
@@ -219,3 +226,61 @@ export function paperName(s: Size): string | null {
   return hit ? hit[0] : null;
 }
 export const sizeInMm = (s: Size): string => `${Math.round((s.w / 72) * 25.4)} × ${Math.round((s.h / 72) * 25.4)} mm`;
+
+/**
+ * How a page's picture, kept the page's own way up, fills a page box turned by the reader:
+ * its width and height as percentages of the turned box, and the CSS turn. `aspect` is the
+ * unturned page's width over its height. A quarter turn swaps the sides the picture has to fill.
+ */
+export function previewBox(aspect: number, rotation: number): { width: string; height: string; transform: string } {
+  const rot = normRotation(rotation);
+  const side = rot % 180 !== 0;
+  const a = aspect > 0 && Number.isFinite(aspect) ? aspect : 1;
+  const transform = { 0: 'none', 90: 'rotate(90deg) translateY(-100%)', 180: 'rotate(180deg) translate(-100%, -100%)', 270: 'rotate(270deg) translateX(-100%)' }[rot];
+  return { width: side ? `${100 * a}%` : '100%', height: side ? `${100 / a}%` : '100%', transform };
+}
+
+/** Which keys to let go so that at most `cap` stay: the least recently used first (`order` runs oldest to newest), never one in use. */
+export function evictLru(order: string[], inUse: (key: string) => boolean, cap: number): string[] {
+  const out: string[] = [];
+  let over = order.length - cap;
+  for (const k of order) {
+    if (over <= 0) break;
+    if (inUse(k)) continue;
+    out.push(k);
+    over--;
+  }
+  return out;
+}
+
+export interface QueuedJob { page: number; prio: number; keep?: boolean; cancelled?: boolean }
+/**
+ * The next drawing to start. Drawings for the view go by their priority. A thumbnail (`keep`)
+ * goes only when nothing is running and nothing for the view is waiting, nearest the view first:
+ * one document's drawings run one after another whatever is asked.
+ */
+export function nextJob<T extends QueuedJob>(queue: T[], running: number, visible: number[]): T | null {
+  const live = queue.filter((j) => !j.cancelled);
+  const idle = running === 0 && !live.some((j) => !j.keep);
+  const at = visible.length ? visible : [0];
+  const prio = (j: T) => (j.keep ? 50 + Math.min(...at.map((v) => Math.abs(v - j.page))) : j.prio);
+  let best: T | null = null;
+  for (const j of live) if ((!j.keep || idle) && (!best || prio(j) < prio(best))) best = j;
+  return best;
+}
+
+/**
+ * What the viewer may say about a file's text once `read` of its `count` pages have been read
+ * and `withText` of them hold any. "none" (no text at all: search and selection are turned off)
+ * is said only when every page has been read; a long file read in part is "unknown" until text
+ * turns up.
+ */
+export type TextKind = 'checking' | 'all' | 'some' | 'none' | 'unknown';
+export function textKindOf(count: number, read: number, withText: number, limit: number): TextKind {
+  if (read < Math.min(count, limit)) return withText > 0 && read >= count ? 'some' : 'checking';
+  if (read >= count) return withText === 0 ? 'none' : withText < read ? 'some' : 'all';
+  return withText === 0 ? 'unknown' : 'some';
+}
+
+/** Of what is drawn for a page, the tiles at this zoom and rotation: kept while the page is just outside the view. */
+export const tilesAt = (keys: Iterable<string>, page: number, sig: string): string[] => [...keys].filter((k) => k.startsWith(`${page}|t|${sig}|`));

@@ -5,13 +5,14 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import type { NibItem, NibMe, NibOneEntry, NibOneState, NibParse, NibStatus, PublicUser, Session } from '@dex/core';
 import { useChat } from '../chat/store.ts';
-import { Avatar, Icon, trapTab, useToast } from '../ui.tsx';
+import { Avatar, Icon, ToggleRow, trapTab, useToast } from '../ui.tsx';
 import { NibTile } from './NibMark.tsx';
 import { DimBar, GiverTile, ItemQty, PersonPick, ProjectTag, Stepper } from './parts.tsx';
 import { nibDay, nibDelete, nibMeId, nibNow, nibOneLink, nibSave, nibStart, nibWelcomeSeen, nibWrap, openTray, rankGivers, readWords, readWordsSmart, setView, useNib } from './store.ts';
 import type { SkillId, TrayView } from './store.ts';
 import { STATUS_WORD, clockOf, dayLabel, digestTimeText, firstName, greetingLine, qtyWords, wrapTimeText } from './words.ts';
 import { formatTime } from '../time.ts';
+import { OneDayBox } from './one.tsx';
 
 const Leave = lazy(() => import('./leave.tsx'));
 const Skill = lazy(() => import('./skills.tsx'));
@@ -90,6 +91,7 @@ function Home({ me, name, users, seed }: { me: NibMe; name: string; users: Map<s
     <>
       <p className="nib-line nib-tray-line">{greetingLine(me, name)}</p>
       <NibBox seed={seed} />
+      {me.one?.linked && <OneDayBox />}
       {sheet && !onLeave && (
         <section className="nib-sec" aria-label="Today’s day sheet">
           <div className="nib-sec-head">
@@ -406,10 +408,7 @@ function AlreadyInOne({ me }: { me: NibMe }) {
           <span className="faint">No need to add these here.</span>
         </>
       )}
-      <label className="nib-one-switch">
-        <input type="checkbox" checked={on} onChange={(e) => void nibOneLink(e.target.checked).catch((err: Error) => toast(err.message, true))} />
-        <span>Also put my sheet in my daily log in Dexterity One</span>
-      </label>
+      <ToggleRow checked={on} onChange={(v) => void nibOneLink(v).catch((err: Error) => toast(err.message, true))} label="Also put my sheet in my daily log in Dexterity One" />
     </div>
   );
 }
@@ -483,6 +482,7 @@ function WrapView({ users }: { users: Map<string, PublicUser> }) {
           })}
         </ul>
       )}
+      {me.one?.linked && <OneDayBox wrap />}
       <AlreadyInOne me={me} />
       <label className="field"><span>Anything else? One per line</span><textarea className="input" rows={2} value={extra} maxLength={1200} placeholder="6 GAs issued for P-14 from Ravi" onChange={(e) => setExtra(e.target.value)} /></label>
       <div className="nib-edit-grid">

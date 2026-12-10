@@ -1,0 +1,4 @@
+{"name":"memory: before opening","appMB":581}
+{"name":"memory: open, all sheets seen","appMB":799}
+{"name":"memory: closed again","appMB":771}
+PDFPERF E2E PASSED

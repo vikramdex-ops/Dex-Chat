@@ -1,0 +1,6 @@
+{"name":"source","file":"real file: Isometric, 6 pages","build":"this branch"}
+{"name":"card","picture":true,"sizeMB":0}
+{"name":"memory: before opening","appMB":608}
+{"name":"memory: open, all sheets seen","appMB":796}
+{"name":"memory: closed again","appMB":654}
+PDFPERF E2E PASSED

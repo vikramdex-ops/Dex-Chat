@@ -1,0 +1,12 @@
+{"name":"source","file":"real file: P&ID, 30 pages, 20 MB","build":"this branch"}
+{"name":"card","picture":true,"sizeMB":20}
+{"name":"memory: before opening","appMB":726}
+{"name":"open: click to the pixels of page 1","firstCaptureMs":563,"anyInkMs":563,"pixelsMs":563,"sharpMs":2262,"blankCaptures":0,"captures":31,"endInk":0.2036}
+{"name":"hard: thumbnail jump to an unseen page (5)","firstCaptureMs":109,"anyInkMs":2186,"pixelsMs":2186,"sharpMs":2186,"blankCaptures":27,"captures":36,"endInk":0.1806}
+{"name":"hard: End, to the last page","firstCaptureMs":84,"anyInkMs":84,"pixelsMs":84,"sharpMs":1640,"blankCaptures":18,"captures":27,"endInk":0.1136}
+{"name":"hard: Next page 5 times in 5 frames","firstCaptureMs":194,"anyInkMs":194,"pixelsMs":194,"sharpMs":194,"blankCaptures":0,"captures":6,"endInk":0.1622}
+{"name":"hard: 200%, thumbnail jump (4)","firstCaptureMs":201,"anyInkMs":201,"pixelsMs":201,"sharpMs":2303,"blankCaptures":0,"captures":16,"endInk":0.0475}
+{"name":"hard: 200%, fling through the file (60 frames)","firstCaptureMs":304,"anyInkMs":304,"pixelsMs":304,"sharpMs":2466,"blankCaptures":9,"captures":18,"endInk":0.0127}
+{"name":"memory: open, after the hard cases","appMB":1715}
+{"name":"label","text":"SEARCHABLE TEXT","pages":30,"errors":[]}
+PDFPERF E2E PASSED

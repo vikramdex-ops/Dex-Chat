@@ -52,10 +52,10 @@ test('tool leave: off until an administrator turns it on; then dates and cover o
 
   const got = await get(hub.port, token, '/api/bot/leave?account=DEX%5Cpriya');
   const cover = ravi.session!.me;
-  assert.deepEqual(got.body.leave, [{ id: noted.leave.id, from, to, half: null, current: false, cover: { account: cover.account, name: cover.displayName } }]);
+  assert.deepEqual(got.body.leave, [{ id: noted.leave!.id, from, to, half: null, current: false, cover: { account: cover.account, name: cover.displayName } }]);
   assert.doesNotMatch(JSON.stringify(got.body), /sick|secret|private/);
 
-  await priya.request('nib.leave.cancel', { id: noted.leave.id });
+  await priya.request('nib.leave.cancel', { id: noted.leave!.id });
   const after = await get(hub.port, token, `/api/bot/leave/changes?since=${changed.body.cursor}`);
   assert.deepEqual(after.body.accounts, [priya.session!.me.account]);
   assert.deepEqual((await get(hub.port, token, '/api/bot/leave?account=priya')).body.leave, []);

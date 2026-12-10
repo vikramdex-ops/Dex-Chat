@@ -3,6 +3,12 @@ import { Icon } from '../ui.tsx';
 import { NibTile } from './NibMark.tsx';
 import { openTray, useNib } from './store.ts';
 import { digestTimeText, wrapTimeText } from './words.ts';
+import { timerLine, useOneDay } from './one.tsx';
+
+function OneTimer() {
+  const run = timerLine(useOneDay()?.day);
+  return run ? <p className="nib-one-run"><span className="nib-one-dot" aria-hidden="true" />{run}</p> : null;
+}
 
 export function NibPulseCard() {
   const me = useNib((s) => s.me);
@@ -27,6 +33,7 @@ export function NibPulseCard() {
         <NibTile size={36} ink={asking ? 'needs' : 'none'} />
       </div>
       <p className="faint" style={{ marginTop: 10, fontSize: 13 }}>{line}</p>
+      {me.one?.linked && <OneTimer />}
       {asking && <span className="btn primary sm nib-pulse-go"><Icon name="daysheet" size={14} />Check and send</span>}
     </div>
   );
