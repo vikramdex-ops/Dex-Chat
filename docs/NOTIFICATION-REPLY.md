@@ -61,3 +61,22 @@ still needs this check by hand.
   back, the reply is lost.
 - Replying from Android notifications.
 - macOS.
+
+## What a notification says, and what stays after it
+
+- **Every kind of message has words** (`apps/desktop/src/renderer/chat/message-summary.ts`): a shared file
+  ("Shared a file: Local Element Forces.xlsx · Excel workbook · 56 KB"), several files, a picture (shown in
+  the notification when it downloads within 2 seconds and is under 5 MB), a voice note or recording with its
+  length, a poll, form, decision, a Nib card, a meeting card, an action point, a shared message. A message
+  with nothing else to say reads "Sent a message"; a notification is never blank. The title says who and
+  where: "parthiban.M in Piping FST Iso Extraction", "… mentioned you in …", "· 3 new".
+- **One notification per conversation.** Each carries the conversation as its Windows tag, so the next one
+  replaces it in the Action Center; it is taken away only when the conversation is read.
+- **Taskbar and tray** (`renderer/attention.tsx`): the overlay shows the count of unread Direct messages and
+  mentions (1 to 9, 9+) on the amber "needs you" tile; the button flashes until the window is in front when a
+  Direct message, a mention or a file arrives. The tray icon gets an amber mark and its tooltip says
+  "Dexterity Connect - 3 unread (2 from parthiban.M, 1 in Office)" (no names with message text hidden).
+- **One reminder** after 5 minutes away (Preferences: off, 5, 15 or 30 minutes) if Direct messages or
+  mentions are still unread: once per batch, held during No interruptions, quiet hours and Rooms.
+- **While you were away**: back after a minute or more, a list of what arrived by conversation, with Mark all
+  read (Preferences can turn it off).

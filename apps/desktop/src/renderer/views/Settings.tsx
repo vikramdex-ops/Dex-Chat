@@ -19,6 +19,8 @@ import type { MsgLayout } from '../chat/prefs.ts';
 import { LANGUAGES, language, setLanguage } from '../i18n/index.ts';
 import type { UpdateChannel } from '../../shared/bridge.ts';
 import { SpeechSettings } from './SpeechSettings.tsx';
+import { remindMinutes } from '../attention-logic.ts';
+import type { RemindAfter } from '../attention-logic.ts';
 
 export function SettingsView({ state, session }: { state: AppState; session: Session }) {
   const toast = useToast();
@@ -220,6 +222,21 @@ export function SettingsView({ state, session }: { state: AppState; session: Ses
             <div className="txt"><div>Show message text in notifications</div><div className="faint">Turn off if others can see your screen.</div></div>
             <Toggle label="Show message text in notifications" checked={state.settings.showPreviews} onChange={(v) => set({ showPreviews: v })} />
           </div>
+          {!isPhonePlatform(state.platform) && <><div className="setting">
+            <Icon name="bell" className="lead" />
+            <div className="txt"><div>Remind me of unread messages</div><div className="faint">If Direct messages or mentions are still unread while you are away from the app, one more notification sums them up. Not during No interruptions, quiet hours or a Room.</div></div>
+            <Segmented<RemindAfter> label="Remind me of unread messages" value={remindMinutes(state.settings.remindAfter)} onChange={(remindAfter) => set({ remindAfter })} options={[
+              { value: 0, label: 'Off' },
+              { value: 5, label: '5 min' },
+              { value: 15, label: '15 min' },
+              { value: 30, label: '30 min' },
+            ]} />
+          </div>
+          <div className="setting">
+            <Icon name="unread" className="lead" />
+            <div className="txt"><div>While you were away</div><div className="faint">Coming back after a minute or more, see what arrived, by conversation, with Mark all read.</div></div>
+            <Toggle label="While you were away" checked={state.settings.awayList !== false} onChange={(v) => set({ awayList: v })} />
+          </div></>}
           <ToolNoticeGroups />
         </section>
 
