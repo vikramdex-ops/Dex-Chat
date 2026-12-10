@@ -64,6 +64,12 @@ test('reading at the newest message of the conversation reads the replies after 
   const r1 = await send(owner, space.id, 'r1', root.id);
   await send(owner, space.id, 'r2', root.id);
   assert.equal((await priya.request('conv.read', { convId: space.id, messageId: r1.id })).unread, 1);
+  // Mark read on one notification (exact): the newest message only, a newer reply in an older side-track stays unread
+  const top = await send(owner, space.id, 'Newest again');
+  const older = await send(owner, space.id, 'reply in the older side-track', root.id);
+  const exact = await priya.request('conv.read', { convId: space.id, messageId: top.id, exact: true });
+  assert.deepEqual([exact.unread, exact.lastReadId], [1, top.id], 'r2 is before it and read; the later reply is not');
+  assert.equal(exact.lastReplyId, older.id);
 });
 
 test('a deleted reply stops counting; a muted conversation counts the same (the apps decide what to show)', async () => {

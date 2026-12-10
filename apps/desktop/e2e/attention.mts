@@ -156,6 +156,21 @@ try {
   assert.deepEqual(s.clears.slice(before2), [sp.id], 'read: taken back');
   assert.equal(await spCount(), '');
 
+  // an open side-track reads its replies as they arrive, even with the conversation scrolled up (window in front)
+  for (let i = 0; i < 40; i++) await owner.request('msg.send', { convId: sp.id, body: `filler ${i} to make the conversation scroll`, clientId: `f${i}` });
+  await sleep(1500);
+  await page.locator('.msg', { hasText: 'please look' }).first().scrollIntoViewIfNeeded();
+  await page.locator('.msg', { hasText: 'please look' }).first().locator('.branch-tag').click();
+  await page.locator('.track-replies').waitFor();
+  await page.locator('.timeline').first().evaluate((el) => { el.scrollTop = 0; el.dispatchEvent(new Event('scroll')); });
+  await sleep(1000);
+  const inTrack = await owner.request('msg.send', { convId: sp.id, parentId, body: 'seen in the open side-track', clientId: 'a9' }) as any;
+  await page.locator('.track-replies', { hasText: 'seen in the open side-track' }).waitFor();
+  await sleep(2000);
+  assert.equal(await spCount(), '', 'read as it arrived in the open side-track');
+  const readNow = (await owner.request('conv.list')).find((c: any) => c.id === sp.id) as any;
+  assert.equal(readNow.reads[priya.id], inTrack.id ?? inTrack.message?.id, 'the hub has her read up to that reply');
+
   // Preferences
   await page.keyboard.press('Control+,');
   await page.getByRole('heading', { name: 'Notifications' }).waitFor();

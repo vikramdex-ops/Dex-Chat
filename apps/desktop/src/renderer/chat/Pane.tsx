@@ -14,7 +14,7 @@ import { useAutoGrow } from '../autogrow.ts';
 import { fitTools, startToolRail } from './toolRail.ts';
 import { SPACE_REF_RE, isEmojiOnly, openSpaces, renderBody, spaceName } from './format.tsx';
 import {
-  addConversation, chatState, discardFailed, loadLatest, loadOlder, markRead, notifyTyping, retrySend, sendMessage,
+  addConversation, chatState, discardFailed, loadLatest, loadOlder, markRead, markTrackRead, notifyTyping, retrySend, sendMessage,
   setDraft, showConversation, tlKey, useChat,
 } from './store.ts';
 import type { AnyMessage, PendingMessage } from './store.ts';
@@ -1926,6 +1926,15 @@ function SideTrack({ ctx, parentId, live, onClose }: { ctx: Ctx; parentId: strin
   useEffect(() => { end.current?.scrollIntoView({ block: 'end' }); }, [tl?.messages.length]);
   const author = parent ? ctx.users.get(parent.authorId) : undefined;
   const n = tl?.messages.length ?? 0;
+  // an open side-track is read as its replies arrive while the window has focus (they count as unread)
+  const lastReply = tl?.messages.filter((m) => !('pending' in m)).at(-1)?.id;
+  useEffect(() => {
+    if (!lastReply) return;
+    const tryRead = () => { if (document.hasFocus()) markTrackRead(convId, lastReply); };
+    tryRead();
+    window.addEventListener('focus', tryRead);
+    return () => window.removeEventListener('focus', tryRead);
+  }, [convId, lastReply]);
   return (
     <aside className="side-panel side-track" aria-label="Side-track">
       <header className="side-head">

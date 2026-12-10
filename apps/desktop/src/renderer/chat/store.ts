@@ -387,7 +387,16 @@ export function markReadUpTo(convId: string, messageId: string): void {
   if (!next) return;
   putConversation(next);
   changed();
-  void window.dex.request('conv.read', { convId, messageId }).catch(() => {});
+  void window.dex.request('conv.read', { convId, messageId, exact: true }).catch(() => {});
+}
+
+/**
+ * An open side-track in a focused window: read up to its newest reply as replies arrive (not while
+ * the reader has marked the conversation unread).
+ */
+export function markTrackRead(convId: string, replyId: string): void {
+  if (held.has(convId)) return;
+  markReadUpTo(convId, replyId);
 }
 
 /** A reply typed in a notification: in the conversation, or in the side-track the message was in. */
