@@ -285,6 +285,9 @@ export class Store {
       patch.availability ?? cur.availability,
       id,
     );
+    // "May invite guests" is given to someone from the office: it ends when they stop being that, and does not come back by
+    // itself if they are made a member again
+    if ((patch.role === 'guest' || patch.role === 'bot') && cur.role !== patch.role) this.db.prepare('UPDATE users SET guest_inviter = NULL WHERE id = ?').run(id);
     return this.userById(id)!;
   }
 
