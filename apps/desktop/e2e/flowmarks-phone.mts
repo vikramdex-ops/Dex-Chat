@@ -88,7 +88,7 @@ try {
   const fixOf = async (name: RegExp) => (await tab(name).locator('.fl-tab-fix').first().getAttribute('title'))!;
   const twinSays = await fixOf(/^A-01/);
   assert.match(twinSays, /^Another rule here is also called “Crane bookings”\. Open one of them and give it a name that says what it does\./);
-  assert.match(twinSays, /It keeps running as it is until you change it; it cannot be saved or turned on again until this is fixed\.$/);
+  assert.match(twinSays, /It keeps running as it is; it cannot be saved or turned on again until this is fixed\.$/);
   const brokenSays = await fixOf(/Title to the log/);
   assert.match(brokenSays, /^One part of this rule cannot work: \{\{file\.title\}\} is empty unless a “Read the PDF title block” step comes before this one\./);
   // opening it says the same in the rule itself, and the way out works: fixing it takes the warning away

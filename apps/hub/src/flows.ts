@@ -88,6 +88,8 @@ interface Ctx {
   dry: boolean;
   /** Made-up event in a test run: there is no real message to act on. */
   synthetic: boolean;
+  /** A test run on a typed sample: the title-block step had no file to read. */
+  unread?: boolean;
 }
 
 export interface FlowsDeps {
@@ -132,6 +134,9 @@ function shortStep(s: FlowStep, here: string): string {
   }
 }
 
+/** Why a step was left out when the message that started the rule has no file. */
+const NO_FILE = 'Skipped: no file on this message.';
+
 export class Flows {
   private readonly db: DatabaseSync;
   private readonly d: FlowsDeps;
@@ -161,12 +166,19 @@ export class Flows {
     if (!existing) deps.userAdded?.(bot);
     // every message carries what Automations did to it: the tags added and the rules that ran
     deps.messaging.viewExtras.push((r, viewer) => (r.deleted ? {} : { auto: this.autoOf(r.id, viewer) }));
+    deps.messaging.purgeExtras.push((id) => {
+      this.db.prepare('DELETE FROM flow_marks WHERE message_id = ?').run(id);
+      this.db.prepare('DELETE FROM flow_tags WHERE message_id = ?').run(id);
+      this.marked?.delete(id);
+    });
     this.marksOf = this.db.prepare(`SELECT m.flow_id, m.outcome, m.did, m.at, f.name, f.conv_id, NULL AS tag FROM flow_marks m JOIN flows f ON f.id = m.flow_id WHERE m.message_id = ?
       UNION ALL SELECT NULL, NULL, NULL, NULL, NULL, NULL, tag FROM flow_tags WHERE message_id = ?`);
   }
 
   /** One read per message for its tags and marks (every message of every list passes through here). */
   private readonly marksOf: ReturnType<DatabaseSync['prepare']>;
+  /** The messages that carry a tag or a mark, read once. */
+  private marked: Set<string> | null = null;
   /** Each rule's place among its conversation's rules ("A-01"), worked out once and again when rules come or go. */
   private places: Map<string, number> | null = null;
   private placeOf(flowId: string): number {
@@ -184,11 +196,14 @@ export class Flows {
 
   /** The tags rules added to a message and what each rule last did to it (null when there is neither). */
   autoOf(messageId: string, viewer: string | null = null): MessageAuto | null {
+    // most messages carry nothing: they cost no read at all
+    this.marked ??= new Set((this.db.prepare('SELECT message_id FROM flow_marks UNION SELECT message_id FROM flow_tags').all() as Array<{ message_id: string }>).map((r) => r.message_id));
+    if (!this.marked.has(messageId)) return null;
     const rows = this.marksOf.all(messageId, messageId) as Array<{ flow_id: string | null; outcome: 'ok' | 'partial' | 'failed'; did: string; at: number; name: string; conv_id: string | null; tag: string | null }>;
     if (!rows.length) return null;
     const marks = rows.filter((r) => r.flow_id !== null).sort((a, b) => this.placeOf(a.flow_id!) - this.placeOf(b.flow_id!) || a.at - b.at);
     // an office-wide rule's name is its administrators' business
-    const admin = marks.some((r) => r.conv_id === null) && isAdminRole(this.user(viewer)?.role ?? 'member');
+    const admin = !!viewer && marks.some((r) => r.conv_id === null) && isAdminRole(this.d.store.userById(viewer)?.role ?? 'member');
     return {
       tags: rows.filter((r) => r.tag !== null).map((r) => r.tag!),
       runs: marks.map((r) => ({ flowId: r.flow_id!, sheet: r.conv_id ? `A-${String(this.placeOf(r.flow_id!)).padStart(2, '0')}` : null, name: r.conv_id || admin ? r.name : null, outcome: r.outcome, did: r.did, at: r.at })),
@@ -458,7 +473,8 @@ export class Flows {
   private match(graph: FlowGraph, ctx: Ctx, ownerId: string): { reason: string; at: 'trigger' | 'condition'; kind?: ConditionNode['kind'] } | null {
     const t = this.triggerMiss(graph.trigger, ctx, ownerId);
     if (t) return { reason: t, at: 'trigger' };
-    for (const c of graph.conditions) { const why = this.conditionMiss(c, ctx, ownerId); if (why) return { reason: why, at: 'condition', kind: c.kind }; }
+    // where it happened is asked first, whatever the order of the conditions: a conversation the rule does not watch is outside it
+    for (const c of [...graph.conditions.filter((x) => x.kind === 'conversation'), ...graph.conditions.filter((x) => x.kind !== 'conversation')]) { const why = this.conditionMiss(c, ctx, ownerId); if (why) return { reason: why, at: 'condition', kind: c.kind }; }
     // a rule about files with no file trigger still knows the first attached file
     if (!ctx.file && ctx.message?.files.length) this.setFile(ctx, ctx.message.files[0]);
     return null;
@@ -513,7 +529,10 @@ export class Flows {
     const steps = await this.runActions(r, graph, ctx);
     const failed = steps.find((s) => s.status === 'failed');
     const empty = steps.find((s) => s.status === 'empty');
-    this.record(r, ctx, failed ? 'failed' : empty ? 'partial' : 'ok', (failed ?? empty)?.note ?? null, steps);
+    // steps left out because the message has no file are not trouble: the log says so, and nothing else does
+    const quiet = steps.find((s) => s.status === 'skipped' && s.note === NO_FILE);
+    const nothing = !failed && !empty && quiet && !steps.some((s) => s.status === 'done');
+    this.record(r, ctx, failed ? 'failed' : empty ? 'partial' : nothing ? 'skipped' : 'ok', (failed ?? empty ?? quiet)?.note ?? null, steps);
   }
 
   /**
@@ -533,8 +552,10 @@ export class Flows {
     const step = at >= 0 ? `Step ${at + 1} (${STEP_NAME[steps[at].kind]}): ` : '';
     const rest = outcome === 'partial' ? steps.slice(at + 1).filter((s) => s.status === 'done').map((s) => s.note).join(' ') : '';
     const link = ctx.vars['message.link'];
+    const e = at >= 0 ? steps[at] : null;
+    const head = e?.kind === 'extract' ? (e.note.includes('no text layer') ? 'ran, but could not read the file' : 'ran, but found no title block') : 'ran, but left a step out';
     this.d.system.tell(r.owner_id, [
-      `**Automation “${r.name}” ${outcome === 'failed' ? 'failed' : 'ran, but found nothing to read'}** in ${this.convName(ctx.conv)}.`,
+      `**Automation “${r.name}” ${outcome === 'failed' ? 'failed' : head}** in ${this.convName(ctx.conv)}.`,
       `${this.summary(ctx)}.`,
       `${step}${why}`,
       ...(rest ? [`The other steps still ran: ${rest}`] : []),
@@ -557,6 +578,7 @@ export class Flows {
       const here = this.convName(ctx.conv);
       const did = steps.length ? steps.filter((s) => s.status !== 'skipped').map((s) => shortStep(s, here)).join(' · ') : 'Did not run';
       this.db.prepare('INSERT OR REPLACE INTO flow_marks (message_id, flow_id, outcome, did, at) VALUES (?, ?, ?, ?, ?)').run(ctx.message.id, r.id, outcome, did.slice(0, 160), run.at);
+      this.marked?.add(ctx.message.id);
       this.d.messaging.pushUpdate(ctx.message.id);
     }
     if (outcome === 'failed' || outcome === 'partial') this.tellOwner(r, ctx, outcome, error ?? '', steps);
@@ -571,8 +593,10 @@ export class Flows {
       if (stopped) { steps.push({ nodeId: a.id, kind: a.kind, status: 'skipped', note: 'Not run: an earlier step failed.' }); continue; }
       // nothing is posted or sent with a blank where a value should be ("Drawing  rev  issued")
       const blank = TEMPLATE_FIELDS(a).flatMap(([, v]) => templateNames(String(v))).find((n) => MAYBE_EMPTY.includes(n) && !ctx.vars[n]);
+      if (blank && ctx.unread && !FILE_VARIABLES.includes(blank)) { steps.push({ nodeId: a.id, kind: a.kind, status: 'skipped', note: `Not shown: it uses {{${blank}}}, which only a real file gives. Test with a real message that has a PDF.` }); continue; }
+      if (blank && FILE_VARIABLES.includes(blank)) { steps.push({ nodeId: a.id, kind: a.kind, status: 'skipped', note: NO_FILE }); continue; }
       if (blank) {
-        const why = FILE_VARIABLES.includes(blank) ? 'the message has no file' : !graph.actions.slice(0, graph.actions.indexOf(a)).some((x) => x.kind === 'extract') ? 'no step read a title block' : `the title block gave no ${blank.split('.')[1]}`;
+        const why = !graph.actions.slice(0, graph.actions.indexOf(a)).some((x) => x.kind === 'extract') ? 'no step read a title block' : `the title block gave no ${blank.split('.')[1]}`;
         steps.push({ nodeId: a.id, kind: a.kind, status: 'empty', note: `Not run: {{${blank}}} is empty (${why}).` });
         continue;
       }
@@ -662,6 +686,7 @@ export class Flows {
         if (!tag) throw new FlowError('That tag is not valid.');
         if (ctx.dry) return `Would tag the message #${tag}.`;
         this.db.prepare('INSERT OR IGNORE INTO flow_tags (message_id, tag, flow_id) VALUES (?, ?, ?)').run(msg!.id, tag, r.id);
+        this.marked?.add(msg!.id);
         this.db.prepare('INSERT OR IGNORE INTO message_tags (message_id, conv_id, tag, created_at) VALUES (?, ?, ?, ?)').run(msg!.id, msg!.convId, tag, this.now());
         return `Tagged #${tag}.`;
       }
@@ -699,9 +724,10 @@ export class Flows {
         const pdf = files.find((f) => fileTypeOf(f.name) === 'pdf' || f.mime === 'application/pdf');
         if (!pdf) throw new FlowError('There is no PDF attached to read.');
         if (ctx.synthetic) {
+          // a typed sample has no file behind it: nothing is made up for what its title block would say
           this.setFile(ctx, pdf);
-          for (const k of ACTION_VARIABLES.extract ?? []) ctx.vars[k] = `(${k.split('.')[1]} from ${pdf.name})`;
-          return `Would read the title block of ${pdf.name}. Test with a real message that has a PDF to see what it finds.`;
+          ctx.unread = true;
+          return { empty: true, note: `Not read: ${pdf.name} is a typed sample, not a file. Test with a real message that has a PDF to see what its title block gives.` };
         }
         const blob = this.blobPath(pdf.id);
         if (!blob) throw new FlowError(`${pdf.name} is no longer on the hub.`);
@@ -853,7 +879,10 @@ export class Flows {
         if (!this.canManage(r, me)) throw new FlowError('You cannot change this rule.');
         const enabled = d.enabled === true;
         // a rule saved before these checks existed cannot be turned on while it could not work
-        if (enabled) { const g = this.parseGraph(r.graph); if (!g) throw new FlowError('This rule is incomplete. Open it, fix what is marked, and save it.'); this.checkWorks(g); }
+        if (enabled) { const g = this.parseGraph(r.graph); if (!g) throw new FlowError('This rule is incomplete. Open it, fix what is marked, and save it.'); this.checkWorks(g);
+          const twin = this.db.prepare(`SELECT 1 FROM flows WHERE id <> ? AND ${r.conv_id ? 'conv_id = ?' : 'conv_id IS NULL'} AND TRIM(name) = TRIM(?) COLLATE NOCASE`).get(...(r.conv_id ? [r.id, r.conv_id, r.name] : [r.id, r.name]));
+          if (twin) throw new FlowError(`Another rule here is also called “${r.name}”. Give one of them a name that says what it does, then turn this on.`);
+        }
         this.db.prepare('UPDATE flows SET enabled = ?, updated_at = ?, updated_by = ? WHERE id = ?').run(enabled ? 1 : 0, this.now(), me.id, r.id);
         this.d.store.audit(me.id, enabled ? 'flow.enabled' : 'flow.disabled', r.id, { name: r.name, convId: r.conv_id });
         const row = this.row(r.id)!;

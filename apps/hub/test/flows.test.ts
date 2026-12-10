@@ -427,7 +427,11 @@ test('a test run shows what would happen with a real message or a made-up one, a
   assert.match(real.steps[1].note, /^Would tell Priya: “Check PIPING AND INSTRUMENT DIAGRAM UNIT 12 rev B/);
   const made = await owner.request('flow.test', { convId: sp.id, graph, sample: { fileName: 'GA-9.pdf' } });
   assert.equal(made.matched, true);
-  assert.match(made.steps[0].note, /Would read the title block of GA-9\.pdf/);
+  // a typed sample has no file behind it: nothing is made up for its title block, and the steps that need it say so
+  assert.deepEqual(made.steps.map((s) => s.status), ['empty', 'skipped', 'would']);
+  assert.match(made.steps[0].note, /^Not read: GA-9\.pdf is a typed sample, not a file\./);
+  assert.match(made.steps[1].note, /^Not shown: it uses \{\{file\.title\}\}, which only a real file gives\./);
+  assert.ok(!made.variables['file.title'] && !JSON.stringify(made).includes('from GA-9.pdf'));
   const miss = await owner.request('flow.test', { convId: sp.id, graph, sample: { fileName: 'notes.txt' } });
   assert.equal(miss.matched, false);
   assert.match(miss.reason ?? '', /\.pdf/);
@@ -500,8 +504,10 @@ test('a scanned PDF, and a PDF with no labelled title block, run as "nothing fou
   assert.match(runs[0].steps[0].note, /found no labelled title, revision or drawing number/);
   assert.ok(!JSON.stringify(runs).includes('.sha'), 'the embedded file name is never reported');
   // the rule's owner is told, with the reason and a link to the message; nobody else is
-  const told = (await dmText(priya, systemId(hub))).filter((b) => b.includes('Automation “Review PDFs” ran, but found nothing to read'));
+  const told = (await dmText(priya, systemId(hub))).filter((b) => b.includes('Automation “Review PDFs” ran, but '));
   assert.equal(told.length, 2);
+  // each says what happened, not one sentence for every cause
+  assert.deepEqual(told.map((b) => /ran, but ([a-z ]+)\*\*/.exec(b)![1]).sort(), ['could not read the file', 'found no title block']);
   assert.ok(told.some((b) => /Step 1 \(Read the PDF title block\): Could not read P12513-scan\.pdf/.test(b) && b.includes('The other steps still ran: Tagged #review.') && b.includes('dexconnect://message/')));
   assert.equal((await dmText(ravi, systemId(hub))).length, 0);
 });
@@ -770,7 +776,6 @@ test('runs a condition stood back from are few, and never push real runs out of 
   await hub.flows.idle();
   const all = hub.store.db.prepare('SELECT outcome, COUNT(*) AS n FROM flow_runs WHERE flow_id = ? GROUP BY outcome ORDER BY outcome').all(flow.id) as Array<{ outcome: string; n: number }>;
   assert.deepEqual(all.map((r) => [r.outcome, r.n]), [['ok', 2], ['skipped', 65]], 'a real run does not trim the skipped ones, nor they it');
-  hub.flows.onEvent({ kind: 'message.new', messageId: (await send(ravi, sp.id, 'quiet')).id, convId: sp.id, authorId: me(ravi) });
 });
 
 test('a value that may be empty: the rule saves with a warning, and the step that would post a blank is not run', async () => {
@@ -787,8 +792,22 @@ test('a value that may be empty: the rule saves with a warning, and the step tha
   await owner.request('msg.react', { messageId: bare.id, emoji: '✅', on: true });
   await hub.flows.idle();
   const run = (await runsOf(owner, tick.id))[0];
-  assert.deepEqual([run.outcome, run.steps.map((s) => [s.status, s.note])], ['partial', [['empty', 'Not run: {{file.name}} is empty (the message has no file).'], ['done', 'Tagged #approved.']]]);
-  assert.equal((await autoOf(priya, bare.id))?.runs[0].did, 'Post a message not run · Tagged #approved');
+  // no file on the message is not trouble: the step is left out quietly, the log says why, the mark and the owner hear nothing of it
+  assert.deepEqual([run.outcome, run.steps.map((s) => [s.status, s.note])], ['ok', [['skipped', 'Skipped: no file on this message.'], ['done', 'Tagged #approved.']]]);
+  assert.equal((await autoOf(priya, bare.id))?.runs[0].did, 'Tagged #approved');
+  // when that was all the rule had to do, the run is in the log only: no mark on the message
+  const only = await owner.request('flow.save', { convId: sp.id, name: 'File said', graph: { trigger: { id: 't1', kind: 'message.matched', mode: 'keywords', pattern: 'issued' }, conditions: [], actions: [{ id: 'a1', kind: 'post', convId: null, text: 'File: {{file.name}}' }] } });
+  const plain = await send(priya, sp.id, 'issued today');
+  await hub.flows.idle();
+  const quiet = (await runsOf(owner, only.id))[0];
+  assert.deepEqual([quiet.outcome, quiet.error], ['skipped', 'Skipped: no file on this message.']);
+  assert.equal(await autoOf(priya, plain.id), null);
+  assert.equal((await dmText(owner, systemId(hub))).filter((b) => b.includes('Automation “')).length, 0, 'the owner is not told');
+  // a To do does not use its text, so a blank value there does not stop it
+  const todo = await owner.request('flow.save', { convId: sp.id, name: 'Keep', graph: { trigger: { id: 't1', kind: 'message.matched', mode: 'keywords', pattern: 'keep' }, conditions: [], actions: [{ id: 'a1', kind: 'task', mode: 'todo', to: [{ kind: 'role', id: 'owner' }], text: 'Look at {{file.name}}', dueInMinutes: 0 }] } });
+  await send(priya, sp.id, 'keep this');
+  await hub.flows.idle();
+  assert.deepEqual((await runsOf(owner, todo.id))[0].steps.map((s) => s.status), ['done']);
 
   // a scan gives no title: nothing is posted with blanks in it, and the owner is told why
   const issue = await owner.request('flow.save', { convId: sp.id, name: 'Issued', graph: { trigger: { id: 't1', kind: 'file.added', types: ['pdf'], namePattern: 'scan*' }, conditions: [], actions: [
@@ -810,7 +829,7 @@ test('twenty scans are one message to the owner, not twenty', async () => {
   await priya.request('flow.save', { convId: sp.id, name: 'Review PDFs', graph: reviewRule });
   for (let i = 0; i < 6; i++) await sendFile(hub, priya, sp.id, `scan-${i}.pdf`, buildPdf({ pages: [{ content: 'q 500 0 0 700 0 0 cm /Im0 Do Q' }] }));
   await hub.flows.idle();
-  assert.equal((await dmText(priya, systemId(hub))).filter((b) => b.includes('Automation “Review PDFs” ran, but found nothing to read')).length, 1);
+  assert.equal((await dmText(priya, systemId(hub))).filter((b) => b.includes('Automation “Review PDFs” ran, but could not read the file')).length, 1);
 });
 
 test('rule names cannot be probed from outside; renaming or removing a rule corrects the marks on messages', async () => {
@@ -827,4 +846,50 @@ test('rule names cannot be probed from outside; renaming or removing a rule corr
   const gone = nextEvent<Message>(priya, 'msg.updated', (x) => x.id === m.id && !x.auto?.runs.length);
   await owner.request('flow.delete', { id: renamed.id });
   assert.deepEqual((await gone).auto?.tags, ['weld'], 'the mark went with the rule; the tag it added stays');
+});
+
+test('a conversation the rule does not watch is never logged, whatever the order of its conditions', async () => {
+  const { hub, owner, priya, ravi } = await office();
+  const a = await owner.request('conv.create', { kind: 'space', name: 'Watched', members: [me(priya), me(ravi)] });
+  const b = await owner.request('conv.create', { kind: 'space', name: 'Elsewhere', members: [me(priya), me(ravi)] });
+  const flow = await owner.request('flow.save', { convId: null, name: 'Priya in Watched', graph: { trigger: { id: 't1', kind: 'message.matched', mode: 'keywords', pattern: 'weld' },
+    conditions: [{ id: 'c1', kind: 'author', people: [{ kind: 'user', id: me(priya) }], exclude: false }, { id: 'c2', kind: 'conversation', convIds: [a.id] }], actions: tagStep('weld') } });
+  let seen = 0;
+  const count = (name: string, d: unknown) => { if (name === 'flow.ran' && (d as { flowId: string }).flowId === flow.id) seen++; };
+  owner.on('event', count);
+  await send(ravi, b.id, 'weld elsewhere, from someone else');
+  await send(priya, b.id, 'weld elsewhere');
+  await hub.flows.idle();
+  assert.deepEqual([(await runsOf(owner, flow.id)).length, seen], [0, 0]);
+  await send(ravi, a.id, 'weld here, from someone else');
+  await hub.flows.idle();
+  owner.off('event', count);
+  assert.deepEqual((await runsOf(owner, flow.id)).map((r) => r.outcome), ['skipped'], 'in the watched conversation the other condition is still logged');
+});
+
+test('an office-wide mark: pushed and fetched alike, named for administrators only; marks go with their message', async () => {
+  const { hub, owner, priya } = await office();
+  const sp = await owner.request('conv.create', { kind: 'space', name: 'Pushes', members: [me(priya)] });
+  await owner.request('flow.save', { convId: null, name: 'Office welds', graph: { trigger: { id: 't1', kind: 'message.matched', mode: 'keywords', pattern: 'weld' }, conditions: [], actions: tagStep('weld') } });
+  const marked = (c: HubClient) => nextEvent<Message>(c, 'msg.updated', (x) => !!x.auto?.runs.length);
+  const [toAdmin, toMember] = [marked(owner), marked(priya)];
+  const m = await send(priya, sp.id, 'weld log');
+  assert.deepEqual([(await toAdmin).auto?.runs[0].name, (await toMember).auto?.runs[0].name], ['Office welds', null]);
+  assert.deepEqual([(await autoOf(owner, m.id))?.runs[0].name, (await autoOf(priya, m.id))?.runs[0].name], ['Office welds', null]);
+  await hub.flows.idle();
+  const rows = () => (hub.store.db.prepare('SELECT (SELECT COUNT(*) FROM flow_marks WHERE message_id = ?) + (SELECT COUNT(*) FROM flow_tags WHERE message_id = ?) AS n').get(m.id, m.id) as { n: number }).n;
+  assert.equal(rows(), 2);
+  hub.messaging.purge(m.id);
+  assert.equal(rows(), 0, 'a message removed for good takes its marks and tags with it');
+});
+
+test('one of two rules that share a name cannot be turned on until one is renamed', async () => {
+  const { hub, owner, priya } = await office();
+  const sp = await owner.request('conv.create', { kind: 'space', name: 'Twins', members: [me(priya)] });
+  const flow = await owner.request('flow.save', { convId: sp.id, name: 'Welds', graph: { trigger: { id: 't1', kind: 'message.matched', mode: 'keywords', pattern: 'weld' }, conditions: [], actions: tagStep('weld') } });
+  // a twin from before names were checked
+  hub.store.db.prepare('INSERT INTO flows (id, conv_id, owner_id, name, enabled, version, graph, created_at, updated_at, updated_by) VALUES (?, ?, ?, ?, 0, 1, ?, ?, ?, ?)').run('01OLDTWIN00000000000000000', sp.id, me(owner), 'welds', JSON.stringify(flow.graph), 1, 1, me(owner));
+  await assert.rejects(owner.request('flow.enable', { id: '01OLDTWIN00000000000000000', enabled: true }), /Another rule here is also called “welds”/);
+  await owner.request('flow.save', { id: '01OLDTWIN00000000000000000', convId: sp.id, name: 'Welds at night', version: 1, graph: flow.graph });
+  assert.equal((await owner.request('flow.enable', { id: '01OLDTWIN00000000000000000', enabled: true })).enabled, true);
 });

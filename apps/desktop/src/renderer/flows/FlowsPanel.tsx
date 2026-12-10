@@ -53,7 +53,7 @@ function needsFixing(f: Flow, all: Flow[]): string {
   return [
     twin ? `Another rule here is also called “${f.name}”. Open one of them and give it a name that says what it does.` : '',
     bad.length ? `${bad.length === 1 ? 'One part' : `${bad.length} parts`} of this rule cannot work: ${bad[0].message}` : '',
-    f.enabled ? 'It keeps running as it is until you change it; it cannot be saved or turned on again until this is fixed.' : 'It cannot be turned on until this is fixed.',
+    f.enabled ? 'It keeps running as it is; it cannot be saved or turned on again until this is fixed.' : 'It cannot be turned on until this is fixed.',
   ].filter(Boolean).join(' ');
 }
 
@@ -333,7 +333,7 @@ function Workbench({ convId, session, focus }: { convId: string | null; session:
             <span className="fl-tab-name" translate="no">{f.name}</span>
             {office && <span className="fl-tab-scope" translate="no">{f.convId ? f.convName ?? 'Conversation' : 'Every Space'}</span>}
             <span className={`fl-dot${f.enabled ? ' on' : ''}${f.lastRun?.outcome === 'failed' ? ' bad' : ''}`} role="img" aria-label={f.enabled ? 'On' : 'Off'} />
-            {needsFixing(f, flows ?? []) && <span className="fl-tab-fix" title={needsFixing(f, flows ?? [])}>Needs fixing</span>}
+            {(() => { const fix = needsFixing(f, flows ?? []); return fix && <span className="fl-tab-fix" title={fix}>Needs fixing</span>; })()}
           </button>
         ))}
         {current === 'new' && <button type="button" role="tab" aria-selected className="fl-tab"><span className="fl-tab-no">{editing?.draft ? 'Draft' : 'New'}</span><span className="fl-tab-name" translate="no">{editing?.name}</span></button>}

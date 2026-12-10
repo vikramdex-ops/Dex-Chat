@@ -61,7 +61,8 @@ try {
   await sheet.getByLabel('File name').fill('GA-101 Rev C.pdf');
   await sheet.getByRole('button', { name: 'Test run' }).click();
   await sheet.locator('.fl-result .chip', { hasText: 'Would run' }).waitFor();
-  assert.match(await sheet.locator('.fl-result').innerText(), /Would tell Ravi Kumar/);
+  // a typed file name has no file behind it: nothing is invented for its title block
+  assert.match(await sheet.locator('.fl-result').innerText(), /Not read: GA-101 Rev C\.pdf is a typed sample, not a file\.[\s\S]*Not shown: it uses \{\{file\.title\}\}, which only a real file gives\./);
 
   // approve
   await sheet.getByRole('button', { name: 'Approve and turn on' }).click();

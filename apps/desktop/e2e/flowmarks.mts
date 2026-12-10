@@ -59,7 +59,7 @@ try {
     const l = dm ? await (window as any).dex.request('msg.list', { convId: dm.id }) : [];
     return (Array.isArray(l) ? l : l.messages).map((m: any) => m.body);
   }, hub.system.id);
-  assert.ok(dms.some((b: string) => b.includes('ran, but found nothing to read') && b.includes('P12513-scan.pdf')), dms.join('\n---\n'));
+  assert.ok(dms.some((b: string) => b.includes('ran, but could not read the file') && b.includes('P12513-scan.pdf')), dms.join('\n---\n'));
 
   // the mark opens that rule's run log
   await scan.locator('.auto-run').click();

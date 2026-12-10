@@ -322,7 +322,7 @@ export const ACTION_VARIABLES: Partial<Record<ActionKind, string[]>> = {
 };
 
 export const TEMPLATE_FIELDS = (a: FlowAction): Array<[string, string]> =>
-  a.kind === 'notify' || a.kind === 'post' || a.kind === 'task' ? [['text', a.text ?? '']] : a.kind === 'webhook' ? [['body', a.body ?? '']] : [];
+  a.kind === 'notify' || a.kind === 'post' || (a.kind === 'task' && a.mode !== 'todo') ? [['text', a.text ?? '']] : a.kind === 'webhook' ? [['body', a.body ?? '']] : [];
 
 /**
  * Would this rule work? Checks a rule beyond the shape of its fields: a step that uses a

@@ -163,9 +163,16 @@ in the Control room. The mark is kept with the message: it stays however many ti
 afterwards, follows a rename, and goes when the rule is removed (a tag the rule added stays).
 
 A step that would use a value that turned out empty is **not run**: “Drawing {{file.title}} rev
-{{file.revision}} issued” is not posted for a scan, and a reaction rule that says `{{file.name}}`
-does not post when the message has no file. The run log says which value was empty and why, the run
-counts as **Ran, not everything**, and the other steps still run.
+{{file.revision}} issued” is not posted for a scan. The run log says which value was empty and why,
+the run counts as **Ran, not everything**, the owner is told, and the other steps still run.
+
+A message with no file is not trouble: a step that says `{{file.name}}`, type or size is left out
+quietly (“Skipped: no file on this message” in the run log only). The mark does not mention it and
+the owner is not told; when that was all the rule had to do, the message gets no mark at all.
+
+After a rename or a removal the hub sends again the 200 (rename) or 500 (removal) messages the rule
+marked most recently; older ones show the new name when the conversation is next opened. A message
+removed for good takes its marks and tags with it.
 
 Two rules in one conversation (or two office-wide rules) cannot have the same name: the name is how
 people tell them apart, so name a rule by what it does.
@@ -241,7 +248,9 @@ Calls are guarded so a rule cannot reach places it should not:
 
 **Test run** shows what a rule would do without doing it: pick a recent message in the conversation
 (a real PDF is read, so you see the title and revision it would find) or give made-up details (a
-file name, message text, a reaction or a choice). It says whether the rule would run, why not if
+file name, message text, a reaction or a choice; a typed file name has no file behind it, so the
+title-block step says “Not read” and the steps that use its values say so instead of showing
+invented ones). It says whether the rule would run, why not if
 it would not, what each step would do, and the values the steps would see. Nothing is sent, posted,
 tagged or called.
 
