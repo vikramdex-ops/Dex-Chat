@@ -24,6 +24,8 @@ export default function LeaveView({ session, users, from: seedFrom }: { session:
   const [cover, setCover] = useState<string | null>(null);
   const [handover, setHandover] = useState('');
   const [note, setNote] = useState('');
+  const [reason, setReason] = useState('');
+  const viaOne = !!me.one?.linked;
   const [plan, setPlan] = useState<NibLeavePlan | null>(null);
   const [leads, setLeads] = useState<string[]>([]);
   const [spaces, setSpaces] = useState<string[]>([]);
@@ -55,6 +57,19 @@ export default function LeaveView({ session, users, from: seedFrom }: { session:
       </div>
     );
   }
+  if (done?.includes('one-asked')) {
+    return (
+      <div className="nib-leave">
+        <p className="nib-line">Asked for in Dexterity One. Leave is approved there.</p>
+        <ul className="nib-did">
+          <li><Icon name="check" size={14} /><span>Your approvers in Dexterity One have the request.</span></li>
+          <li><Icon name="check" size={14} /><span>When it is approved I mark you away, block your calendar and tell the people you chose.</span></li>
+          <li><Icon name="check" size={14} /><span>Until then nothing changes here. The request and its status are in Nib, under Dexterity One.</span></li>
+        </ul>
+        <button className="btn primary" onClick={() => setView({ v: 'home' })}>Back to Nib</button>
+      </div>
+    );
+  }
   if (done) {
     const words: Record<string, string> = { away: 'You are shown as away, with your cover as the contact.', 'away-later': 'You will be shown as away from the first day.', calendar: 'Your calendar is blocked.', cover: `${firstName(name(cover ?? ''))} has the handover.` };
     return (
@@ -76,7 +91,7 @@ export default function LeaveView({ session, users, from: seedFrom }: { session:
 
   const go = () => {
     setBusy(true);
-    void nibLeave({ kind: when === 'half' ? 'half' : kind, from: span.from, to: span.to, half: when === 'half' ? half : null, coverId: cover, note: note || null, handover: handover || null, leadIds: leads, spaceIds: spaces, reminders })
+    void nibLeave({ kind: when === 'half' ? 'half' : kind, from: span.from, to: span.to, half: when === 'half' ? half : null, coverId: cover, note: note || null, handover: handover || null, reason: reason || null, leadIds: leads, spaceIds: spaces, reminders })
       .then((r) => setDone(r.done)).catch((e: Error) => toast(e.message, true)).finally(() => setBusy(false));
   };
   const back = addDays(span.to, 1);
@@ -111,6 +126,12 @@ export default function LeaveView({ session, users, from: seedFrom }: { session:
           <div className="seg" role="group" aria-label="Kind of leave">
             {(['annual', 'sick', 'comp'] as NibLeaveKind[]).map((k) => <button key={k} type="button" aria-pressed={kind === k} onClick={() => setKind(k)}>{LEAVE_WORD[k]}</button>)}
           </div>
+        </div>
+      )}
+      {viaOne && (
+        <div className="nib-q">
+          <span className="label">Reason, for your approvers in Dexterity One</span>
+          <input className="input" maxLength={500} value={reason} placeholder={kind === 'sick' && when !== 'half' ? 'Needed for sick leave' : 'Optional'} aria-label="Reason for the leave" onChange={(e) => setReason(e.target.value)} />
         </div>
       )}
       <div className="nib-q">
@@ -151,7 +172,7 @@ export default function LeaveView({ session, users, from: seedFrom }: { session:
         </div>
       )}
       <div className="nib-will" aria-label="What Nib will do">
-        <span className="label">What I’ll do</span>
+        <span className="label">{viaOne ? 'What I’ll do once Dexterity One approves it' : 'What I’ll do'}</span>
         <ul>
           <li>{when === 'half' ? `Show you away for the ${half === 'am' ? 'morning' : 'afternoon'} of ${dayLabel(span.from)}.` : span.from === span.to ? `Show you away on ${dayLabel(span.from)}, back ${dayLabel(back)}.` : `Show you away ${dayLabel(span.from)} to ${dayLabel(span.to)}, back ${dayLabel(back)}.`}</li>
           <li>Block your calendar for those days.</li>
@@ -163,7 +184,7 @@ export default function LeaveView({ session, users, from: seedFrom }: { session:
         </ul>
       </div>
       <div className="nib-callout-actions">
-        <button className="btn primary" disabled={busy} onClick={go}>Do it</button>
+        <button className="btn primary" disabled={busy} onClick={go}>{viaOne ? 'Ask in Dexterity One' : 'Do it'}</button>
         <button className="btn ghost" onClick={() => setView({ v: 'home' })}>Not now</button>
       </div>
     </div>

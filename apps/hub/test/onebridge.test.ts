@@ -137,7 +137,7 @@ test('a permission or leave asked in Nib is made in One as the person; One’s r
 
     await assert.rejects(priya.request('nib.one.leave', { type: 'Casual', from: 'tomorrow', to: DAY }), /kind of leave and its dates/);
     const l = await priya.request('nib.one.leave', { type: 'Casual', from: DAY, to: DAY, reason: 'Family' });
-    assert.deepEqual(one.seen.at(-2)!.body, { type: 'Casual', from_date: DAY, to_date: DAY, half: '', reason: 'Family', email: 'priya@dexterity.example' });
+    assert.deepEqual(one.seen.findLast((x) => x.path.endsWith('/leave/apply'))!.body, { type: 'Casual', from_date: DAY, to_date: DAY, half: '', reason: 'Family', email: 'priya@dexterity.example' });
     assert.deepEqual(l.day?.requests.map((r) => [r.kind, r.what, r.status]), [['leave', 'Casual', 'Pending']]);
   } finally { one.close(); }
 });

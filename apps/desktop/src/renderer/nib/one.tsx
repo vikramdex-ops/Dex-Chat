@@ -3,7 +3,8 @@
 // a leave or permission asked here is made in One, under One's rules. When One cannot be read the box says so and
 // shows nothing, rather than an older reading as if it were current.
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import type { NibOneAsk, NibOneDay, NibOneDayAnswer } from '@dex/core';
+import type { NibOneAsk, NibOneDay, NibOneDayAnswer, NibOneOffice, NibOnePerson } from '@dex/core';
+import { refreshNib } from './store.ts';
 import { useToast } from '../ui.tsx';
 
 const REFRESH_MS = 5 * 60_000;
@@ -11,7 +12,9 @@ let answer: NibOneDayAnswer | null = null;
 let users = 0;
 let timer: ReturnType<typeof setInterval> | null = null;
 const listeners = new Set<() => void>();
-const set = (a: NibOneDayAnswer) => { answer = a; for (const l of listeners) l(); };
+let readAt = 0;
+let wired = false;
+const set = (a: NibOneDayAnswer) => { answer = a; readAt = Date.now(); for (const l of listeners) l(); };
 const away = (e: unknown): NibOneDayAnswer => ({ linked: true, day: null, error: (e as Error).message || 'Dexterity One could not be asked.' });
 export const refreshOneDay = () => window.dex.request('nib.one.day').then(set).catch((e) => set(away(e)));
 const onFocus = () => { void refreshOneDay(); };
@@ -23,7 +26,8 @@ export function useOneDay(): NibOneDayAnswer | null {
       void refreshOneDay();
       timer = setInterval(() => void refreshOneDay(), REFRESH_MS);
       window.addEventListener('focus', onFocus);
-    }
+    } else if (Date.now() - readAt > 30_000) void refreshOneDay();   // a view opening (the tray) on an older read
+    if (!wired) { wired = true; window.dex.onHubEvent((name) => { if (name === 'nib.one.changed' && users > 0) void refreshOneDay(); }); }
     return () => {
       if (--users === 0) { if (timer) clearInterval(timer); timer = null; window.removeEventListener('focus', onFocus); }
     };
@@ -57,7 +61,8 @@ export function OneDayBox({ wrap }: { wrap?: boolean }) {
   if (!a || !a.linked) return null;
   const d = a.day;
   if (!d) return <div className="nib-one-box"><span className="label">Dexterity One</span><p className="faint">{a.error ?? 'Dexterity One could not be asked.'} Nothing from One is shown until it answers.</p><button className="link" onClick={() => void refreshOneDay()}>Try again</button></div>;
-  const send = (p: Promise<NibOneDayAnswer>, ok: string) => { setBusy(true); void p.then((r) => { set(r); setForm(null); setReason(''); toast(ok); }).catch((e: Error) => toast(e.message, true)).finally(() => setBusy(false)); };
+  // what One answered is shown, and Nib's own state (a leave note One's answer made or took off) is read again
+  const send = (p: Promise<NibOneDayAnswer>, ok: string) => { setBusy(true); void p.then((r) => { set(r); setForm(null); setReason(''); toast(ok); void refreshNib(); }).catch((e: Error) => { toast(e.message, true); void refreshOneDay(); }).finally(() => setBusy(false)); };
   const types = d.leaveTypes.length ? d.leaveTypes : ['Casual', 'Sick'];
   const openLeave = () => { setType(types[0]); setFrom(d.date); setTo(d.date); setForm('leave'); };
   const done = d.tasks.filter((t) => t.done);
@@ -101,8 +106,30 @@ export function OneDayBox({ wrap }: { wrap?: boolean }) {
       )}
       {!wrap && open.length > 0 && (
         <ul className="nib-one-list">
-          {open.map((r) => <li key={`${r.kind}${r.id}`}><span>{r.what}</span><span className="faint">{` · ${r.from === r.to ? r.from : `${r.from} to ${r.to}`} · `}</span><span className="mono">{r.status.toUpperCase()}</span></li>)}
+          {open.map((r) => (
+            <li key={`${r.kind}${r.id}`}>
+              <span>{r.what}</span><span className="faint">{` · ${r.from === r.to ? r.from : `${r.from} to ${r.to}`} · `}</span><span className="mono">{r.status.toUpperCase()}</span>
+              {r.kind === 'leave' && (r.status === 'Pending' || r.status === 'Lead approved') && <button className="link nib-one-act" disabled={busy} onClick={() => send(window.dex.request('nib.one.cancel', { id: r.id }), 'Withdrawn in Dexterity One')}>Withdraw</button>}
+            </li>
+          ))}
         </ul>
+      )}
+      {!wrap && d.approvals.length > 0 && (
+        <div className="nib-one-wait">
+          <span className="label">{d.approvals.length === 1 ? 'Waiting for you in Dexterity One · 1' : `Waiting for you in Dexterity One · ${d.approvals.length}`}</span>
+          <ul className="nib-one-list">
+            {d.approvals.map((p) => (
+              <li key={`${p.kind}${p.id}`}>
+                <span translate="no">{p.who}</span><span className="faint">{` · ${p.title} · ${p.from === p.to ? p.from : `${p.from} to ${p.to}`}${p.days ? ` · ${p.days} day${p.days === 1 ? '' : 's'}` : ''}${p.status === 'Lead approved' ? ' · lead approved' : ''}`}</span>
+                {p.reason && <span className="nib-one-reason" translate="no">{p.reason}</span>}
+                <span className="nib-one-acts">
+                  <button className="btn primary sm" disabled={busy} onClick={() => send(window.dex.request('nib.one.decide', { kind: p.kind, id: p.id, action: 'approve' }), `Approved for ${p.who}`)}>Approve</button>
+                  <button className="btn ghost sm" disabled={busy} onClick={() => send(window.dex.request('nib.one.decide', { kind: p.kind, id: p.id, action: 'reject' }), `Rejected for ${p.who}`)}>Reject</button>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
       {run && <p className="nib-one-run"><span className="nib-one-dot" aria-hidden="true" />{run}</p>}
       {d.tasks.length > 0 ? (
@@ -122,3 +149,20 @@ export function OneDayBox({ wrap }: { wrap?: boolean }) {
     </div>
   );
 }
+
+/** One's line for a person on the register or a lead's card. */
+export const onePersonLine = (p: NibOnePerson) => [
+  p.leave === 'day' ? 'on leave' : p.site ? 'on site' : p.firstIn ? `in ${hm(p.firstIn)}` : 'no punch',
+  p.leave === 'half' ? 'half-day leave' : '',
+  `${p.tasksDone} done, ${p.tasksOpen} open`, p.minutes ? minutesWords(p.minutes) : 'no time booked', p.running ? `running: ${p.running}` : '',
+].filter(Boolean).join(' · ');
+/** Above One's lines: when they were read, or why there are none. */
+export const oneReadLine = (o: NibOneOffice) => (o.people ? `Dexterity One · read at ${new Date(o.at).toTimeString().slice(0, 5)}` : `Dexterity One: ${o.error} Nothing of One’s is shown.`);
+
+/** Who One's attendance has in, on leave or on site today (states only), re-read when the view opens. */
+export function useOneOffice() {
+  const [got, setGot] = useState<Awaited<ReturnType<typeof ask>> | null>(null);
+  useEffect(() => { let live = true; void ask().then((r) => { if (live) setGot(r); }).catch(() => {}); return () => { live = false; }; }, []);
+  return got;
+}
+const ask = () => window.dex.request('nib.one.office');

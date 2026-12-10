@@ -17,7 +17,7 @@ import net from 'node:net';
 import path from 'node:path';
 import tls from 'node:tls';
 import type { DatabaseSync } from 'node:sqlite';
-import type { NibOneAsk, NibOneDay, NibOneEntry, NibOneRequest, OneAdminView, OneTestResult, PublicUser } from '@dex/core';
+import type { NibOneApproval, NibOneAsk, NibOneDay, NibOneEntry, NibOneRequest, OneAdminView, OneTestResult, PublicUser } from '@dex/core';
 
 export class OneError extends Error {}
 
@@ -96,10 +96,39 @@ export function oneDayFrom(raw: unknown, date: string, at: number): NibOneDay {
     })).filter((x) => x.id && x.name),
     timer: t && str(t.name, 200) && str(t.since, 30) ? { taskId: num(t.task_id), name: str(t.name, 200)!, job: str(t.job, 60), since: str(t.since, 30)! } : null,
     requests,
+    approvals: list(r.approvals).slice(0, 60).map((x): NibOneApproval => ({
+      id: num(x.id) ?? 0, kind: x.kind === 'permission' ? 'permission' : 'leave', who: str(x.who, 120) ?? '', title: str(x.title, 120) ?? '', from: str(x.from, 10) ?? '', to: str(x.to, 10) ?? '',
+      days: num(x.days), reason: str(x.reason, 500), status: str(x.status, 30) ?? '',
+    })).filter((x) => x.id && x.who && x.from && (x.kind === 'leave' || x.kind === 'permission')),
   };
 }
 
-class Refused extends OneError {
+/** One person in One's office read, by the email One knows them by. */
+export interface OneOfficePerson { email: string; firstIn: string | null; leave: 'day' | 'half' | null; site: boolean; tasksOpen: number; tasksDone: number; minutes: number; running: string | null }
+/** A leave in One that has not ended. `status` is One's word: Pending, Lead approved, Approved or Rejected. */
+export interface OneOfficeLeave { id: number; email: string; type: string; from: string; to: string; half: 'am' | 'pm' | null; status: string }
+export interface OneOffice { date: string; at: number; people: OneOfficePerson[]; leaves: OneOfficeLeave[] }
+const isDay = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
+/** One's /api/connect/office/read answer. A row without what identifies it (an email, a leave's number, dates, status) is dropped, not completed. */
+export function oneOfficeFrom(raw: unknown, date: string, at: number): OneOffice {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const list = (v: unknown): Array<Record<string, unknown>> => (Array.isArray(v) ? v : []).filter((x): x is Record<string, unknown> => !!x && typeof x === 'object');
+  const email = (v: unknown) => (typeof v === 'string' && v.includes('@') ? v.trim().toLowerCase().slice(0, 200) : '');
+  const n0 = (v: unknown) => Math.max(0, Math.round(num(v) ?? 0));
+  return {
+    date, at,
+    people: list(r.people).slice(0, 2000).map((x) => ({
+      email: email(x.email), firstIn: str(x.first_in, 30), leave: x.leave === 'day' ? 'day' as const : typeof x.leave === 'string' && x.leave ? 'half' as const : null, site: x.site === true,
+      tasksOpen: n0(x.tasks_open), tasksDone: n0(x.tasks_done), minutes: n0(x.minutes), running: str(x.running, 200),
+    })).filter((x) => x.email),
+    leaves: list(r.leaves).slice(0, 5000).map((x) => ({
+      id: num(x.id) ?? 0, email: email(x.email), type: str(x.type, 30) ?? '', from: isDay(x.from_date) ? x.from_date : '', to: isDay(x.to_date) ? x.to_date : '',
+      half: x.half === 'First half' ? 'am' as const : x.half === 'Second half' ? 'pm' as const : null, status: str(x.status, 30) ?? '',
+    })).filter((x) => x.id > 0 && x.email && x.from && x.to && x.to >= x.from && x.status),
+  };
+}
+
+export class Refused extends OneError {
   readonly status: number;
   constructor(msg: string, status: number) { super(msg); this.status = status; }
 }
@@ -209,7 +238,8 @@ export class OneLink {
             let json: unknown = null;
             try { json = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { /* not JSON */ }
             const said = json && typeof json === 'object' && typeof (json as { error?: unknown }).error === 'string' ? (json as { error: string }).error.slice(0, 200) : null;
-            if (st === 401 || st === 403) reject(new Refused('Dexterity One refused the token. Make a new one in One and paste its settings here.', st));
+            // 401 is the token. 403 with words is One's own rule ("this request is not waiting for you"), passed on as it is
+            if (st === 401 || (st === 403 && !said)) reject(new Refused('Dexterity One refused the token. Make a new one in One and paste its settings here.', st));
             else if (st >= 400 && st < 500) reject(new Refused(said ? `Dexterity One: ${said}` : `Dexterity One answered ${st}.`, st));
             else if (st !== 200) reject(new OneError(`Dexterity One answered ${st}.`));
             else if (json === null) reject(new OneError('Dexterity One sent something that is not JSON.'));
@@ -280,9 +310,28 @@ export class OneLink {
   }
 
   /** A leave or permission request, made in One as the person; One's rules decide and its answer is passed on as it is. */
-  async apply(what: 'leave' | 'permission', email: string, body: Record<string, unknown>): Promise<void> {
-    for (const k of this.dayCache.keys()) if (k.startsWith(`${email.toLowerCase()}|`)) this.dayCache.delete(k);
-    await this.post(`/api/connect/${what}/apply`, { ...body, email });
+  async apply(what: 'leave' | 'permission', email: string, body: Record<string, unknown>): Promise<number | null> {
+    this.dayCache.clear();
+    const r = await this.post(`/api/connect/${what}/apply`, { ...body, email }) as { id?: unknown };
+    return num(r?.id);
+  }
+  /** Approve or reject as the person: One's rules say whether it is theirs to decide and what the request becomes. */
+  async decide(what: 'leave' | 'permission', email: string, id: number, action: 'approve' | 'reject', note: string): Promise<void> {
+    this.dayCache.clear();
+    await this.post(`/api/connect/${what}/decide`, { email, id, action, ...(note ? { note } : {}) });
+  }
+  /** Cancel a leave in One as the person (their own, before the final decision; any, for the management). */
+  async cancelLeave(email: string, id: number): Promise<void> {
+    this.dayCache.clear();
+    await this.post('/api/connect/leave/cancel', { email, id });
+  }
+  /** The whole office's day in One, in one read: attendance, task totals, and every leave that has not ended. Never cached. */
+  async office(date: string): Promise<OneOffice> {
+    const at = this.h.now();
+    try { return oneOfficeFrom(await this.post('/api/connect/office/read', { day: date }), date, at); } catch (err) {
+      if (err instanceof Refused && err.status === 404) throw new OneError('This Dexterity One is older than the bridge. Update Dexterity One.');
+      throw err;
+    }
   }
 
   // ------------------------------------------------------------ the queue

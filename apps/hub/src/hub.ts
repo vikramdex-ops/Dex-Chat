@@ -1066,7 +1066,7 @@ export class Hub {
       void this.botflows.jobs.tick().catch((err: Error) => this.log('error', 'bot job timer failed', { error: err.message }));
       try { this.backups.tick(); } catch (err) { this.log('error', 'backup timer failed', { error: (err as Error).message }); }
       try { this.hubUpdate?.tick(); } catch (err) { this.log('error', 'hub update timer failed', { error: (err as Error).message }); }
-      try { this.nib.tick(); } catch (err) { this.log('error', 'nib timer failed', { error: (err as Error).message }); }
+      try { this.nib.oneSyncDue(); this.nib.tick(); } catch (err) { this.log('error', 'nib timer failed', { error: (err as Error).message }); }
       try { this.waiting.tick(); } catch (err) { this.log('error', 'waiting timer failed', { error: (err as Error).message }); }
       try { this.meetThreads.tick(); } catch (err) { this.log('error', 'meeting thread timer failed', { error: (err as Error).message }); }
       try { this.notices.tick(); } catch (err) { this.log('error', 'notice board timer failed', { error: (err as Error).message }); }
@@ -2382,13 +2382,16 @@ export class Hub {
             throw err;
           }
         }
-        if (typeof op === 'string' && (op.startsWith('admin.one.') || op === 'nib.one.today' || op === 'nib.one.day' || op === 'nib.one.leave' || op === 'nib.one.permission')) {
+        if (typeof op === 'string' && (op.startsWith('admin.one.') || op.startsWith('nib.one.') && op !== 'nib.one.link' || (this.one.configured() && (op === 'nib.leave' || op === 'nib.leave.cancel')))) {
           const me = this.store.userById(conn.userId!)!;
           try {
-            const result = op === 'nib.one.today' ? await this.nib.oneToday(me) : op === 'nib.one.day' ? await this.nib.oneDay(me) : op.startsWith('nib.one.') ? await this.nib.oneApply(op, me, d) : await this.one.handle(op, me, d);
+            const result = op === 'nib.one.today' ? await this.nib.oneToday(me) : op === 'nib.one.day' ? await this.nib.oneDay(me) : op === 'nib.one.office' ? await this.nib.oneOfficeView(me)
+              : op === 'nib.one.decide' || op === 'nib.one.cancel' ? await this.nib.oneAct(op, me, d) : op.startsWith('nib.one.') ? await this.nib.oneApply(op, me, d)
+                : op === 'nib.leave' ? await this.nib.leaveAsk(me, d as never) : op === 'nib.leave.cancel' ? await this.nib.leaveCancelAsk(me, d)
+                  : await this.one.handle(op, me, d);
             if (result !== undefined) return result;
           } catch (err) {
-            if (err instanceof OneError) throw new OpError(err.message);
+            if (err instanceof OneError || err instanceof NibError || err instanceof MsgError || err instanceof CalError) throw new OpError(err.message);
             throw err;
           }
         }

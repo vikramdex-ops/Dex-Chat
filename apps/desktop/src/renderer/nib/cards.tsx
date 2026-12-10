@@ -3,11 +3,12 @@
 // and who is missing), the follow-up, the week, and the leave, cover and welcome cards. Loaded with
 // the first Nib card on screen.
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import type { CellStatus, FirstWeekStep, LeadCardView, LeadRow, Message, NibCard, NibItemLite, NibRegister, NibSheetView, NibWeek, PublicUser, RegisterCell, UnitTotal } from '@dex/core';
+import type { CellStatus, FirstWeekStep, LeadCardView, LeadRow, Message, NibCard, NibItemLite, NibOneOffice, NibRegister, NibSheetView, NibWeek, PublicUser, RegisterCell, UnitTotal } from '@dex/core';
 import { Avatar, Icon, useToast } from '../ui.tsx';
 import { NibTile } from './NibMark.tsx';
 import { DimBar, ItemQty, ProjectTag } from './parts.tsx';
 import { cardFor, forgetCard, nibSelfId, openTray, setCard, useCardVersion, useNib } from './store.ts';
+import { onePersonLine, oneReadLine } from './one.tsx';
 import { FIRST_WEEK_DAYS } from '@dex/core/nib';
 import { markWaiting } from '../desk/waiting.ts';
 import { LEAVE_WORD, STATUS_WORD, dayLabel, firstName, qtyWords } from './words.ts';
@@ -96,6 +97,7 @@ function LeadCard({ v, users }: { v: LeadCardView; users: Map<string, PublicUser
       {v.waiting.length > 0 && (
         <p className="nib-waiting"><span className="label">Waiting for</span>{v.waiting.map((id) => <span key={id} className="nib-waiting-who" translate="no"><Avatar user={users.get(id) ?? { id, displayName: '?' }} size="sm" />{firstName(users.get(id)?.displayName ?? '')}</span>)}</p>
       )}
+      {v.one && (v.rows.length > 0 || v.waiting.length > 0) && <OneOfficeList one={v.one} users={users} />}
       {v.rows.some((r) => !r.seenAt) && me && <div className="nib-card-actions"><button className="btn sm" onClick={() => ack()}><Icon name="check" size={14} />Seen all</button></div>}
     </Frame>
   );
@@ -138,7 +140,7 @@ function ItemLines({ items }: { items: NibItemLite[] }) {
 
 // ------------------------------------------------------------------ the register
 const CELL_WORD: Record<CellStatus, string> = { reported: 'Reported', blocked: 'Reported, with a blocker', nothing: 'Nothing today', missing: 'Not reported', away: 'Not in, not reported', leave: 'On leave' };
-type Panel = 'output' | 'callouts' | 'people';
+type Panel = 'output' | 'callouts' | 'people' | 'one';
 
 function Headline({ r }: { r: NibRegister }) {
   const h = r.headline;
@@ -148,6 +150,19 @@ function Headline({ r }: { r: NibRegister }) {
   return (
     <div className="nib-head-cells" role="list" aria-label="Headline">
       {cells.map(([l, n, tone]) => <div key={l} role="listitem" className={`nib-head-cell${tone ? ` ${tone}` : ''}`}><span className="nib-head-n">{n}</span><span className="label">{l}</span></div>)}
+    </div>
+  );
+}
+
+/** One's tasks and time for the people of a register or a lead's card, as read when the card was made. */
+function OneOfficeList({ one, users }: { one: NibOneOffice; users: Map<string, PublicUser> }) {
+  const people = (one.people ?? []).filter((p) => users.has(p.userId)).sort((a, b) => (users.get(a.userId)!.displayName).localeCompare(users.get(b.userId)!.displayName));
+  return (
+    <div className="nib-one-box">
+      <span className="label">{oneReadLine(one)}</span>
+      {one.people && (people.length ? (
+        <ul className="nib-one-list">{people.map((p) => <li key={p.userId}><span translate="no">{users.get(p.userId)!.displayName}</span><span className="faint">{` · ${onePersonLine(p)}`}</span></li>)}</ul>
+      ) : <span className="faint">Dexterity One has none of these people.</span>)}
     </div>
   );
 }
@@ -165,11 +180,13 @@ function RegisterCard({ r, sentAt, users }: { r: NibRegister; sentAt: number; us
         <button role="tab" aria-selected={panel === 'output'} aria-pressed={panel === 'output'} onClick={() => setPanel('output')}>Output</button>
         <button role="tab" aria-selected={panel === 'callouts'} aria-pressed={panel === 'callouts'} onClick={() => setPanel('callouts')}>{calls ? `Call-outs · ${calls}` : 'Call-outs'}</button>
         <button role="tab" aria-selected={panel === 'people'} aria-pressed={panel === 'people'} onClick={() => setPanel('people')}>{`Leave and missing · ${r.leave.length + r.missing.length}`}</button>
+        {r.one && <button role="tab" aria-selected={panel === 'one'} aria-pressed={panel === 'one'} onClick={() => setPanel('one')}>Dexterity One</button>}
       </div>
       <div role="tabpanel" className="nib-panel">
         {panel === 'output' && <Output r={r} />}
         {panel === 'callouts' && <Callouts r={r} users={users} onPick={setPick} />}
         {panel === 'people' && <LeaveMissing r={r} users={users} onPick={setPick} />}
+        {panel === 'one' && r.one && <OneOfficeList one={r.one} users={users} />}
       </div>
       <p className="nib-card-foot mono faint">{`AS AT ${formatTime(sentAt).toUpperCase()} · LATE SHEETS COME IN ONE FOLLOW-UP`}</p>
     </Frame>
