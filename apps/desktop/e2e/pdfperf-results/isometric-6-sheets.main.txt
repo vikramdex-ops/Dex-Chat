@@ -1,0 +1,9 @@
+{"name":"source","file":"real file: MM5162-868-PA.pdf","build":"other build (DEX_DESKTOP)"}
+{"name":"memory: before opening","appMB":588}
+{"name":"open: click to the pixels of page 1","pixelsMs":475,"sharpMs":-1,"blankCaptures":6,"captures":205,"endInk":0.1073}
+{"name":"hard: thumbnail jump to an unseen page (5)","pixelsMs":15139,"sharpMs":-1,"blankCaptures":3,"captures":94,"endInk":0.1013}
+{"name":"hard: End, to the last page","pixelsMs":85,"sharpMs":-1,"blankCaptures":0,"captures":395,"endInk":0.1065}
+{"name":"hard: Next page 5 times in 5 frames","pixelsMs":-1,"sharpMs":-1,"blankCaptures":0,"captures":0,"endInk":0}
+{"name":"hard: 200%, thumbnail jump (4)","pixelsMs":6399,"sharpMs":-1,"blankCaptures":2,"captures":231,"endInk":0.0319}
+{"name":"hard: 200%, fling through the file (60 frames)","pixelsMs":18219,"sharpMs":-1,"blankCaptures":17,"captures":46,"endInk":0.0327}
+PDFPERF E2E PASSED

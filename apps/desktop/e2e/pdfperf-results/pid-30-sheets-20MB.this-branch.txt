@@ -1,0 +1,12 @@
+{"name":"source","file":"real file: 4422-FY-VD-BD2506572ME301001_Rev-06 (28-10-2026).pdf","build":"this branch"}
+{"name":"card","picture":true,"sizeMB":20}
+{"name":"memory: before opening","appMB":721}
+{"name":"open: click to the pixels of page 1","firstCaptureMs":448,"anyInkMs":448,"pixelsMs":448,"sharpMs":1443,"blankCaptures":0,"captures":25,"endInk":0.1977}
+{"name":"hard: thumbnail jump to an unseen page (5)","firstCaptureMs":79,"anyInkMs":1002,"pixelsMs":1002,"sharpMs":1002,"blankCaptures":14,"captures":24,"endInk":0.1761}
+{"name":"hard: End, to the last page","firstCaptureMs":74,"anyInkMs":74,"pixelsMs":74,"sharpMs":921,"blankCaptures":12,"captures":24,"endInk":0.1092}
+{"name":"hard: Next page 5 times in 5 frames","firstCaptureMs":187,"anyInkMs":187,"pixelsMs":187,"sharpMs":187,"blankCaptures":0,"captures":10,"endInk":0.1582}
+{"name":"hard: 200%, thumbnail jump (4)","firstCaptureMs":74,"anyInkMs":74,"pixelsMs":74,"sharpMs":1155,"blankCaptures":0,"captures":25,"endInk":0.0475}
+{"name":"hard: 200%, fling through the file (60 frames)","firstCaptureMs":82,"anyInkMs":82,"pixelsMs":82,"sharpMs":1828,"blankCaptures":13,"captures":29,"endInk":0.0127}
+{"name":"memory: open, after the hard cases","appMB":1539}
+{"name":"label","text":"SEARCHABLE TEXT","pages":30,"errors":[]}
+PDFPERF E2E PASSED

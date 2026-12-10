@@ -1,0 +1,44 @@
+{"name":"source","file":"real file: MM5162-868-PA.pdf","build":"this branch"}
+{"name":"card","picture":true,"sizeMB":0}
+{"name":"memory: before opening","appMB":595}
+{"name":"open: click to first page","cardPictureShownMs":16,"toolbarMs":49,"documentPageSharpMs":699,"worstFrameMs":150}
+{"name":"label","text":"SEARCHABLE TEXT"}
+{"name":"hard: thumbnail jump to an unseen page (5)","firstCaptureMs":94,"anyInkMs":691,"pixelsMs":691,"sharpMs":691,"blankCaptures":8,"captures":17,"endInk":0.1023}
+{"name":"hard: End, to the last page","firstCaptureMs":114,"anyInkMs":114,"pixelsMs":114,"sharpMs":114,"blankCaptures":0,"captures":9,"endInk":0.108}
+{"name":"hard: Next page 5 times in 5 frames","firstCaptureMs":169,"anyInkMs":169,"pixelsMs":169,"sharpMs":169,"blankCaptures":0,"captures":9,"endInk":0.108}
+{"name":"hard: 200%, thumbnail jump (4)","firstCaptureMs":97,"anyInkMs":97,"pixelsMs":97,"sharpMs":1292,"blankCaptures":0,"captures":21,"endInk":0.0321}
+{"name":"hard: 200%, fling through the file (60 frames)","firstCaptureMs":89,"anyInkMs":89,"pixelsMs":89,"sharpMs":1499,"blankCaptures":0,"captures":23,"endInk":0.0328}
+{"name":"zoom to Fit width","firstPaintMs":12,"sharpMs":178,"blankMs":0,"worstFrameMs":17,"longFrames":0,"frames":53}
+{"name":"Fit width: next page (2)","firstPaintMs":12,"sharpMs":0,"blankMs":0,"worstFrameMs":17,"longFrames":0,"frames":43}
+{"name":"Fit width: next page (3)","firstPaintMs":13,"sharpMs":0,"blankMs":0,"worstFrameMs":17,"longFrames":0,"frames":43}
+{"name":"Fit width: next page (4)","firstPaintMs":13,"sharpMs":0,"blankMs":0,"worstFrameMs":17,"longFrames":0,"frames":43}
+{"name":"zoom to 50%","firstPaintMs":12,"sharpMs":195,"blankMs":0,"worstFrameMs":17,"longFrames":0,"frames":54}
+{"name":"50%: next page (2)","firstPaintMs":14,"sharpMs":0,"blankMs":0,"worstFrameMs":17,"longFrames":0,"frames":43}
+{"name":"50%: next page (3)","firstPaintMs":14,"sharpMs":0,"blankMs":0,"worstFrameMs":17,"longFrames":0,"frames":43}
+{"name":"50%: next page (4)","firstPaintMs":13,"sharpMs":0,"blankMs":0,"worstFrameMs":17,"longFrames":0,"frames":43}
+{"name":"zoom to 100%","firstPaintMs":13,"sharpMs":145,"blankMs":0,"worstFrameMs":17,"longFrames":0,"frames":51}
+{"name":"100%: next page (2)","firstPaintMs":13,"sharpMs":0,"blankMs":0,"worstFrameMs":17,"longFrames":0,"frames":43}
+{"name":"100%: next page (3)","firstPaintMs":14,"sharpMs":0,"blankMs":0,"worstFrameMs":17,"longFrames":0,"frames":43}
+{"name":"100%: next page (4)","firstPaintMs":14,"sharpMs":0,"blankMs":0,"worstFrameMs":17,"longFrames":0,"frames":43}
+{"name":"zoom to 200%","firstPaintMs":13,"sharpMs":279,"blankMs":0,"worstFrameMs":17,"longFrames":0,"frames":58}
+{"name":"200%: next page (2)","firstPaintMs":13,"sharpMs":379,"blankMs":0,"worstFrameMs":17,"longFrames":0,"frames":64}
+{"name":"200%: next page (3)","firstPaintMs":13,"sharpMs":329,"blankMs":0,"worstFrameMs":17,"longFrames":0,"frames":61}
+{"name":"200%: next page (4)","firstPaintMs":14,"sharpMs":363,"blankMs":0,"worstFrameMs":17,"longFrames":0,"frames":63}
+{"name":"50%: scroll through all 6 sheets","firstPaintMs":2,"sharpMs":351,"blankMs":0,"worstFrameMs":17,"longFrames":0,"frames":79}
+{"name":"Ctrl+wheel zoom in, 40 steps","firstPaintMs":1,"sharpMs":850,"blankMs":0,"worstFrameMs":17,"longFrames":0,"frames":94}
+{"name":"Ctrl+wheel zoom out, 40 steps","firstPaintMs":14,"sharpMs":946,"blankMs":0,"worstFrameMs":17,"longFrames":0,"frames":99}
+{"name":"rotate","firstPaintMs":13,"sharpMs":162,"blankMs":0,"worstFrameMs":17,"longFrames":0,"frames":53}
+{"name":"rotate: proportions","box":0.7071823204419889,"canvas":0.7071823204419889,"img":1.0068358460530014,"imgBox":0.9998291015625}
+{"name":"rotate back (3 more turns)","firstPaintMs":43,"sharpMs":142,"blankMs":26,"worstFrameMs":17,"longFrames":0,"frames":51}
+{"name":"select text: tool on to text selectable","firstPaintMs":64,"sharpMs":0,"doneMs":64,"blankMs":0,"worstFrameMs":100,"longFrames":1,"frames":35}
+{"name":"select text: next page","firstPaintMs":30,"sharpMs":0,"doneMs":30,"blankMs":0,"worstFrameMs":67,"longFrames":2,"frames":36}
+{"name":"select text: behaviour","selected":"EXTRACTION DATE:","keptInHandTool":true}
+{"name":"find: open the bar","firstPaintMs":15,"sharpMs":0,"doneMs":15,"blankMs":0,"worstFrameMs":17,"longFrames":0,"frames":44}
+{"name":"find: type \"MM5162\" to matches shown","firstPaintMs":14,"sharpMs":0,"doneMs":14,"blankMs":0,"worstFrameMs":17,"longFrames":0,"frames":43}
+{"name":"find result","text":"1 of 53"}
+{"name":"find: next match","firstPaintMs":10,"sharpMs":0,"doneMs":10,"blankMs":0,"worstFrameMs":17,"longFrames":0,"frames":43}
+{"name":"memory: open, after every measure","appMB":955}
+{"name":"memory: closed again","appMB":785}
+{"name":"no-text PDF","label":"NO TEXT TO SEARCH","find":"This PDF has no text to search. It is a scan, or its text was turned into lines."}
+{"name":"errors","errors":[]}
+PDFPERF E2E PASSED

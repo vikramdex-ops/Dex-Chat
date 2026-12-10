@@ -1,0 +1,12 @@
+{"name":"source","file":"real file: ME-301_PIPING_GAD_4422-FY-VD-PD2506572ME301001_REV-E1.pdf","build":"this branch"}
+{"name":"card","picture":false,"sizeMB":62}
+{"name":"memory: before opening","appMB":509}
+{"name":"open: click to the pixels of page 1","firstCaptureMs":1371,"anyInkMs":1371,"pixelsMs":1371,"sharpMs":1870,"blankCaptures":6,"captures":13,"endInk":0.0573}
+{"name":"hard: thumbnail jump to an unseen page (5)","firstCaptureMs":78,"anyInkMs":78,"pixelsMs":8147,"sharpMs":8147,"blankCaptures":113,"captures":125,"endInk":0.1874}
+{"name":"hard: End, to the last page","firstCaptureMs":74,"anyInkMs":74,"pixelsMs":74,"sharpMs":3092,"blankCaptures":48,"captures":59,"endInk":0.1168}
+{"name":"hard: Next page 5 times in 5 frames","firstCaptureMs":134,"anyInkMs":6187,"pixelsMs":6187,"sharpMs":6187,"blankCaptures":99,"captures":110,"endInk":0.1777}
+{"name":"hard: 200%, thumbnail jump (4)","firstCaptureMs":80,"anyInkMs":80,"pixelsMs":80,"sharpMs":2979,"blankCaptures":0,"captures":46,"endInk":0.0781}
+{"name":"hard: 200%, fling through the file (60 frames)","firstCaptureMs":66,"anyInkMs":66,"pixelsMs":66,"sharpMs":-1,"blankCaptures":3,"captures":278,"endInk":0.0001}
+{"name":"memory: open, after the hard cases","appMB":1888}
+{"name":"label","text":"SEARCHABLE TEXT","pages":61,"errors":[]}
+PDFPERF E2E PASSED

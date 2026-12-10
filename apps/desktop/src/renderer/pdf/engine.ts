@@ -35,6 +35,8 @@ interface Job { key: string; page: number; prio: number; keep?: boolean; cancell
 interface Slot { layer: HTMLElement; text: HTMLElement; textLayer?: TextLayer; textGen: number; preview?: HTMLImageElement; previewRot?: number }
 
 const CONCURRENCY = 2;
+/** A whole sheet that takes longer than this to draw (a scanned or very dense one) is not drawn before it is looked at. */
+const AHEAD_MAX_MS = 500;
 /** Small pictures of pages kept for one document (about 80 KB each as JPEG; freed when the viewer closes). */
 const THUMBS_KEPT = 120;
 /** Whole-page canvases kept for pages out of view, in device pixels (about 48 MB of RGBA), inside PIXEL_BUDGET. */
@@ -61,6 +63,8 @@ export class PdfEngine {
   private readonly capturing = new Map<string, Promise<void>>();
   /** Pictures handed in from outside (the message's own first page): not this engine's to free. */
   private readonly lent = new Set<string>();
+  /** How long a whole sheet has been taking to draw, in ms (a running average). */
+  private cost = 0;
   /** Pages whose picture the page strip is showing right now. */
   private readonly held = new Map<number, number>();
   /** The rotation each page's drawing operations were boxed at (PDF.js records them once a page). */
@@ -272,7 +276,10 @@ export class PdfEngine {
       const rot = (info.rotate + view.rotation) % 360;
       const plan = planPage(disp.w * view.scale, disp.h * view.scale, view.dpr);
       const whole = plan.mode === 'single' ? 1 : plan.base;
-      const key = this.need(`${i}|${plan.mode === 'single' ? 's' : 'b'}|${rot}@${(plan.devW / disp.w).toFixed(5)}`, i, 10, (job) => this.drawWhole(job, i, (plan.devW / disp.w) * whole, rot, slot, plan.mode !== 'single', view.rotation));
+      const id = `${i}|${plan.mode === 'single' ? 's' : 'b'}|${rot}@${(plan.devW / disp.w).toFixed(5)}`;
+      // sheets that take long to draw are not drawn ahead: the work would hold up the sheet the reader goes to next
+      if (this.cost > AHEAD_MAX_MS && !this.drawn.has(id)) continue;
+      const key = this.need(id, i, 10, (job) => this.drawWhole(job, i, (plan.devW / disp.w) * whole, rot, slot, plan.mode !== 'single', view.rotation));
       // tiles already drawn stay while the page is just outside the view: scrolling back and forth draws nothing again
       const keys = new Set([key, ...(plan.mode === 'tiled' ? tilesAt(this.drawn.keys(), i, `${rot}@${(plan.devW / disp.w).toFixed(5)}`) : [])]);
       this.wanted.set(i, keys);
@@ -372,7 +379,10 @@ export class PdfEngine {
     canvas.height = Math.max(1, Math.round(vp.height));
     if (base) canvas.className = 'pdfv-base';
     job.task = page.render({ canvas, viewport: vp, background: '#ffffff', recordOperations: this.boxing(i, page, rot) });
+    const t0 = performance.now();
     await job.task.promise;
+    const took = performance.now() - t0;
+    this.cost = this.cost ? (this.cost + took) / 2 : took;
     this.keepPreview(i, rotation, canvas);
     this.place(job, i, slot, canvas, { left: '0', top: '0', width: '100%', height: '100%', zIndex: base ? '0' : '1' });
   }

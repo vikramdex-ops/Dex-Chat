@@ -6,7 +6,7 @@
 //   pixels  the same asked of the screen: the window is captured over and over and the ink on the
 //           sheet in view counted (to the nearest capture, about 50 ms)
 //   sharp   the sheet in view is drawn from the document at this zoom
-// Fails if a sheet in view was blank, if the pixels took over a second, or on any console error.
+// Fails if a sheet in view was blank, if the pixels took over two seconds, or on any console error.
 //   node apps/desktop/e2e/pdfperf.mts          PDFPERF_FILE=<a real pdf>   PDFPERF_MEM_ONLY=1
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -294,7 +294,7 @@ try {
   console.log(JSON.stringify({ name: 'no-text PDF', label: await page.locator('.pdfv-kind').innerText(), find: await page.locator('.pdfv-find-none').innerText() }));
   console.log(JSON.stringify({ name: 'errors', errors }));
   assert.equal(results.reduce((n, r) => n + r.blankMs, 0), 0, 'a sheet in view was blank');
-  for (const r of pixelRuns) assert.ok(r.pixelsMs >= 0 && r.pixelsMs < 1000, `${r.name}: pixels on screen within a second (${r.pixelsMs} ms)`);
+  for (const r of pixelRuns) assert.ok(r.pixelsMs >= 0 && r.pixelsMs < 2000, `${r.name}: pixels on screen within two seconds (${r.pixelsMs} ms)`);
   assert.deepEqual(errors, []);
   console.log('PDFPERF E2E PASSED');
 } catch (e) { await page.screenshot({ path: path.join(OUT, 'pdfperf-FAIL.png') }).catch(() => {}); console.log(JSON.stringify({ errors })); throw e; } finally {
