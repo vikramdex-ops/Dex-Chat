@@ -385,11 +385,12 @@ export class Guests {
    * each of the people it names, each ending when this invite's days are up. Access they hold from other
    * invites is left as it is.
    */
-  admit(userId: string, invite: GuestInvite): void {
+  admit(userId: string, invite: GuestInvite, namesake: string | null = null): void {
     this.db.prepare('UPDATE guest_invites SET uses = uses + 1 WHERE id = ?').run(invite.id);
     const until = Date.now() + invite.accessDays * DAY;
-    // access to a conversation that was ended after this invite was made is not given again by it
-    const barred = (convId: string) => !!this.db.prepare('SELECT 1 FROM guest_grants WHERE user_id = ? AND conv_id = ? AND ended_at IS NOT NULL AND ended_at >= ?').get(userId, convId, invite.createdAt);
+    // access to a conversation that was ended after this invite was made is not given again by it; nor to a new
+    // device giving the name of a guest it was ended for (it may well be them)
+    const barred = (convId: string) => [userId, namesake].some((u) => u && !!this.db.prepare('SELECT 1 FROM guest_grants WHERE user_id = ? AND conv_id = ? AND ended_at IS NOT NULL AND ended_at >= ?').get(u, convId, invite.createdAt));
     for (const sid of invite.spaceIds) {
       if (barred(sid)) continue;
       // a Space is told who invited them
@@ -448,6 +449,22 @@ export class Guests {
   }
   /** It did. */
   cameBack(deviceId: string): void { this.db.prepare('DELETE FROM guest_signed_out WHERE device_id = ?').run(deviceId); }
+  /**
+   * Was this invite made for this very guest? Only then may a device the hub has not seen join their account
+   * with it: a one-time invite, sent to the address an earlier invite of theirs was sent to.
+   */
+  sentTo(userId: string, invite: GuestInvite): boolean {
+    if (invite.maxUses !== 1 || !invite.email) return false;
+    return !!this.db.prepare(`SELECT 1 FROM guest_invites i WHERE lower(i.email) = lower(?) AND i.id != ?
+      AND (i.id IN (SELECT invite_id FROM guest_grants WHERE user_id = ?) OR i.id = (SELECT invite_id FROM guest_access WHERE user_id = ?))`).get(invite.email, invite.id, userId, userId);
+  }
+  /** An administrator removed this device: whatever signed it out before, it does not come back. */
+  deviceRemoved(deviceId: string): void { this.db.prepare('DELETE FROM guest_signed_out WHERE device_id = ?').run(deviceId); }
+  /** A guest who still has access, with a device an administrator removed (not one signed out because access ended). */
+  adminRemoved(userId: string): boolean {
+    if (this.store.userById(userId)?.role !== 'guest' || !this.live(userId).length) return false;
+    return this.store.devices().some((d) => d.userId === userId && d.status === 'revoked' && !this.db.prepare('SELECT 1 FROM guest_signed_out WHERE device_id = ?').get(d.id));
+  }
 
   /**
    * Invite a guest to one Space, from that Space (docs/SPACE-GUESTS.md). An administrator always may;

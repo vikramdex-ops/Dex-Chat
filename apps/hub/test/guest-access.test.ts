@@ -43,7 +43,7 @@ test('ending a guest takes them out of what that access covered; a later invite 
   const a = await priya.request('conv.create', { kind: 'space', name: 'Space A', private: true, members: [me(ravi)] });
   const b = await ravi.request('conv.create', { kind: 'space', name: 'Space B', private: true });
   const first = createIdentity();
-  const ana = guest(o, (await priya.request('guests.inviteToSpace', { convId: a.id, name: 'Ana Client', days: 90 })).code, first);
+  const ana = guest(o, (await priya.request('guests.inviteToSpace', { convId: a.id, name: 'Ana Client', email: 'ana@clientco.example', days: 90 })).code, first);
   await until(ana, (s) => s.kind === 'ready');
   const anaId = me(ana);
   await send(ana, a.id, 'Ana was here');
@@ -65,7 +65,7 @@ test('ending a guest takes them out of what that access covered; a later invite 
   assert.equal((hub.store.db.prepare('SELECT COUNT(*) AS n FROM conv_members WHERE user_id = ?').get(anaId) as { n: number }).n, 0);
 
   // the same person, a new invite, to Space B: on a new device
-  const again = guest(o, (await ravi.request('guests.inviteToSpace', { convId: b.id, name: 'Ana Client', days: 7 })).code);
+  const again = guest(o, (await ravi.request('guests.inviteToSpace', { convId: b.id, name: 'Ana Client', email: 'ana@clientco.example', days: 7 })).code);
   await until(again, (s) => s.kind === 'ready');
   assert.equal(me(again), anaId, 'the same guest account');
   assert.deepEqual(await names(again), ['Space B'], 'only what this invite names: nothing from before');
@@ -89,7 +89,7 @@ test('each access keeps its own end date and inviter; one running out leaves the
   const o = await office();
   const { hub, owner, priya, ravi } = o;
   const a = await priya.request('conv.create', { kind: 'space', name: 'Space A', private: true });
-  const ana = guest(o, (await priya.request('guests.inviteToSpace', { convId: a.id, name: 'Ana Client', days: 90 })).code);
+  const ana = guest(o, (await priya.request('guests.inviteToSpace', { convId: a.id, name: 'Ana Client', email: 'ana@clientco.example', days: 90 })).code);
   await until(ana, (s) => s.kind === 'ready');
   const anaId = me(ana);
   const before = (await priya.request('guests.forConv', { convId: a.id })).guests[0];
@@ -98,7 +98,7 @@ test('each access keeps its own end date and inviter; one running out leaves the
 
   // Ravi (who runs a group of his own) invites her to a one-to-one for 7 days; she takes it up on a second device
   await ravi.request('conv.create', { kind: 'space', name: 'Ravi runs this', private: true });
-  const phone = guest(o, (await ravi.request('guests.inviteDirect', { userIds: [me(ravi)], name: 'Ana Client', days: 7 })).code);
+  const phone = guest(o, (await ravi.request('guests.inviteDirect', { userIds: [me(ravi)], name: 'Ana Client', email: 'ana@clientco.example', days: 7 })).code);
   await until(phone, (s) => s.kind === 'ready');
   assert.equal(me(phone), anaId);
   assert.deepEqual(await names(phone), ['Space A', 'direct']);
@@ -467,9 +467,11 @@ test('an ended guest comes back only on an invite made after their access ended;
   await priya.request('conv.addMembers', { convId: b.id, userIds: [anaId] });
   await priya.request('guests.end', { userId: anaId, convId: sp.id });
   assert.equal(back.state.kind, 'ready');
+  // (a device the hub has not seen is never taken for her: it is a guest of its own, and gets nothing she was ended from)
   const phone = person(o, 'ana', many.code);
   await until(phone, (s) => s.kind === 'ready');
-  assert.deepEqual(await names(phone), ['Second']);
+  assert.notEqual(me(phone), anaId);
+  assert.deepEqual(await names(phone), []);
 
   // a device an administrator removed is not let back by an invite
   await owner.request('admin.revoke', { deviceId: first.deviceId });
@@ -477,4 +479,39 @@ test('an ended guest comes back only on an invite made after their access ended;
   const removed = person(o, 'ana', (await priya.request('guests.inviteToSpace', { convId: b.id, name: 'Ana', days: 7 })).code, first);
   await until(removed, (s) => s.kind === 'rejected');
   assert.match(reason(removed), /removed by an administrator/);
+  // nor does a fresh device under her name get in on a code that is still open, while she has access
+  assert.equal(o.hub.guests.mayReturn(first.deviceId), false);
+  const fresh = person(o, 'ana', many.code);
+  await until(fresh, (s) => s.kind === 'rejected');
+  assert.match(reason(fresh), /administrator removed a device of this account/);
+});
+
+test('an invite never puts a new device on the account of another guest: the name a computer gives proves nothing', async () => {
+  const o = await office();
+  const { owner, priya } = o;
+  const hers = await priya.request('conv.create', { kind: 'space', name: 'Ana only', private: true });
+  const other = await priya.request('conv.create', { kind: 'space', name: 'Tender', private: true, members: [me(owner)] });
+  const ana = person(o, 'ana', (await priya.request('guests.inviteToSpace', { convId: hers.id, name: 'Ana', email: 'ana@clientco.example', days: 30 })).code);
+  await until(ana, (s) => s.kind === 'ready');
+  const anaId = me(ana);
+  await send(priya, hers.id, 'for Ana alone');
+
+  // someone else, holding an invite of their own, gives the same account name as hers
+  const open = await owner.request('admin.guests.invite', { spaceIds: [other.id], accessDays: 30, validDays: 7, uses: 5 });
+  const mallory = person(o, 'ana', open.code);
+  await until(mallory, (s) => s.kind === 'ready');
+  assert.notEqual(me(mallory), anaId, 'a guest of their own');
+  assert.deepEqual(await names(mallory), ['Tender']);
+  await assert.rejects(mallory.request('msg.list', { convId: hers.id }));
+  assert.equal(o.hub.store.devices().filter((d) => d.userId === anaId).length, 1, 'no device was added to her account');
+  // a one-time invite for someone else's address does not do it either
+  const forBob = person(o, 'ana', (await priya.request('guests.inviteToSpace', { convId: other.id, name: 'Bob', email: 'bob@clientco.example', days: 7 })).code);
+  await until(forBob, (s) => s.kind === 'ready');
+  assert.notEqual(me(forBob), anaId);
+
+  // her own new laptop: a one-time invite sent to the address she was invited at
+  const laptop = person(o, 'ana', (await priya.request('guests.inviteToSpace', { convId: other.id, name: 'Ana', email: 'Ana@ClientCo.example', days: 7 })).code);
+  await until(laptop, (s) => s.kind === 'ready');
+  assert.equal(me(laptop), anaId);
+  assert.deepEqual(await names(laptop), ['Ana only', 'Tender']);
 });

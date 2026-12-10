@@ -1587,11 +1587,19 @@ export class Hub {
     const key = accountKey(account);
     const first = this.store.userCount() === 0;
     let user = this.store.userByAccount(key);
+    let userKey = key;
+    let namesake: string | null = null;
     // a guest invite approves a new person straight away, as a guest
     let invite: ReturnType<Guests['check']> | null = null;
     if (!first && typeof frame.invite === 'string' && frame.invite.trim() && (!user || user.role === 'guest')) {
       if (user && this.offboarding.hasLeft(user.id)) {
         this.send(conn, { t: 'rejected', reason: 'This account has left the office. Ask an administrator if you need access again.' });
+        conn.ws.close();
+        return;
+      }
+      // a device an administrator took off a guest who still has access is not replaced by a code that is still open
+      if (user && this.guests.adminRemoved(user.id)) {
+        this.send(conn, { t: 'rejected', reason: 'An administrator removed a device of this account. Ask an administrator to let you back in.' });
         conn.ws.close();
         return;
       }
@@ -1601,11 +1609,16 @@ export class Hub {
         conn.ws.close();
         return;
       }
+      // The account name is only what this computer says it is. A device the hub has never seen proves nothing
+      // about being the guest who already has that name, so it never joins their account: it is a guest of its
+      // own, with what this invite names and nothing of theirs. (Their own device comes back above, by its key.)
+      // The one exception: a one-time invite sent to the address that guest was invited at before.
+      if (user && !this.guests.sentTo(user.id, invite.invite)) { namesake = user.id; user = undefined; userKey = `${key}#${frame.deviceId.slice(0, 12)}`; }
     }
-    if (!user) user = this.store.createUser(key, account.displayName, first ? 'owner' : invite ? 'guest' : 'member');
+    if (!user) user = this.store.createUser(userKey, account.displayName, first ? 'owner' : invite ? 'guest' : 'member');
     const device = this.store.createDevice(frame.deviceId, user.id, frame.publicKey, account.hostname, first || invite ? 'approved' : 'pending');
     if (invite && 'invite' in invite) {
-      this.guests.admit(user.id, invite.invite);
+      this.guests.admit(user.id, invite.invite, namesake);
       user = this.store.userById(user.id) ?? user; // with the badge and company the invite gave them
       this.emit('user.added', user);
     }
@@ -1886,6 +1899,7 @@ export class Hub {
         if (!device) throw new OpError('Device not found.');
         if (device.id === conn.deviceId) throw new OpError('You cannot remove the device you are using.');
         const updated = this.store.setDeviceStatus(device.id, 'revoked', me.id);
+        this.guests.deviceRemoved(device.id); // removed for good: no invite brings this device back
         this.missed.revoke(device.id);
         this.webPush.unsubscribe(device.id);
         this.store.audit(me.id, 'device.revoked', device.id, { account: device.account });
