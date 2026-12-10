@@ -77,3 +77,12 @@ runner's eight minutes on a PC without a graphics card:
 ```
 DEX_E2E_MINUTES=40 DEX_E2E_MODELS="<folder with the hub's .gguf files>" DEX_LLAMA_SERVER="<llama-server.exe>" npm run e2e -- --isolated decisions-real
 ```
+
+## Nib and Dexterity One (`nibone`)
+
+Needs a Dexterity One to talk to (a test instance with the bridge, people `priya@`, `ravi@` (Priya's lead) and
+`owner@dexterity.example` (final approver), Priya marked late today). Without `DEX_E2E_ONE` the script prints SKIPPED and the runner counts it as skipped, not passed.
+
+```
+DEX_E2E_ONE="http://127.0.0.1:8790|<token>" npm run e2e -- --isolated nibone
+```

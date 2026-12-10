@@ -269,12 +269,12 @@ test('the leave note: away, calendar, leads, cover, reminders; no nudges; one gr
   assert.equal((await nibCards(meera)).filter((x) => x.nib?.kind === 'leave').length, 1);
   assert.equal((await nibCards(owner)).filter((x) => x.nib?.kind === 'leave').length, 0);
   // the cover gets the handover with Ravi's open items, and can take one
-  const cover = await anil.request('nib.card', { kind: 'cover', ref: r.leave.id }) as Extract<NibCard, { kind: 'cover' }>;
+  const cover = await anil.request('nib.card', { kind: 'cover', ref: r.leave!.id }) as Extract<NibCard, { kind: 'cover' }>;
   assert.equal(cover.items[0].activity, 'Routing area 4');
   assert.equal(cover.leave.handover, 'Area 4 routing: sheets 4–10 left');
-  await anil.request('nib.cover.take', { leaveId: r.leave.id, itemId: cover.items[0].id });
+  await anil.request('nib.cover.take', { leaveId: r.leave!.id, itemId: cover.items[0].id });
   assert.equal((await anil.request('nib.me')).items[0].coverFor, me(ravi));
-  await assert.rejects(priya.request('nib.card', { kind: 'cover', ref: r.leave.id }), /not for you/);
+  await assert.rejects(priya.request('nib.card', { kind: 'cover', ref: r.leave!.id }), /not for you/);
   // writing to Ravi answers with the away notice naming the cover
   const dm = await priya.request('conv.create', { kind: 'direct', members: [me(ravi)] });
   await priya.request('msg.send', { convId: dm.id, body: 'Is the GA ready?', clientId: nextClientId() });
@@ -293,7 +293,7 @@ test('the leave note: away, calendar, leads, cover, reminders; no nudges; one gr
   hub.nib.setClock(back.getTime());
   hub.nib.tick(back.getTime());
   const w = await ravi.request('nib.me');
-  assert.equal(w.welcome?.leave.id, r.leave.id);
+  assert.equal(w.welcome?.leave.id, r.leave!.id);
   assert.equal(w.welcome?.coverItems.length, 1);
   assert.equal((await ravi.request('nib.welcome.seen')).welcome, null);
   hub.nib.setClock(null);
