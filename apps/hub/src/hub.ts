@@ -2382,10 +2382,10 @@ export class Hub {
             throw err;
           }
         }
-        if (typeof op === 'string' && (op.startsWith('admin.one.') || op === 'nib.one.today')) {
+        if (typeof op === 'string' && (op.startsWith('admin.one.') || op === 'nib.one.today' || op === 'nib.one.day' || op === 'nib.one.leave' || op === 'nib.one.permission')) {
           const me = this.store.userById(conn.userId!)!;
           try {
-            const result = op === 'nib.one.today' ? await this.nib.oneToday(me) : await this.one.handle(op, me, d);
+            const result = op === 'nib.one.today' ? await this.nib.oneToday(me) : op === 'nib.one.day' ? await this.nib.oneDay(me) : op.startsWith('nib.one.') ? await this.nib.oneApply(op, me, d) : await this.one.handle(op, me, d);
             if (result !== undefined) return result;
           } catch (err) {
             if (err instanceof OneError) throw new OpError(err.message);

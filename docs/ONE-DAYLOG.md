@@ -82,3 +82,35 @@ waiting are removed.
 - **Unmatched jobs in One.** There is no "choose job" step in Nib yet: an item whose project is not a One job
   number lands in One without a job, to be fixed there.
 - **Older apps.** They show no chips and no switch, but the hub still sends their days.
+
+## The bridge: One's day in Nib (10 December 2026)
+
+Dexterity One is the record for attendance, leave, permissions, tasks and task timers. Nib shows them and carries
+requests to One; it keeps no copy. Nothing new is set up: the bridge uses the same settings and token as above, and
+finds a person by the same Directory email.
+
+- **Reading.** `POST <url>/api/connect/person/read` with `{email, day}` answers the day: `working`, `holiday`,
+  `on_leave`, `attendance {first_in, last_out, flags, late_min, status}`, `permissions`, `perms_left`, `leaves`,
+  `leave_types`, `tasks [{id, name, job, status, due, assigned_by, done, minutes_today, running_since}]` and `timer`.
+  The hub asks when a person's Nib is on screen (the tray, the wrap-up, the Pulse card), every five minutes and when
+  the window comes back. Two devices of one person within 30 seconds share one read.
+- **One away, or older than the bridge:** the box says so and shows nothing from One. An older reading is never
+  shown as current. Every reading carries the time it was read.
+- **Attendance.** When One has flagged today (late, no punch, left early, no out-punch) and nothing answers the
+  flag yet, the tray shows what One wants, with **Ask for a permission** and **Apply for leave**. Once One has the
+  request (not rejected), or the day is excused, or the person is on approved leave, the ask is gone.
+- **Asking.** `POST <url>/api/connect/permission/apply` `{email, kind, day, reason}` and
+  `POST <url>/api/connect/leave/apply` `{email, type, from_date, to_date, half, reason}` make the request in One as
+  that person. One applies its own rules (quota, the 60-minute limit, clashes, a reason for sick leave), tells its
+  own approvers and writes its audit line; a refusal is shown in One's words. Approving stays in One.
+- **Tasks and the timer.** The tray lists the person's open tasks and those finished today, who gave them, the due
+  date and the minutes on the timer today; a green dot and one line show a running timer (also on the Pulse card).
+  Nothing here starts, stops or completes a task.
+- **Wrap-up.** One's tasks are listed as the day's record ("They are in One already; add only other work below").
+  They are not copied into the day sheet, so they are not sent back to One as daily-log lines.
+- **Notices from One.** One also sends its attendance and timer news (late arrival, no punch, loss of pay, requests
+  to approve, timer stopped, time nearly up, no task running) through Nib, as tool notices
+  ([`TOOL-NOTICES.md`](TOOL-NOTICES.md)); each is keyed by the news and the day, so it arrives once.
+- **Ops:** `nib.one.day`, `nib.one.leave`, `nib.one.permission`. Tests: `apps/hub/test/onebridge.test.ts`.
+- **Not done here:** Nib's leave note (who covers, handover) is still written separately from One's leave request;
+  leads approve in One, not in Connect; who's in does not read One's punches.

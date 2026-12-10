@@ -156,6 +156,26 @@ export type NibOneState = 'waiting' | 'sent' | 'unassigned' | 'changed' | 'refus
 export interface NibOneEntry { id: number; job: string | null; task: string | null; description: string | null; planned: number | null; actual: number | null; fromConnect: boolean }
 /** The person's link to One's daily log. linked: the hub is connected to One; on: the person has not turned it off. */
 export interface NibOneLink { linked: boolean; on: boolean }
+
+/** A task of the person's in Dexterity One (One owns it: Connect shows it, never edits it). */
+export interface NibOneTask {
+  id: number; name: string; job: string | null; status: string; due: string | null; assignedBy: string | null;
+  done: boolean; minutesToday: number; runningSince: string | null;
+}
+export interface NibOneRequest { id: number; kind: 'leave' | 'permission'; what: string; from: string; to: string; status: string }
+/** What One asks the person to do about today's attendance; null when nothing is open. */
+export type NibOneAsk = { kind: 'late'; minutes: number; at: string | null } | { kind: 'absent' } | { kind: 'early' } | { kind: 'missing_out' };
+/** A person's day in Dexterity One as the hub read it at `at` (the bridge; docs/ONE-DAYLOG.md). */
+export interface NibOneDay {
+  date: string; at: number; working: boolean; holiday: string | null; onLeave: boolean;
+  firstIn: string | null; lastOut: string | null; ask: NibOneAsk | null; permsLeft: number | null; leaveTypes: string[];
+  tasks: NibOneTask[]; timer: { taskId: number | null; name: string; job: string | null; since: string } | null;
+  requests: NibOneRequest[];
+}
+/** `linked` false: One is not connected to this hub. `day` null with an `error`: One could not be read now, so nothing is shown as current. */
+export interface NibOneDayAnswer { linked: boolean; day: NibOneDay | null; error: string | null }
+export interface NibOneLeaveInput { type: string; from: string; to: string; half?: '' | 'First half' | 'Second half'; reason?: string }
+export interface NibOnePermissionInput { kind: 'late' | 'early'; day?: string; reason: string; minutes?: number }
 export interface OneAdminView {
   url: string | null;
   fingerprint: string | null;
@@ -1166,6 +1186,11 @@ export interface NibOps extends HolidayOps {
   'nib.one.today': { req: void; res: { linked: boolean; on: boolean; entries: NibOneEntry[]; error: string | null } };
   /** Turn the link to One's daily log off (or back on) for yourself. */
   'nib.one.link': { req: { on: boolean }; res: NibMe };
+  /** The person's day in Dexterity One, read now: attendance, requests, tasks and the running timer. */
+  'nib.one.day': { req: void; res: NibOneDayAnswer };
+  /** Ask One for leave or a permission as yourself; One applies its own rules and approvers. Answers the day read again. */
+  'nib.one.leave': { req: NibOneLeaveInput; res: NibOneDayAnswer };
+  'nib.one.permission': { req: NibOnePermissionInput; res: NibOneDayAnswer };
   'admin.one.get': { req: void; res: OneAdminView };
   /** Paste the settings One made (Settings ▸ Integrations ▸ Dexterity Connect ▸ Day sheets from Connect), or clear them. */
   'admin.one.set': { req: { settings?: string; clear?: boolean }; res: OneAdminView };

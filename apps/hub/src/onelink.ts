@@ -17,7 +17,7 @@ import net from 'node:net';
 import path from 'node:path';
 import tls from 'node:tls';
 import type { DatabaseSync } from 'node:sqlite';
-import type { NibOneEntry, OneAdminView, OneTestResult, PublicUser } from '@dex/core';
+import type { NibOneAsk, NibOneDay, NibOneEntry, NibOneRequest, OneAdminView, OneTestResult, PublicUser } from '@dex/core';
 
 export class OneError extends Error {}
 
@@ -59,6 +59,45 @@ const hex = (fp: string): string => fp.replace(/[^0-9a-f]/gi, '').toLowerCase();
 const loopback = (host: string): boolean => host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1';
 const str = (v: unknown, max: number): string | null => (typeof v === 'string' && v.trim() ? v.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max) : null);
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+
+/**
+ * One's /api/connect/person/read answer as Nib shows it. Only what One sent is kept: a field One did not send stays
+ * null or empty, never guessed. `ask` is what One's attendance flags leave open for the person today.
+ */
+export function oneDayFrom(raw: unknown, date: string, at: number): NibOneDay {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const list = (v: unknown): Array<Record<string, unknown>> => (Array.isArray(v) ? v : []).filter((x): x is Record<string, unknown> => !!x && typeof x === 'object');
+  const att = (r.attendance && typeof r.attendance === 'object' ? r.attendance : {}) as Record<string, unknown>;
+  const flags = Array.isArray(att.flags) ? att.flags.filter((f): f is string => typeof f === 'string') : [];
+  const perms = list(r.permissions);
+  const leaves = list(r.leaves);
+  // a request that is not rejected already answers the flag: One would not ask again, so neither does Nib
+  const asked = (kind: string) => perms.some((p) => p.day === date && p.kind === kind && p.status !== 'Rejected');
+  const leaveToday = leaves.some((l) => l.status !== 'Rejected' && typeof l.from_date === 'string' && typeof l.to_date === 'string' && l.from_date <= date && l.to_date >= date);
+  const lateMin = num(att.late_min) ?? 0;
+  let ask: NibOneAsk | null = null;
+  if (att.status === 'excused' || r.on_leave === true) ask = null;
+  else if (flags.includes('absent') && !leaveToday) ask = { kind: 'absent' };
+  else if (flags.includes('late') && lateMin > 0 && !asked('late')) ask = { kind: 'late', minutes: lateMin, at: str(att.first_in, 30) };
+  else if (flags.includes('early') && !asked('early')) ask = { kind: 'early' };
+  else if (flags.includes('missing_out')) ask = { kind: 'missing_out' };
+  const requests: NibOneRequest[] = [
+    ...leaves.map((l) => ({ id: num(l.id) ?? 0, kind: 'leave' as const, what: [str(l.type, 30), str(l.half, 20)].filter(Boolean).join(' · ') || 'Leave', from: str(l.from_date, 10) ?? '', to: str(l.to_date, 10) ?? '', status: str(l.status, 30) ?? '' })),
+    ...perms.map((p) => ({ id: num(p.id) ?? 0, kind: 'permission' as const, what: `${p.kind === 'early' ? 'Early' : 'Late'}${num(p.minutes) !== null ? ` ${num(p.minutes)} min` : ''}`, from: str(p.day, 10) ?? '', to: str(p.day, 10) ?? '', status: str(p.status, 30) ?? '' })),
+  ].filter((x) => x.id && x.from && x.status);
+  const t = (r.timer && typeof r.timer === 'object' ? r.timer : null) as Record<string, unknown> | null;
+  return {
+    date, at, working: r.working !== false, holiday: str(r.holiday, 120), onLeave: r.on_leave === true,
+    firstIn: str(att.first_in, 30), lastOut: str(att.last_out, 30), ask, permsLeft: num(r.perms_left),
+    leaveTypes: (Array.isArray(r.leave_types) ? r.leave_types : []).filter((x): x is string => typeof x === 'string').slice(0, 8),
+    tasks: list(r.tasks).slice(0, 60).map((x) => ({
+      id: num(x.id) ?? 0, name: str(x.name, 200) ?? '', job: str(x.job, 60), status: str(x.status, 40) ?? '', due: str(x.due, 30), assignedBy: str(x.assigned_by, 120),
+      done: x.done === true, minutesToday: Math.max(0, Math.round(num(x.minutes_today) ?? 0)), runningSince: str(x.running_since, 30),
+    })).filter((x) => x.id && x.name),
+    timer: t && str(t.name, 200) && str(t.since, 30) ? { taskId: num(t.task_id), name: str(t.name, 200)!, job: str(t.job, 60), since: str(t.since, 30)! } : null,
+    requests,
+  };
+}
 
 class Refused extends OneError {
   readonly status: number;
@@ -216,6 +255,34 @@ export class OneLink {
       id: num(x.id) ?? 0, job: str(x.job, 60), task: str(x.task, 200), description: str(x.description, 1000), planned: num(x.planned), actual: num(x.actual),
       fromConnect: x.source === 'connect' && typeof x.ref === 'string' && x.ref.startsWith('nib:'),
     }));
+  }
+
+  /**
+   * A person's day in One (the bridge), read fresh. Two devices of one person asking within 30 s share one read;
+   * a failed read is never answered from an older one. A One older than the bridge answers 404 for the path.
+   */
+  private dayCache = new Map<string, { at: number; day: NibOneDay }>();
+  async person(email: string, date: string): Promise<NibOneDay> {
+    const key = `${email.toLowerCase()}|${date}`;
+    const now = this.h.now();
+    const hit = this.dayCache.get(key);
+    if (hit && now - hit.at < 30_000) return hit.day;
+    this.dayCache.delete(key);
+    let raw: unknown;
+    try { raw = await this.post('/api/connect/person/read', { email, day: date }); } catch (err) {
+      if (err instanceof Refused && err.status === 404 && !/no active person/i.test(err.message)) throw new OneError('This Dexterity One is older than the bridge. Update Dexterity One to see your day here.');
+      throw err;
+    }
+    const day = oneDayFrom(raw, date, now);
+    if (this.dayCache.size > 500) this.dayCache.clear();
+    this.dayCache.set(key, { at: now, day });
+    return day;
+  }
+
+  /** A leave or permission request, made in One as the person; One's rules decide and its answer is passed on as it is. */
+  async apply(what: 'leave' | 'permission', email: string, body: Record<string, unknown>): Promise<void> {
+    for (const k of this.dayCache.keys()) if (k.startsWith(`${email.toLowerCase()}|`)) this.dayCache.delete(k);
+    await this.post(`/api/connect/${what}/apply`, { ...body, email });
   }
 
   // ------------------------------------------------------------ the queue

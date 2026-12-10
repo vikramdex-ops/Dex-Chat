@@ -15,8 +15,9 @@ import {
 } from '@dex/core/nib';
 import type {
   FirstWeekStep, LeadCardView, NibAsk, NibCard, NibCardKind, NibConfig, NibDay, NibDayState, NibItem, NibItemInput, NibLeave, NibLeaveInput, NibLeaveKind,
-  NibLeavePlan, NibMe, NibNudgeView, NibOneEntry, NibOneState, NibParse, NibQty, NibRegister, NibSheetView, NibSource, NibStatus, NibWeek, NibWelcome,
+  NibLeavePlan, NibMe, NibNudgeView, NibOneDayAnswer, NibOneEntry, NibOneState, NibParse, NibQty, NibRegister, NibSheetView, NibSource, NibStatus, NibWeek, NibWelcome,
 } from '@dex/core/nib';
+import { OneError } from './onelink.ts';
 import type { OneLine, OneLink, OneResult } from './onelink.ts';
 import type { Messaging, MsgRow } from './messaging.ts';
 import type { Store } from './store.ts';
@@ -615,6 +616,37 @@ export class Nib {
     } catch (err) {
       return { linked, on, entries: [], error: (err as Error).message };
     }
+  }
+
+  /** `nib.one.day`: the person's day in One, read now. One away: an error and no day, never an older reading. */
+  async oneDay(me: PublicUser): Promise<NibOneDayAnswer> {
+    const one = this.d.one;
+    if (!one?.configured() || me.role === 'bot' || me.role === 'guest') return { linked: false, day: null, error: null };
+    const email = me.profile.email?.trim();
+    if (!email) return { linked: true, day: null, error: 'Your email is not in the Directory, so Dexterity One cannot find you. Ask an administrator to add it.' };
+    try { return { linked: true, day: await one.person(email, this.today()), error: null }; } catch (err) { return { linked: true, day: null, error: err instanceof OneError ? err.message : 'Dexterity One could not be asked.' }; }
+  }
+  /** `nib.one.leave` / `nib.one.permission`: asked in One as the person. One's refusal ("no permissions left…") is shown as One said it. */
+  async oneApply(op: string, me: PublicUser, d: Record<string, unknown>): Promise<NibOneDayAnswer> {
+    const one = this.d.one;
+    const email = me.profile.email?.trim();
+    if (!one?.configured() || !email || me.role === 'bot' || me.role === 'guest') throw new OneError('Dexterity One is not connected for you.');
+    const s = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+    const dateOk = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
+    try {
+      if (op === 'nib.one.leave') {
+        if (!dateOk(d.from) || !dateOk(d.to) || !s(d.type, 30)) throw new OneError('Give the kind of leave and its dates.');
+        await one.apply('leave', email, { type: s(d.type, 30), from_date: d.from, to_date: d.to, half: s(d.half, 20), reason: s(d.reason, 500) });
+      } else {
+        if (d.kind !== 'late' && d.kind !== 'early') throw new OneError('Late arrival or early leaving.');
+        if (!s(d.reason, 300)) throw new OneError('Give a reason.');
+        await one.apply('permission', email, { kind: d.kind, day: dateOk(d.day) ? d.day : this.today(), reason: s(d.reason, 300), ...(typeof d.minutes === 'number' ? { minutes: d.minutes } : {}) });
+      }
+    } catch (err) {
+      throw err instanceof OneError ? err : new OneError('Dexterity One could not be asked.');
+    }
+    this.d.audit(me.id, op, me.id, { kind: op === 'nib.one.leave' ? d.type : d.kind });
+    return this.oneDay(me);
   }
 
   // ------------------------------------------------------------ operations
