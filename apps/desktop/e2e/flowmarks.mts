@@ -44,6 +44,8 @@ try {
     const title = (await m.locator('.auto-run').getAttribute('title'))!;
     console.log(`${path.basename(real)}: ${(await m.locator('.auto-run').textContent())!.trim()} | ${title.split('\n')[0]}`);
     assert.doesNotMatch(title, /title “[^”]*\.(sha|dwg|dgn|i\d\d)”/i);
+    // an isometric sheet names itself in a table: the number is the cell under "LINE ID", the revision the one under "REV"
+    if (process.env.DEX_E2E_PDF_SAYS) assert.ok(title.includes(process.env.DEX_E2E_PDF_SAYS), title);
   }
   await shot(page, 'flowmarks-01-messages');
 

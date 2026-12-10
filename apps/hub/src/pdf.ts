@@ -416,7 +416,22 @@ const mul = (a: Mat, b: Mat): Mat => [
 ];
 const ID: Mat = [1, 0, 0, 1, 0, 0];
 
-interface Fragment { x: number; y: number; size: number; text: string; seq: number }
+export interface Fragment { x: number; y: number; size: number; text: string; seq: number; /** The way the text runs, as a unit vector (left to right when absent). */ dx?: number; dy?: number }
+
+/** Text sorted by the way it runs and turned upright, the most common direction first: a sheet drawn
+ * turned a quarter, or at any other angle, then reads like any other. */
+function upright(frags: Fragment[]): Fragment[][] {
+  const groups = new Map<number, Fragment[]>();
+  for (const f of frags) {
+    const dx = f.dx ?? 1;
+    const dy = f.dy ?? 0;
+    const angle = Math.round(Math.atan2(dy, dx) * 180 / Math.PI / 2) * 2;
+    const g = groups.get(angle) ?? [];
+    groups.set(angle, g);
+    g.push(dx === 1 && dy === 0 ? f : { ...f, x: f.x * dx + f.y * dy, y: f.y * dx - f.x * dy, dx: 1, dy: 0 });
+  }
+  return [...groups.values()].sort((a, b) => b.length - a.length);
+}
 
 class PageText {
   readonly frags: Fragment[] = [];
@@ -460,7 +475,9 @@ class PageText {
       const m = mul(tm, ctm);
       const scale = Math.hypot(m[2], m[3]) || 1;
       const fs = Math.abs(size) * scale || 1;
-      this.frags.push({ x: m[4] + penX * (Math.hypot(m[0], m[1]) || 1), y: m[5], size: fs, text: s, seq: this.seq++ });
+      // where the text starts and which way it runs: a sheet may be drawn turned, or have turned text on it
+      const along = Math.hypot(m[0], m[1]) || 1;
+      this.frags.push({ x: m[4] + penX * m[0], y: m[5] + penX * m[1], size: fs, text: s, seq: this.seq++, dx: m[0] / along, dy: m[1] / along });
       penX += s.length * Math.abs(size) * 0.5;
     };
     const nextLine = (tx: number, ty: number) => { lm = mul([1, 0, 0, 1, tx, ty], lm); tm = lm; penX = 0; };
@@ -497,6 +514,8 @@ class PageText {
           let s = '';
           for (const part of arr) {
             if (part instanceof PdfString) s += showText(font, part.bytes);
+            // a jump of more than a letter and a half is the next cell of a table, not a space
+            else if (typeof part === 'number' && part < -1500 && s.trim()) { emit(s); s = ''; penX += -part / 1000 * Math.abs(size); }
             else if (typeof part === 'number' && part < -180 && s && !s.endsWith(' ')) s += ' ';
           }
           emit(s);
@@ -522,7 +541,10 @@ class PageText {
 
   /** Fragments grouped into lines, top to bottom, left to right. */
   lines(): string[] {
-    const frags = this.frags.filter((f) => f.text.trim());
+    return upright(this.frags.filter((f) => f.text.trim())).flatMap((g) => this.linesOf(g));
+  }
+
+  private linesOf(frags: Fragment[]): string[] {
     if (!frags.length) return [];
     frags.sort((a, b) => b.y - a.y || a.x - b.x || a.seq - b.seq);
     const rows: Fragment[][] = [];
@@ -553,11 +575,13 @@ class PageText {
 
 // ------------------------------------------------------------------ title block
 const JUNK_TITLE = /^(untitled|title|document\d*|drawing\d*|layout\s*\d*|model|sheet\s*\d*|microsoft\s+(word|excel|powerpoint)\b.*|.*\.(dwg|dxf|docx?|xlsx?|pptx?|rvt|pdf|tmp))$/i;
-const TITLE_LABEL = String.raw`(?:drawing|dwg\.?|sheet|document|doc\.?)?\s*title`;
+const TITLE_LABEL = String.raw`(?:drawing|dwg\.?|drg\.?|sheet|document|doc\.?)?\s*title`;
 const REV_LABEL = String.raw`rev(?:ision)?\.?(?:\s*(?:no\.?|number|#))?`;
-const NUM_LABEL = String.raw`(?:drawing|dwg\.?|document|doc\.?)\s*(?:no\.?|number|#)`;
+const NUM_LABEL = String.raw`(?:drawing|dwg\.?|drg\.?|document|doc\.?)\s*(?:no\.?|number|#)`;
 const LABELS = new RegExp(`(?<![\\p{L}])(${NUM_LABEL}|${TITLE_LABEL}|${REV_LABEL})(?![\\p{L}])\\s*[:.\\-–]?\\s*`, 'giu');
 const REV_CODE = /^(?:[A-Z]{1,2}\d{0,2}|\d{1,3}|[A-Z]\d?\.\d{1,2}|[PC]\d{1,3})$/i;
+/** Two-letter words a revision is never called. */
+const NOT_A_REV = /^(?:x|no|by|of|to|in|on|id|or|is|at|as)$/i;
 const TABLE_HEAD = /^(desc(ription)?|date|by|chk|checked|appd|approved|details?|issue|status|remarks?|change)\b/i;
 const DATE_ISH = /\b(\d{1,4}[./-]\d{1,2}[./-]\d{1,4}|\d{1,2}\s+[a-z]{3,9}\s+\d{2,4}|[a-z]{3,9}\s+\d{1,2},?\s+\d{4})\b/i;
 
@@ -576,15 +600,186 @@ interface Found { value: string; score: number }
  * file's metadata and its name are not the drawing (a CAD export's /Title is the name of the file
  * it was plotted from). What the text does not say under a label stays null.
  */
-export function titleBlock(lines: string[]): { title: string | null; revision: string | null; number: string | null } {
+// ------------------------------------------------------------------ title block, by position
+// Title blocks differ from project to project and from template to template, so nothing here knows
+// a layout. A heading is found by its words, wherever it is; its value is the cell that geometry
+// says belongs to it (to its right, or under it in its column). Every distance is measured in the
+// heading's own text height, so the sheet size and scale do not matter. Where two headings of one
+// kind give different values with equal standing, neither is taken: "not found" beats a guess.
+
+interface Cell { x: number; end: number; y: number; size: number; text: string; spaced?: boolean }
+
+const LINE_LABEL = /^line\s*(?:id|no\.?|number|#)\s*:?$/i;
+/** A pipe's line number is not the sheet's own number: it stands in only when nothing better is found. */
+const LINE_NUMBER = /^line\s*(?:no\.?|number|#)/i;
+
+/** What a cell is a heading for, when the whole cell is a heading. */
+function headingOf(text: string): Kind | null {
+  if (LINE_LABEL.test(text)) return 'num';
+  LABELS.lastIndex = 0;
+  const m = LABELS.exec(text);
+  return m && m.index === 0 && m[0].trim().length === text.length ? kindOf(m[1]) : null;
+}
+
+/** A cell that names something instead of being a value: a heading, or anything ending in a colon. */
+const labelish = (text: string) => /:$/.test(text) || headingOf(text) !== null || TABLE_HEAD.test(text);
+
+/** Fragments to rows of cells: text on one baseline, split where there is a real gap. */
+function rowsOf(frags: Fragment[]): Cell[][] {
+  const rows: Cell[][] = [];
+  let row: Fragment[] = [];
+  const flush = () => {
+    if (!row.length) return;
+    const cells: Cell[] = [];
+    for (const f of row.sort((a, b) => a.x - b.x)) {
+      const text = f.text.trim();
+      const x = f.x + (f.text.length - f.text.trimStart().length) * f.size * 0.5;
+      const end = x + text.length * f.size * 0.5;
+      const last = cells[cells.length - 1];
+      // pieces of one word or phrase: the next piece starts where the last one ends, or nearly
+      // (widths are estimated, so the longer the piece the more slack it is given)
+      if (last && x - last.end < Math.min(last.size, f.size) * Math.min(2.5, 0.6 + 0.15 * last.text.length) && !labelish(last.text) && !labelish(text)) {
+        last.text += (last.spaced || /^\s/.test(f.text) ? ' ' : '') + text;
+        last.spaced = /\s$/.test(f.text);
+        last.end = Math.max(last.end, end);
+      } else cells.push({ x, end, y: f.y, size: f.size, text, spaced: /\s$/.test(f.text) });
+    }
+    rows.push(cells);
+    row = [];
+  };
+  for (const f of [...frags].sort((a, b) => b.y - a.y)) {
+    if (row.length && Math.abs(row[0].y - f.y) > Math.min(row[0].size, f.size) * 0.45) flush();
+    row.push(f);
+  }
+  flush();
+  return rows;
+}
+
+function readGrid(frags: Fragment[]): Array<{ kind: Kind; value: string; score: number }> {
+  const rows = rowsOf(frags);
+  const out: Array<{ kind: Kind; value: string; score: number }> = [];
+  const overlap = (a: Cell, b: Cell) => a.x < b.end && b.x < a.end;
+  for (let r = 0; r < rows.length; r++) {
+    const row = rows[r];
+    for (let i = 0; i < row.length; i++) {
+      const h = row[i];
+      const kind = headingOf(h.text);
+      if (!kind) continue;
+      const colon = /:$/.test(h.text);
+      const less = LINE_NUMBER.test(h.text) ? 1.5 : 0;
+      // the heading's column: half-way to its neighbours on the row, so values may sit left, centred or right
+      const inColumn = (j: number) => {
+        const of = row[j];
+        const left = j > 0 ? (row[j - 1].end + of.x) / 2 : of.x - of.size * 6;
+        const right = j + 1 < row.length ? (of.end + row[j + 1].x) / 2 : of.end + of.size * 6;
+        return (c: Cell) => { const mid = (c.x + c.end) / 2; return mid >= left && mid <= right || Math.abs(c.x - of.x) <= of.size * 0.6; };
+      };
+      // the rows under (dir 1) or over (dir -1) a heading, nearest first, as far as the text stays in step
+      const walk = (dir: 1 | -1, j = i) => {
+        const found: Cell[][] = [];
+        const mine = inColumn(j);
+        let at = h.y;
+        for (let k = r + dir; k >= 0 && k < rows.length; k += dir) {
+          const y = rows[k][0].y;
+          if (Math.abs(y - at) > h.size * 3.2) break;
+          const cells = rows[k].filter(mine);
+          if (!cells.length) continue;
+          found.push(cells);
+          at = y;
+        }
+        return found;
+      };
+
+      // a revision schedule ("REV  DATE  DESCRIPTION"): the rows run down from the heading, or up
+      // from it when the schedule grows upward out of the title block; the latest is the farthest
+      if (kind === 'rev' && row.some((c) => c !== h && TABLE_HEAD.test(c.text))) {
+        for (const dir of [1, -1] as const) {
+          let latest: string | null = null;
+          let unsure = false;
+          for (const cells of walk(dir)) {
+            // a row that cannot be read as a revision, after some that can: the latest may be beyond it
+            if (cells.length !== 1 || !REV_CODE.test(cells[0].text) || NOT_A_REV.test(cells[0].text)) { unsure = latest !== null && !labelish(cells[0].text); break; }
+            latest = cells[0].text;
+          }
+          if (unsure) break;
+          if (latest) { out.push({ kind, value: latest, score: 1.5 }); break; }
+        }
+        continue;
+      }
+
+      // to the right: the next cell on the row, unless a heading above that cell is nearer to it
+      let beside: Cell | null = row[i + 1] ?? null;
+      if (beside && (labelish(beside.text) || beside.x - h.end > h.size * 12)) beside = null;
+      if (beside) {
+        const b = beside;
+        const gap = Math.max(0, b.x - h.end);
+        const owner = rows.slice(0, r).reverse().flat().find((c) => overlap(c, b) && c.y - b.y <= h.size * 3.2 && !/\d/.test(c.text));
+        if (owner && owner.y - b.y < gap) beside = null;
+      }
+      // underneath: the nearest text in the heading's column, unless a label beside that text is nearer to it
+      const below = walk(1);
+      let under: Cell[] | null = below[0] ?? null;
+      if (under && under.some((c) => labelish(c.text))) under = null;
+      // a list (references, a document register): this column and another both run on for rows. Not a title block.
+      const values = (found: Cell[][]) => { const stop = found.findIndex((cells) => cells.some((c) => labelish(c.text))); return stop < 0 ? found.length : stop; };
+      if (under && values(below) >= 2 && row.some((c, j) => j !== i && values(walk(1, j)) >= 2)) under = null;
+      if (under) {
+        const first = under[0];
+        const line = rows.find((x) => x.includes(first))!;
+        const before = line[line.indexOf(first) - 1];
+        if (before && /:$/.test(before.text) && first.x - before.end < h.y - first.y) under = null;
+      }
+      // a heading with a colon speaks for what follows it; a heading in a row of headings for what is under it
+      const headRow = row.some((c) => c !== h && !/\d/.test(c.text));
+      const take = beside && under ? (colon || !headRow ? 'beside' : 'under') : beside ? 'beside' : under ? 'under' : null;
+      if (take === 'beside') out.push({ kind, value: kind === 'rev' ? beside!.text.split(/\s+/)[0] : beside!.text, score: (colon ? 3 : 2.2) - less });
+      if (take === 'under') {
+        let value = under!.map((c) => c.text).join(' ');
+        if (kind === 'title') for (const more of below.slice(1, 3)) {
+          if (more.some((c) => labelish(c.text) || REV_CODE.test(c.text) || DATE_ISH.test(c.text))) break;
+          value += ' ' + more.map((c) => c.text).join(' ');
+        }
+        out.push({ kind, value, score: 2.5 - less });
+      }
+    }
+  }
+  return out;
+}
+
+/** One page's title-block values by position, each direction of text read upright on its own. */
+function byPosition(page: Fragment[], offer: (k: Kind, value: string, score: number) => boolean): boolean {
+  const seen = new Set<string>();
+  const frags = page.filter((f) => { const k = `${Math.round(f.x)}:${Math.round(f.y)}:${f.text}`; if (!f.text.trim() || seen.has(k)) return false; seen.add(k); return true; });
+  for (const group of upright(frags)) {
+    const got = readGrid(group);
+    let any = false;
+    for (const kind of ['title', 'rev', 'num'] as const) {
+      const mine = got.filter((g) => g.kind === kind).sort((a, b) => b.score - a.score);
+      const top = mine.filter((g) => g.score === mine[0].score);
+      // two headings of equal standing that disagree: neither is taken
+      if (!top.length || new Set(top.map((g) => g.value.toLowerCase())).size > 1) continue;
+      if (offer(kind, top[0].value, top[0].score)) any = true;
+    }
+    if (any) return true;
+  }
+  return false;
+}
+
+export function titleBlock(lines: string[], pages: Fragment[][] = []): { title: string | null; revision: string | null; number: string | null } {
   const best: Record<Kind, Found | null> = { title: null, rev: null, num: null };
   const offer = (k: Kind, value: string, score: number) => {
-    const v = value.replace(/\s{2,}/g, ' ').replace(/^[\s:.\-–]+|[\s:;,]+$/g, '').trim();
-    if (!v) return;
-    if (k === 'rev' && !REV_CODE.test(v)) return;
-    if (k === 'title' && (v.length < 3 || v.length > 160 || TABLE_HEAD.test(v) || REV_CODE.test(v) && v.length < 4)) return;
-    if (k === 'num' && (v.length < 2 || v.length > 60 || !/\d/.test(v))) return;
+    let v = value.replace(/\s{2,}/g, ' ').replace(/^[\s:.\-–]+|[\s:;,]+$/g, '').trim();
+    // a sheet or page count after a number is not part of it: "30.99.08.0601 SHT. 5/5"
+    if (k === 'num') v = v.replace(/\s+(?:page|pg\.?|sheet|sht\.?)\b.*$/i, '');
+    if (!v || /:$/.test(value.trim()) || headingOf(v) !== null) return false;
+    if (/^(?:page|pg\.?|sheet|sht\.?)\b/i.test(v) || /^\d+\s*(?:of|\/)\s*\d+$/i.test(v)) return false;
+    if (k === 'rev' && (!REV_CODE.test(v) || NOT_A_REV.test(v))) return false;
+    // two letters under a heading are as likely a checker's initials as a revision: taken only when written "Rev: AB"
+    if (k === 'rev' && /^[A-Z]{2}$/i.test(v) && score < 3) return false;
+    if (k === 'title' && (/\b(?:no|n|nos)\.$/i.test(v) || /^\(/.test(v) || v.length < 3 || v.length > 160 || TABLE_HEAD.test(v) || REV_CODE.test(v) && v.length < 4)) return false;
+    if (k === 'num' && (v.length < 2 || v.length > 60 || !/\d/.test(v))) return false;
     if (!best[k] || best[k]!.score < score) best[k] = { value: k === 'rev' ? v.toUpperCase() : v, score };
+    return true;
   };
   const labelAt = (line: string) => { LABELS.lastIndex = 0; return LABELS.exec(line); };
   // CAD plots often draw each label twice (a bold effect): "PROJECT TITLE:PROJECT TITLE:" is one label
@@ -613,11 +808,12 @@ export function titleBlock(lines: string[]): { title: string | null; revision: s
         }
         // the value is in the next cell on the same line, or on the line below
         const nextCell = cells[c + 1]?.trim();
-        if (nextCell && !labelAt(nextCell)) {
+        if (nextCell && !labelAt(nextCell) && !/:$/.test(nextCell)) {
           if (kind === 'rev' && TABLE_HEAD.test(nextCell)) { revisionTable(capped, i, offer); continue; }
           offer(kind, kind === 'rev' ? nextCell.split(/\s+/)[0] : nextCell, 3);
           continue;
         }
+        if (pages.length) continue;
         if (kind === 'title') {
           const parts: string[] = [];
           for (let k = i + 1; k < capped.length && parts.length < 3; k++) {
@@ -635,6 +831,8 @@ export function titleBlock(lines: string[]): { title: string | null; revision: s
       }
     }
   }
+  // then by where the text sits on the page; the first sheet that has a title block speaks for the file
+  for (const page of pages) if (byPosition(page, offer)) break;
   return { title: best.title?.value ?? null, revision: best.rev?.value ?? null, number: best.num?.value ?? null };
 }
 
@@ -705,6 +903,7 @@ export function readPdf(buf: Buffer, _fileName = ''): PdfTitleBlock {
   }
 
   const lines: string[] = [];
+  const cells: Fragment[][] = [];
   for (const p of pages) {
     const pt = new PageText(doc);
     const contents = p.dict.dict.get('Contents');
@@ -713,7 +912,8 @@ export function readPdf(buf: Buffer, _fileName = ''): PdfTitleBlock {
     for (const c of parts.slice(0, 200)) { const s = doc.streamOf(c as PdfValue); if (s) chunks.push(s); }
     pt.run(Buffer.concat(chunks.flatMap((c) => [c, Buffer.from('\n')])), p.resources, ID, 0);
     lines.push(...pt.lines());
+    cells.push(pt.frags.filter((f) => f.text.trim()).slice(0, 6000));
     if (lines.length > MAX_LINES) break;
   }
-  return { ...titleBlock(lines), pages: total, infoTitle, lines: lines.slice(0, MAX_LINES), textLayer: lines.length > 0 };
+  return { ...titleBlock(lines, cells), pages: total, infoTitle, lines: lines.slice(0, MAX_LINES), textLayer: lines.length > 0 };
 }

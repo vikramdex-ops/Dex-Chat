@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import zlib from 'node:zlib';
-import { PdfError, readPdf, titleBlock } from '../src/pdf.ts';
+import { PdfError, readPdf, titleBlock, type Fragment } from '../src/pdf.ts';
 import { at, atCid, buildPdf, drawingSheet } from './pdfs.ts';
 
 const sheet = drawingSheet({ title: ['GENERAL ARRANGEMENT', 'PUMP HOUSE P-12'], rev: 'C', number: 'DDS-JR-GA-101' });
@@ -88,4 +88,74 @@ test('files that are not PDFs, encrypted PDFs and broken PDFs are refused withou
   // deep nesting and self-referencing objects
   const deep = Buffer.from(`%PDF-1.4\n1 0 obj\n${'['.repeat(5000)}\nendobj\n2 0 obj\n<< /Length 2 0 R >>\nstream\nabc\nendstream\nendobj\ntrailer << /Root 1 0 R /Info 2 0 R >>\n`);
   assert.doesNotThrow(() => readPdf(deep));
+});
+
+// ------------------------------------------------------------------ title blocks read by position
+// Each test draws the same facts in a different layout: nothing in the reader knows a template.
+const cell = (x: number, y: number, text: string, size = 9, dir: [number, number] = [1, 0]): Fragment => ({ x, y, size, text, seq: 0, dx: dir[0], dy: dir[1] });
+const read = (cells: Fragment[]) => titleBlock([], [cells]);
+
+test('by position: a row of headings with each value in the cell under it, whatever its alignment', () => {
+  // the ADNOC isometric sheet: "LINE ID" over the number, "REV" over the revision, values centred
+  const sheet = [
+    cell(1137, 129, 'CONTRACTOR PROJ NO:', 8.8), cell(1235, 129, '4422', 8.8), cell(1289, 129, 'UNIT', 8.8), cell(1353, 130, 'CWA', 8.8),
+    cell(1449, 130, 'LINE ID', 8.8), cell(1556, 129, 'SHEET', 8.8), cell(1619, 130, 'REV', 8.8),
+    cell(1137, 114, "DOCUMENT CLASS' NO:", 8.8), cell(1289, 113, '62', 9.9), cell(1433, 113, 'MM5162-868-OD', 9.9), cell(1553, 113, '1', 9.9), cell(1565, 115, 'OF', 8), cell(1580, 113, '3', 9.9), cell(1626, 114, 'E1', 9.9),
+    cell(1136, 82, 'COMPANY ISO DWG NO:', 8.8), cell(1137, 32, 'LINE NUMBER:', 8.8), cell(1235, 32, 'MM5162-868-OD-2"-11312003-N', 8.8),
+  ];
+  assert.deepEqual(read(sheet), { title: null, revision: 'E1', number: 'MM5162-868-OD' });
+  // the same sheet at three times the size, and with the values left-aligned under their headings
+  assert.deepEqual(read(sheet.map((f) => ({ ...f, x: f.x * 3, y: f.y * 3, size: f.size * 3 }))), { title: null, revision: 'E1', number: 'MM5162-868-OD' });
+  assert.deepEqual(read([cell(100, 50, 'DWG NO', 8), cell(300, 50, 'SHEET', 8), cell(400, 50, 'REV', 8), cell(100, 36, 'P12513-12-01-15-2110', 8), cell(300, 36, '1 OF 2', 8), cell(400, 36, 'B', 8)]),
+    { title: null, revision: 'B', number: 'P12513-12-01-15-2110' });
+  // a blank cell stays blank: the value of the heading beside it is not borrowed
+  assert.deepEqual(read([cell(100, 50, 'DWG NO:', 8), cell(200, 60, 'UNIT', 8), cell(200, 50, '62', 8)]), { title: null, revision: null, number: null });
+});
+
+test('by position: a heading with its value to the right, and a title over several lines', () => {
+  assert.deepEqual(read([cell(40, 90, 'DRAWING TITLE', 7), cell(40, 78, 'GENERAL ARRANGEMENT', 10), cell(40, 66, 'PUMP HOUSE P-12', 10), cell(40, 50, 'DRAWING NO.', 7), cell(120, 50, 'DDS-GA-101', 10), cell(240, 50, 'REV.', 7), cell(270, 50, 'C', 10)]),
+    { title: 'GENERAL ARRANGEMENT PUMP HOUSE P-12', revision: 'C', number: 'DDS-GA-101' });
+});
+
+test('by position: a sheet drawn turned a quarter, and text at an angle, read upright', () => {
+  const upright = [cell(100, 50, 'DRG. NO.', 8), cell(300, 50, 'REV', 8), cell(100, 36, 'DDS-PID-0042', 8), cell(300, 36, '3', 8)];
+  for (const [dx, dy] of [[0, 1], [0, -1], [-1, 0], [Math.SQRT1_2, Math.SQRT1_2]] as Array<[number, number]>) {
+    const turned = upright.map((f) => cell(f.x * dx - f.y * dy, f.x * dy + f.y * dx, f.text, f.size, [dx, dy]));
+    assert.deepEqual(read(turned), { title: null, revision: '3', number: 'DDS-PID-0042' }, `turned to ${dx},${dy}`);
+  }
+  // notes running up the border do not disturb the title block
+  assert.deepEqual(read([...upright, cell(20, 30, 'REV', 8, [0, 1]), cell(20, 80, 'DO NOT SCALE', 8, [0, 1])]), { title: null, revision: '3', number: 'DDS-PID-0042' });
+});
+
+test('by position: a revision schedule gives its latest row, growing down or up; a row that cannot be read gives none', () => {
+  const head = (y: number) => [cell(100, y, 'REV', 8), cell(140, y, 'DATE', 8), cell(220, y, 'DESCRIPTION', 8)];
+  const line = (y: number, rev: string) => [cell(102, y, rev, 8), cell(140, y, '12-03-26', 8), cell(220, y, 'ISSUED FOR REVIEW', 8)];
+  assert.equal(read([...head(100), ...line(88, 'A'), ...line(76, 'B'), ...line(64, 'C')]).revision, 'C');
+  assert.equal(read([...line(124, 'E1'), ...line(112, 'D2'), ...head(100)]).revision, 'E1');
+  // a tick mark or a smudge in the column: the latest may lie beyond it, so none is given
+  assert.equal(read([...head(100), ...line(88, 'A'), ...line(76, '??'), ...line(64, 'C')]).revision, null);
+  // initials are not a revision
+  assert.equal(read([cell(100, 50, 'REV', 8), cell(160, 50, 'CHECKED', 8), cell(100, 38, 'PK', 8), cell(160, 38, 'VS', 8)]).revision, null);
+});
+
+test('by position: what is not a title block is left alone', () => {
+  // a list of reference documents under "Document No." and "Title"
+  assert.deepEqual(read([cell(60, 300, 'Document No.', 9), cell(200, 300, 'Title', 9),
+    cell(60, 286, 'PCP-001', 9), cell(200, 286, 'Project Control Procedures', 9), cell(60, 272, 'PCP-002', 9), cell(200, 272, 'Engineering Procedure', 9)]), { title: null, revision: null, number: null });
+  // a page count where the number should be, and a label where the value should be
+  assert.deepEqual(read([cell(60, 50, 'DOCUMENT NO.', 9), cell(160, 50, 'PAGE 1 OF 16', 9)]), { title: null, revision: null, number: null });
+  assert.deepEqual(read([cell(60, 50, 'Document Title', 9), cell(160, 50, 'Supersedes N.:', 9)]), { title: null, revision: null, number: null });
+  // two headings of equal standing that disagree: neither is taken
+  assert.equal(read([cell(60, 50, 'REV:', 9), cell(90, 50, 'B', 9), cell(300, 50, 'REV:', 9), cell(330, 50, 'C', 9)]).revision, null);
+  // a line number stands in only when the sheet has no number of its own
+  assert.equal(read([cell(60, 50, 'LINE NUMBER:', 9), cell(140, 50, '6"-P-1001-A1A', 9)]).number, '6"-P-1001-A1A');
+  assert.equal(read([cell(60, 50, 'LINE NUMBER:', 9), cell(140, 50, '6"-P-1001-A1A', 9), cell(60, 30, 'DWG NO:', 9), cell(140, 30, 'ISO-1001', 9)]).number, 'ISO-1001');
+});
+
+test('by position, from a real page: cells set apart in one text operator, on a turned page', () => {
+  // the whole title block row written with one TJ, the cells set apart by wide jumps, on a page turned a quarter
+  const row = (y: number, parts: string[]) => `BT /F1 9 Tf 0 1 -1 0 ${600 - y} 100 Tm [${parts.map((p, i) => `${i ? '-9000 ' : ''}(${p})`).join(' ')}] TJ ET`;
+  const pdf = buildPdf({ pages: [{ content: [row(60, ['DWG NO', 'REV']), row(46, ['DDS-ISO-77', 'B'])].join('\n') }] });
+  const got = readPdf(pdf);
+  assert.deepEqual([got.number, got.textLayer], ['DDS-ISO-77', true]);
 });

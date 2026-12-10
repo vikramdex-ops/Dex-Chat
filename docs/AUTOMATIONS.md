@@ -107,12 +107,37 @@ maps. It recognises:
   (on the same line, in the next cell, or on up to three lines below);
 - revisions after **Rev**, **Rev.**, **Revision**, **Rev No.** (`REV. A`, `Revision: 3`, `Rev B2`,
   `P2`, `C01`), or the latest row of a revision schedule;
-- numbers after **Drawing No.**, **Dwg No.**, **Document No.**, **Doc No.**
+- numbers after **Drawing No.**, **Dwg No.**, **Drg. No.**, **Document No.**, **Doc No.**, or
+  **Line ID**; a pipe’s **Line No.** stands in only when the sheet has no number of its own.
+
+Title blocks differ from project to project, so the reader knows no template. It finds a heading by
+its words, wherever it is on the sheet, and takes the cell that the sheet’s geometry gives it:
+
+- **to its right** (`DWG NO: DDS-GA-101`), or **under it** in its column when the headings stand in
+  a row over their values (`LINE ID | SHEET | REV` over `MM5162-868-OD | 1 OF 3 | E1`). The column
+  runs half-way to the neighbouring headings, so a value may be left-aligned, centred or
+  right-aligned. Distances are measured in the heading’s own text height, so sheet size and plot
+  scale do not matter.
+- **turned sheets**: each piece of text carries the direction it was drawn in, and every direction
+  is read upright on its own, so a sheet plotted a quarter turn (or text at any angle) reads the same.
+- **revision schedules** (`REV | DATE | DESCRIPTION`) give their latest row, whether the schedule
+  grows down the sheet or up out of the title block.
+
+It prefers “not found” to a guess:
+
+- a blank cell stays blank: the value of the heading beside it is not borrowed;
+- a value is never itself a label, a page count (`PAGE 1 OF 16`) or two bare letters under a
+  heading (as likely a checker’s initials as a revision);
+- a list of documents (several rows under `Document No. | Title`) is not a title block;
+- two headings of equal standing that disagree give neither value;
+- a revision schedule with a row that cannot be read gives no revision, since the latest may lie
+  beyond it.
 
 Only the title block’s own text counts. The file’s metadata and its name are never used: a CAD
 export’s metadata title is the name of the file it was plotted from (`MM5162-868-PA.sha`), not the
-drawing’s title. What is not written under one of the labels above is reported as not found, not
-guessed: a value under a label is taken only when the columns line up. A scan (or text drawn as
+drawing’s title. A sheet whose title has no heading of its own (many isometrics have only a
+project title) gives a number and a revision and no title. A scan that carries a text layer from
+OCR is read as well as that OCR allows. A scan (or text drawn as
 lines, as some CAD fonts are) has no text layer: the step says “no text layer, could not read”, the
 run is logged as **Ran, nothing found**, and the steps after it still run. There is no OCR on the
 hub. Encrypted PDFs and files over 64 MB fail the step.
