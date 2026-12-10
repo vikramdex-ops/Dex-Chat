@@ -426,14 +426,27 @@ test('one guest whose expiry goes wrong does not hold up the others', async () =
   await until(one, (s) => s.kind === 'ready');
   await until(two, (s) => s.kind === 'ready');
   const [first, second] = [me(one), me(two)].sort(); // the timer takes them in this order
-  const drop = hub.messaging.dropGuest.bind(hub.messaging);
-  hub.messaging.dropGuest = (convId, guestId, actorId, why) => { if (guestId === first) throw new Error('disk full'); drop(convId, guestId, actorId, why); };
+  // it goes wrong late: after the grant is marked and the guest is out of the Space, as their device is signed out
+  const set = hub.store.setDeviceStatus.bind(hub.store);
+  hub.store.setDeviceStatus = (id, status, actor) => { if (hub.store.device(id)?.userId === first) throw new Error('disk full'); return set(id, status, actor); };
   const problems: string[] = [];
   hub.guests.problem = (what) => { problems.push(what); };
   assert.doesNotThrow(() => hub.guests.tick(Date.now() + 8 * DAY));
-  hub.messaging.dropGuest = drop;
+  hub.store.setDeviceStatus = set;
   assert.equal(problems.length, 1);
-  assert.ok(!(await priya.request('conv.list')).find((c) => c.id === sp.id)!.members.includes(second), 'the guest after the one that failed was still taken out');
+  const members = async () => (await priya.request('conv.list')).find((c) => c.id === sp.id)!.members;
+  assert.ok(!(await members()).includes(second), 'the guest after the one that failed was still taken out');
+  // the one that failed is as they were, all of it: nothing half-ended that the timer would never look at again
+  assert.equal(grants(o, first)[0].ended_at, null);
+  assert.ok((await members()).includes(first));
+  assert.ok(hub.store.devices().some((d) => d.userId === first && d.status === 'approved'));
+  assert.ok(!(await system(priya, sp.id)).some((s) => s.kind === 'removed' && s.users?.includes(first)), 'and the Space was not told they had gone');
+  // so the next turn of the timer ends it
+  hub.guests.tick(Date.now() + 8 * DAY);
+  assert.ok(grants(o, first)[0].ended_at !== null);
+  assert.ok(!(await members()).includes(first));
+  assert.ok(!hub.store.devices().some((d) => d.userId === first && d.status === 'approved'));
+  assert.equal((await system(priya, sp.id)).at(-1)!.why, 'guestExpired');
 });
 
 test('an ended guest comes back only on an invite made after their access ended; a device an administrator removed does not come back', async () => {

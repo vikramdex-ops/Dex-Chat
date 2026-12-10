@@ -284,6 +284,33 @@ export class Guests {
    * are out of everything and signed out.
    */
   private endGrants(userId: string, rows: GrantRow[], actor: string | null, why: EndWhy): void {
+    this.atomic(() => this.endSome(userId, rows, actor, why));
+  }
+
+  private inEnding = false;
+  private afterEnding: Array<() => void> = [];
+  /**
+   * An ending is written whole or not at all: the grants, the memberships and the devices in one transaction. If
+   * any of it fails nothing is marked ended, so the hub's timer finds the same access due and tries again. What
+   * cannot be taken back (telling the conversations, closing connections) happens only once it is written.
+   */
+  private atomic(fn: () => void): void {
+    if (this.inEnding) { fn(); return; }
+    this.inEnding = true;
+    this.afterEnding = [];
+    this.db.exec('BEGIN');
+    try { fn(); this.db.exec('COMMIT'); }
+    catch (err) { this.afterEnding = []; try { this.db.exec('ROLLBACK'); } catch { /* nothing open */ } throw err; }
+    finally { this.inEnding = false; }
+    for (const f of this.afterEnding.splice(0)) { try { f(); } catch (err) { this.problem('after a guest access ended', err as Error); } }
+  }
+
+  /** Out of a conversation, inside an ending: the row now, the telling after. */
+  private out(convId: string, userId: string, actor: string, why: EndWhy): void {
+    if (this.messaging.takeOut(convId, userId)) this.afterEnding.push(() => this.messaging.guestGone(convId, userId, actor, why));
+  }
+
+  private endSome(userId: string, rows: GrantRow[], actor: string | null, why: EndWhy): void {
     const now = Date.now();
     for (const g of rows) this.db.prepare('UPDATE guest_grants SET ended_at = ?, ended_by = ? WHERE id = ? AND ended_at IS NULL').run(now, actor, g.id);
     const left = this.live(userId);
@@ -294,7 +321,7 @@ export class Guests {
     for (const g of rows) {
       if (covered.has(g.conv_id)) continue;
       covered.add(g.conv_id); // once per conversation
-      this.messaging.dropGuest(g.conv_id, userId, actor ?? g.invited_by ?? userId, why);
+      this.out(g.conv_id, userId, actor ?? g.invited_by ?? userId, why);
     }
     const live = new Set(left.map((g) => g.conv_id));
     // a Direct the guest started stands on the conversations they share with those people
@@ -303,7 +330,7 @@ export class Guests {
     for (const c of this.convsOf(userId)) {
       if (c.kind !== 'direct' || live.has(c.id)) continue;
       const others = this.messaging.members(c.id).filter((u) => u !== userId);
-      if (!others.length || others.some((u) => !shared.has(u))) this.messaging.dropGuest(c.id, userId, actor ?? userId, why);
+      if (!others.length || others.some((u) => !shared.has(u))) this.out(c.id, userId, actor ?? userId, why);
     }
     this.syncAccess(userId);
     this.store.audit(actor, why === 'expired' ? 'guest.accessExpired' : 'guest.accessEnded', userId, { conversations: [...new Set(rows.map((g) => g.conv_id))] });
@@ -311,8 +338,12 @@ export class Guests {
 
   /** A guest's access is over altogether: out of every conversation, devices signed out, notifications stopped. */
   private endAll(userId: string, actor: string | null, why: EndWhy, inviter: string | null = null): void {
+    this.atomic(() => this.endEverything(userId, actor, why, inviter));
+  }
+
+  private endEverything(userId: string, actor: string | null, why: EndWhy, inviter: string | null): void {
     this.db.prepare('UPDATE guest_grants SET ended_at = ?, ended_by = ? WHERE user_id = ? AND ended_at IS NULL').run(Date.now(), actor, userId);
-    for (const c of this.convsOf(userId)) this.messaging.dropGuest(c.id, userId, actor ?? inviter ?? userId, why);
+    for (const c of this.convsOf(userId)) this.out(c.id, userId, actor ?? inviter ?? userId, why);
     this.db.prepare('INSERT INTO guest_access (user_id, until, ended_at) VALUES (?, NULL, ?) ON CONFLICT(user_id) DO UPDATE SET until = NULL, ended_at = excluded.ended_at').run(userId, Date.now());
     const devices = this.store.devices().filter((x) => x.userId === userId && x.status === 'approved');
     for (const d of devices) {
@@ -321,7 +352,8 @@ export class Guests {
       this.db.prepare('INSERT OR IGNORE INTO guest_signed_out (device_id) VALUES (?)').run(d.id);
     }
     this.store.audit(actor, why === 'expired' ? 'guest.expired' : 'guest.ended', userId, null);
-    this.cutOff(userId, this.store.devices().filter((x) => x.userId === userId).map((x) => x.id));
+    const all = this.store.devices().filter((x) => x.userId === userId).map((x) => x.id);
+    this.afterEnding.push(() => this.cutOff(userId, all)); // connections closed, notifications stopped
   }
 
   /** A Space was deleted: its open invites are withdrawn for good (restoring the Space does not bring them back). */

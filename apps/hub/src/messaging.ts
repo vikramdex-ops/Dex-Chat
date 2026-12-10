@@ -378,6 +378,13 @@ export class Messaging {
     this.guestGone(convId, guestId, actorId, why);
   }
 
+  /** Only the taking out, with no telling: for guests.ts, which tells (guestGone) once all of an ending is safely written. */
+  takeOut(convId: string, guestId: string): boolean {
+    if (!this.conv(convId) || !this.isMember(convId, guestId)) return false;
+    this.db.prepare('DELETE FROM conv_members WHERE conv_id = ? AND user_id = ?').run(convId, guestId);
+    return true;
+  }
+
   /** The telling, for a guest already taken out of a conversation. */
   guestGone(convId: string, guestId: string, actorId: string, why: 'ended' | 'expired'): void {
     if (!this.conv(convId)) return;
