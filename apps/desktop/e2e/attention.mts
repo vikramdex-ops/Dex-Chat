@@ -176,7 +176,7 @@ try {
   await page.evaluate(() => { (document as any).hasFocus = () => false; window.dispatchEvent(new Event('blur')); });
   await sleep(800);
   const quiet: number = (await seen()).badges.at(-1)[0];
-  await owner.request('msg.send', { convId: gone.id, body: `<@${priya.id}> survey is in`, clientId: 'a6' }); await sleep(1500);
+  await owner.request('msg.send', { convId: gone.id, body: `<@${priya.id}> survey is in`, clientId: 'a10' }); await sleep(1500);
   s = await seen();
   assert.equal(s.notes.at(-1)[2], gone.id); assert.equal(s.badges.at(-1)[0], quiet + 1);
   await owner.request('conv.delete', { convId: gone.id }); await sleep(1500);

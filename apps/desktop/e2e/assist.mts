@@ -26,7 +26,7 @@ try {
 
   // ---- Priya asks for help from her tile menu
   await a.page.locator('.me-btn').click();
-  await a.page.getByRole('menuitem', { name: 'Help me…' }).click();
+  await a.page.getByRole('menuitem', { name: /^Help me/ }).click();
   const dlg = a.page.getByRole('dialog', { name: 'Ask IT for help' });
   await dlg.waitFor();
   await dlg.getByLabel('What is wrong?').fill('The plotter will not print A1 sheets');

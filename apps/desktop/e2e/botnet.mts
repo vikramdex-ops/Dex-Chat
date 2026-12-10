@@ -199,7 +199,7 @@ try {
   await P.locator('.bm-askbot').first().waitFor();
   await both(P, 'bn-08-maker-asks-a-bot-1440');
   await P.getByRole('button', { name: 'Close' }).first().click();
-  const leave = P.getByRole('button', { name: 'Leave' });
+  const leave = P.getByRole('button', { name: 'Leave', exact: true });
   if (await leave.isVisible().catch(() => false)) await leave.click();
   console.log('REFUSAL OK');
 

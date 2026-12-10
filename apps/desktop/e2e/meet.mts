@@ -9,6 +9,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { startOffice, launch, shot, sleep, OUT } from './harness.mts';
+// the Background button, whatever it says now. While the pointer rests on it the app's tooltip holds its `title`
+// and leaves the same words as its description, so it is found by either.
+const BACKGROUND_WORDS = 'What is behind you on camera (done on this PC)';
+const BACKGROUND_BTN = `button[title="${BACKGROUND_WORDS}"], button[aria-description="${BACKGROUND_WORDS}"]`;
 
 const { owner, hub } = await startOffice('meet');
 const a = await launch('priya', 'Priya Raman');
@@ -46,11 +50,11 @@ try {
   await a.page.getByLabel('Start with my camera on').check();
   await a.page.getByRole('button', { name: 'Start meeting' }).click();
   await a.page.getByRole('button', { name: 'Leave Room' }).waitFor({ timeout: 20000 });
-  const idText = (await a.page.locator('.tb-id').innerText()).trim();
+  const idText = (await a.page.locator('.tb-id.mono').innerText()).trim();
   const meetingId = idText.replace(/\D/g, '');
   assert.match(idText, /^ID \d{3}-\d{3}-\d{3}$/);
   assert.equal(await a.page.locator('.room-block h2').innerText(), 'Pump skid review');
-  assert.equal(await a.page.locator('.tb-kind').innerText(), 'INSTANT');
+  assert.equal(await a.page.locator('.tb-kind:not(.written-tag)').innerText(), 'INSTANT');
   await shot(a.page, 'meet-02-started-alone');
 
   // Ravi answers the ring with video; time from Join to the first frame of Priya's camera
@@ -210,8 +214,8 @@ try {
   await tab(a.page, /^People/);
 
   // ---------------------------------------------------------------- a virtual background drawn in code
-  if (await a.page.getByTitle('What is behind you on camera (done on this PC)').count()) {
-    await a.page.getByTitle('What is behind you on camera (done on this PC)').click();
+  if (await a.page.locator(BACKGROUND_BTN).count()) {
+    await a.page.locator(BACKGROUND_BTN).click();
     await shot(a.page, 'meet-19-backgrounds');
     await a.page.getByRole('radio', { name: 'Blueprint' }).click();
     await a.page.getByRole('button', { name: 'Blueprint' }).waitFor({ timeout: 20000 });
@@ -231,7 +235,7 @@ try {
     assert.ok(blue > 0.25, `the blueprint is behind the person (${blue})`);
     await shot(a.page, 'meet-20-blueprint');
     await shot(c.page, 'meet-20b-blueprint-seen-by-asha');
-    await a.page.getByTitle('What is behind you on camera (done on this PC)').click();
+    await a.page.locator(BACKGROUND_BTN).click();
     await a.page.getByRole('radio', { name: 'As it is' }).click();
     await a.page.keyboard.press('Escape');
   } else console.log('background picker not offered on this build (no segmenter)');
@@ -272,7 +276,7 @@ try {
   await b.page.getByRole('button', { name: 'Leave Room' }).waitFor({ timeout: 20000 });
   await b.page.locator('.room-lobby li', { hasText: 'Asha Menon' }).getByRole('button', { name: 'Admit' }).click({ timeout: 10000 });
   await c.page.getByRole('button', { name: 'Leave Room' }).waitFor({ timeout: 20000 });
-  assert.equal(await c.page.locator('.tb-kind').innerText(), 'PERSONAL');
+  assert.equal(await c.page.locator('.tb-kind:not(.written-tag)').innerText(), 'PERSONAL');
   await c.page.getByRole('button', { name: 'Leave Room' }).click();
   await b.page.getByRole('button', { name: 'Leave Room' }).click();
   await b.page.locator('.room-stage').waitFor({ state: 'detached', timeout: 10000 });
@@ -286,7 +290,7 @@ try {
   await shot(b.page, 'meet-23-coming-up');
   await b.page.locator('.meet-upcoming li', { hasText: 'Isometrics review' }).getByRole('button', { name: 'Join' }).click();
   await b.page.getByRole('button', { name: 'Leave Room' }).waitFor({ timeout: 20000 });
-  assert.equal(await b.page.locator('.tb-kind').innerText(), 'SCHEDULED');
+  assert.equal(await b.page.locator('.tb-kind:not(.written-tag)').innerText(), 'SCHEDULED');
   await b.page.getByRole('button', { name: 'Camera off' }).waitFor();
   await b.page.getByTitle('Turn your camera on (you are asked first)').click();
   await b.page.getByRole('dialog', { name: 'Turn your camera on?' }).waitFor();

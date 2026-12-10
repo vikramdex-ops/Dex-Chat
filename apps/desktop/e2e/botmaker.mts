@@ -41,7 +41,7 @@ try {
   assert.ok(drafted >= 4, `drafted ${drafted} steps`);
   // back to the start: close (discarding) and use the template instead
   await P.getByRole('button', { name: 'Close' }).first().click();
-  await P.getByRole('button', { name: 'Leave' }).click();
+  await P.getByRole('button', { name: 'Leave', exact: true }).click();
   await P.locator('.mybots-empty').getByRole('button', { name: 'Make a bot' }).click();
   await P.getByRole('button', { name: 'Start from Plot request' }).click();
   await P.locator('.bm-steps').waitFor();

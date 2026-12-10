@@ -178,13 +178,15 @@ try {
   await safari.ctx.close();
 
   // ---- the guide at desktop width (a PC's browser)
-  step('a PC browser: the guide says what this page is');
+  // (a computer's browser has no Home Screen to add the app to: since guests join in a browser it goes straight to the code)
+  step('a PC browser: straight to the code, no install guide');
   const pc = await newPhone({ standalone: false, device: false });
   await pc.page.goto(appUrl);
-  await pc.page.getByRole('heading', { name: 'This is the iPhone app' }).waitFor({ timeout: 30000 });
-  await shot(pc.page, 'iphone-02-guide-desktop-light');
+  await pc.page.locator('#pair-code').waitFor({ timeout: 30000 });
+  assert.equal(await pc.page.getByRole('heading', { name: 'This is the iPhone app' }).count(), 0, 'no iPhone install guide in a PC browser');
+  await shot(pc.page, 'iphone-02-code-desktop-light');
   await theme(pc.page, 'dark');
-  await shot(pc.page, 'iphone-02-guide-desktop-dark');
+  await shot(pc.page, 'iphone-02-code-desktop-dark');
   await pc.ctx.close();
 
   // ---- 2. a code from an office with no way in from outside: said plainly, before anything is tried

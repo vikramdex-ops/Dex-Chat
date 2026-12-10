@@ -66,6 +66,9 @@ try {
   await settle(1200);
   assert.equal(await zoomLabel(), 'Page', 'a drawing sheet opens whole');
   assert.match(await page.locator(".pdfv-meta").innerText(), /A0/);
+  // the label that says whether the PDF has text is never cut off by the words before it (it was, at this width)
+  const kindBox = await page.evaluate(() => { const k = document.querySelector('.pdfv-kind')?.getBoundingClientRect(); const m = document.querySelector('.pdfv-meta')!.getBoundingClientRect(); return k ? [k.left >= m.left - 0.5, k.right <= m.right + 0.5, k.width > 40] : null; });
+  if (kindBox) assert.deepEqual(kindBox, [true, true, true], 'the text label is whole in the header');
   assert.doesNotMatch(await page.locator('.pdfv-meta').innerText(), /slower way/i, 'a file PDFium draws says nothing about engines');
   let st = await canvasStats();
   assert.equal(st.tiles, 0, 'the whole sheet fits one canvas');
@@ -124,10 +127,14 @@ try {
   await both(page, 'pdf-02-a0-search-1280');
   // copy the page's text
   await page.getByRole('button', { name: 'Copy text' }).click();
-  await sleep(300);
+  // reading a large sheet's text takes a moment on a busy PC: wait for the app to say it has copied
+  await page.getByText(/^Copied the text of page 1$/).first().waitFor({ timeout: 20000 });
+  // a locked or remote Windows session gives no clipboard at all (even Electron's own write is not read back):
+  // there the app's message is the check, and the walk says so
   const clip = await app.evaluate(({ clipboard }) => clipboard.readText());
-  assert.match(clip, /PIPE RACK PR-03/);
-  assert.match(clip, /DWG P12-GA-0301/);
+  const clipWorks = clip !== '' || await app.evaluate(({ clipboard }) => { clipboard.writeText('pdf walk'); return clipboard.readText() === 'pdf walk'; });
+  if (clipWorks) { assert.match(clip, /PIPE RACK PR-03/); assert.match(clip, /DWG P12-GA-0301/); }
+  else console.log('note: NOT CHECKED, the copied text itself: this session has no working clipboard');
   // rotate a quarter turn: the sheet stands up
   const p0 = (await page.locator('.pdfv-page').first().boundingBox())!;
   await page.getByRole('button', { name: 'Rotate' }).click();

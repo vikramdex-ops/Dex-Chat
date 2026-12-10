@@ -38,7 +38,7 @@ try {
   await a.page.locator('.lg-bar').getByRole('button', { name: 'Leave' }).click();
   // Help me from the tile menu
   await a.page.locator('.me-btn').click();
-  await a.page.getByRole('menuitem', { name: 'Help me…' }).click();
+  await a.page.getByRole('menuitem', { name: /^Help me/ }).click();
   const dlg = a.page.getByRole('dialog', { name: 'Ask IT for help' });
   await dlg.getByLabel('What is wrong?').fill('VPN drops on site Wi-Fi');
   await dlg.getByRole('radio', { name: /Network or internet/ }).click();

@@ -219,7 +219,7 @@ try {
   await w.getByRole('button', { name: 'Ask' }).click();
   await c.page.getByLabel('Your question').fill('Can the skid be split into two lifts for transport?');
   await c.page.getByLabel('Without my name').check();
-  await c.page.getByRole('button', { name: 'Ask' }).click();
+  await c.page.getByRole('dialog', { name: /^Webinar/ }).getByRole('button', { name: 'Ask', exact: true }).click();
   const danaQ = c.page.locator('.wb-q', { hasText: 'What flow rate' });
   await danaQ.waitFor({ timeout: 10000 });
   await danaQ.locator('.wb-vote').click();

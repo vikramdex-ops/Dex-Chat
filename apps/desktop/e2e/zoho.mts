@@ -54,7 +54,7 @@ try {
   await page.locator('.me-btn').click();
   await page.getByRole('menuitem', { name: /Control room/ }).click();
   await page.getByRole('button', { name: /^Integrations/ }).click();
-  const form = page.locator('.zoho-admin');
+  const form = page.locator('.zoho-admin[aria-labelledby="zoho-admin-h"]');
   await form.waitFor();
   assert.equal(await form.locator('select').inputValue(), 'in', 'India is the default data centre');
   await form.getByText(mock.redirectUri).waitFor();
@@ -138,7 +138,7 @@ try {
   await page.getByRole('menuitem', { name: /Control room/ }).click();
   await page.getByRole('button', { name: /^Integrations/ }).click();
   await page.locator('.zoho-people .list-row', { hasText: 'priya@dexterity.example' }).waitFor();
-  assert.doesNotMatch(await page.locator('.zoho-admin').innerText(), /Vendor call|Pump skid/);
+  assert.doesNotMatch(await page.locator('.zoho-admin[aria-labelledby="zoho-admin-h"]').innerText(), /Vendor call|Pump skid/);
   await page.locator('.zoho-people').scrollIntoViewIfNeeded();
   await both(page, '09-control-room-people');
   await page.keyboard.press('Escape');

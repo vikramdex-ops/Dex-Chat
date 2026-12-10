@@ -498,6 +498,9 @@ body:has(.room-stage:not(.folded)) .scrim { z-index: 40; }
   .tb-controls button:nth-child(3n) { border-right: 1px solid var(--stroke-strong); }
   .tb-controls button:nth-child(4n) { border-right: 0; }
   .room-ask { white-space: normal; width: calc(100% - 24px); flex-wrap: wrap; }
+  /* on a phone the strip of tiles is shorter than the ask to write the call down: the ask lies over the panel
+     below instead of being cut off under it ("Not now" was under the panel's tabs and could not be tapped) */
+  .room-field:has(.room-write-ask) { overflow: visible; z-index: 3; }
 }
 /* small tiles (strips, phones): the caption keeps the zone and name, tags drop to the foot, the
    open seat's words sit below the caption instead of under it */
