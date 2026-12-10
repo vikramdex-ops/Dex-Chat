@@ -8,7 +8,7 @@ import { JOB_ONLY } from '@dex/core';
 import type { Conversation, PublicUser } from '@dex/core';
 import { Avatar, Dialog, Icon, Segmented, confirmAction, presenceFor, useToast } from '../ui.tsx';
 import { jobCode, kindLabel, spaceKind } from './spaceKind.ts';
-import { GuestBadge, GuestRosterList, InviteGuestDialog, offersGuestInvite } from './SpaceGuests.tsx';
+import { GuestBadge, GuestRosterList, InviteGuestDialog, offersGuestInvite, useInviteRights } from './SpaceGuests.tsx';
 import { PeoplePicker } from './Pane.tsx';
 
 export type GroupRole = 'owner' | 'admin' | 'member' | 'guest' | 'bot';
@@ -37,6 +37,7 @@ export function GroupDetailsDialog({ c, users, meId, isAdmin, online, invite = f
   invite?: boolean; onClose: () => void;
 }) {
   const toast = useToast();
+  useInviteRights();
   const me = users.get(meId);
   const staff = !!me && me.role !== 'guest' && me.role !== 'bot';
   const owner = isAdmin || c.createdBy === meId;
@@ -191,7 +192,7 @@ export function GroupDetailsDialog({ c, users, meId, isAdmin, online, invite = f
         {/* ------------------------------------------------ guests */}
         {staff && c.kind === 'space' && !c.everyone && (
           <section aria-label="Guests">
-            <GuestRosterList load={() => window.dex.request('guests.forConv', { convId: c.id })} users={users} meId={meId} rev={`${c.members.join()}|${inviting}`}
+            <GuestRosterList scope={{ convId: c.id }} load={() => window.dex.request('guests.forConv', { convId: c.id })} users={users} meId={meId} rev={`${c.members.join()}|${inviting}`}
               heading="Guests and open invites" empty={offersGuestInvite(c, me) ? 'Nobody from outside the office is here. “Invite a guest” brings a client or consultant into this group only.' : undefined} />
           </section>
         )}

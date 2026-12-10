@@ -137,7 +137,7 @@ export function summarize(m: Message, ctx: SummaryContext): MessageSummary {
       body = s.kind === 'joined' ? `${names(s.users)} joined`
         : s.kind === 'left' ? `${names(s.users)} left`
           : s.kind === 'added' ? `Added ${names(s.users)}`
-            : s.kind === 'removed' ? `Removed ${names(s.users)}`
+            : s.kind === 'removed' ? (s.why ? `${s.name ?? names(s.users)}’s guest access ended` : `Removed ${names(s.users)}`)
               : s.kind === 'renamed' ? `Renamed it to ${s.name ?? 'a new name'}`
                 : `${names(s.users)} is away`;
       break;

@@ -1,21 +1,45 @@
 // Guests (docs/SPACE-GUESTS.md): Invite a guest, to a Space or to a one-to-one with chosen people;
 // the badge a guest carries everywhere; who is a guest here and which invites are open; and the
 // welcome a guest sees first.
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import type { Conversation, GuestKind, GuestRoster, Ops, PublicUser, Session } from '@dex/core';
 import { SPACE_GUEST_DAYS, SPACE_GUEST_DEFAULT_DAYS, GUEST_NAME_LIMIT, clientInvitation } from '@dex/core/spaceguests';
 import { Avatar, Dialog, Icon, Segmented, confirmAction, useToast } from '../ui.tsx';
 import { usePolicy } from '../policy.ts';
 import logo from '../app-icon.svg';
 
+// What the hub says I may do about guests (guests.can): invite one to a one-to-one; invite one to any group I am in
+// because I hold "May invite guests" (management, a lead, a project engineer, the head of a department). The hub
+// decides and checks again on every invite; this only keeps entries from showing to people it would refuse.
+let rights = { direct: false, anySpace: false };
+const rightsSubs = new Set<() => void>();
+let rightsStarted = false;
+const loadRights = () => void window.dex.request('guests.can').then((r) => { rights = r; for (const f of rightsSubs) f(); }).catch(() => { /* an older hub: the group's owner and admins only */ });
+/** Keeps the component up to date with what I may do about guests. */
+export function useInviteRights(): { direct: boolean; anySpace: boolean } {
+  useEffect(() => {
+    if (!rightsStarted) {
+      rightsStarted = true;
+      // a tick in People & roles, a role, the office's switch, or becoming owner or admin of a group changes it
+      window.dex.onHubEvent((name) => { if (name === 'user.updated' || name === 'policy.updated' || name === 'conv.updated' || name === 'org.updated') loadRights(); });
+    }
+    loadRights();
+  }, []);
+  return useSyncExternalStore((f) => { rightsSubs.add(f); return () => rightsSubs.delete(f); }, () => rights);
+}
+
 /** Who may invite a guest to this Space from the Space itself. */
 export function canInviteGuest(c: Conversation, me: PublicUser | undefined, policyOn: boolean): boolean {
   if (!me || c.kind !== 'space' || c.everyone || c.archived || me.role === 'guest' || me.role === 'bot') return false;
   if (me.role === 'owner' || me.role === 'admin') return true;
-  return policyOn && (c.createdBy === me.id || c.moderators.includes(me.id));
+  return policyOn && (c.createdBy === me.id || c.moderators.includes(me.id) || rights.anySpace);
 }
 
-/** Who is shown Invite a guest in a Space: its owner and admins (and administrators). When the office has not allowed it yet, the dialog says who can. */
+/**
+ * Who is shown Invite a guest in a Space: its owner and admins, people who hold "May invite guests", and
+ * administrators. Nobody else sees the entry. When the office has switched invites off, the dialog says who can.
+ * A component that uses it also calls useInviteRights(), to draw again when the hub has answered.
+ */
 export function offersGuestInvite(c: Conversation, me: PublicUser | undefined): boolean {
   return canInviteGuest(c, me, true);
 }
@@ -65,7 +89,7 @@ export function InviteGuestDialog({ c, me, staff = [], onClose }: { c?: Conversa
     return (
       <Dialog title={title} onClose={onClose} narrow>
         <p style={{ margin: 0 }}>Your office has turned off guest invites outside the Control room.</p>
-        <p className="faint" style={{ margin: 0, fontSize: 12.5 }}>An administrator can invite the guest for you (Control room ▸ Guests), or let the owners and admins of groups invite guests themselves: Control room ▸ Policies ▸ Guests ▸ “Space admins may invite guests to their Space”.</p>
+        <p className="faint" style={{ margin: 0, fontSize: 12.5 }}>An administrator can invite the guest for you (Control room ▸ Guests), or switch invites back on for the owners and admins of groups, team leads, project engineers and management: Control room ▸ Policies ▸ Guests ▸ “Guests may be invited outside the Control room”.</p>
         <div className="dialog-actions"><button className="btn primary" onClick={onClose}>Close</button></div>
       </Dialog>
     );
@@ -148,7 +172,7 @@ export function InviteGuestDialog({ c, me, staff = [], onClose }: { c?: Conversa
       <Segmented<number> label="Access for" value={days} onChange={setDays} options={SPACE_GUEST_DAYS.map((d) => ({ value: d, label: `${d} days` }))} />
       <label className="label" htmlFor="guest-note">Note for administrators</label>
       <input id="guest-note" className="input" maxLength={120} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Optional, e.g. piping lead for the client" />
-      {!c && <GuestRosterList load={() => window.dex.request('guests.mine')} users={new Map([...staff, me].map((u) => [u.id, u] as const))} meId={me.id} heading="Your one-to-one guests" />}
+      {!c && <GuestRosterList scope={{ direct: true }} load={() => window.dex.request('guests.mine')} users={new Map([...staff, me].map((u) => [u.id, u] as const))} meId={me.id} heading="Your one-to-one guests" />}
       </div>
       </div>
       <div className="dialog-actions" style={{ justifyContent: 'flex-end' }}>
@@ -159,8 +183,11 @@ export function InviteGuestDialog({ c, me, staff = [], onClose }: { c?: Conversa
   );
 }
 
-/** Open invites and the guests who are in: withdraw an invite, end a guest's access. `rev` reloads it. */
-export function GuestRosterList({ load, users, meId, heading, rev = 0, empty }: { load: () => Promise<GuestRoster>; users: Map<string, PublicUser>; meId: string; heading: string; rev?: unknown; empty?: string }) {
+/**
+ * Open invites and the guests who are in: withdraw an invite, end a guest's access. `rev` reloads it.
+ * `scope`: which access End access ends: the guest's access to this group, or to the one-to-ones I invited them to.
+ */
+export function GuestRosterList({ load, users, meId, heading, rev = 0, empty, scope }: { load: () => Promise<GuestRoster>; users: Map<string, PublicUser>; meId: string; heading: string; rev?: unknown; empty?: string; scope: { convId: string } | { direct: true } }) {
   const toast = useToast();
   const [r, setR] = useState<GuestRoster | null>(null);
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -180,7 +207,7 @@ export function GuestRosterList({ load, users, meId, heading, rev = 0, empty }: 
               <span className="sb-name"><span translate="no">{u?.displayName ?? 'A guest'}</span> <GuestBadge user={u ?? { role: 'guest' }} /></span>
               <span className="sb-preview">{[u?.company, g.until ? `Access until ${shortDate(g.until)}` : 'Access ended', `invited by ${who(g.invitedBy)}`].filter(Boolean).join(' · ')}</span>
             </span>
-            {g.canEnd && g.until !== null && <button className="btn ghost sm danger" onClick={() => void confirmAction({ title: `End ${u?.displayName ?? 'this guest'}’s access now?`, body: 'They are signed out on every device and cannot come back without a new invite.', confirm: 'End access', danger: true }).then((ok) => { if (ok) void window.dex.request('guests.end', { userId: g.userId }).then(() => { toast('Access ended'); reload(); }).catch((e: Error) => toast(e.message, true)); })}>End access</button>}
+            {g.canEnd && g.until !== null && <button className="btn ghost sm danger" onClick={() => void confirmAction({ title: `End ${u?.displayName ?? 'this guest'}’s access now?`, body: 'convId' in scope ? 'They leave this group now, and what they wrote stays. Access they hold to other groups or one-to-ones is not touched; if this is all they have, they are signed out on every device.' : 'Your one-to-one with them ends now, and what was written stays. Access they hold to groups is not touched; if this is all they have, they are signed out on every device.', confirm: 'End access', danger: true }).then((ok) => { if (ok) void window.dex.request('guests.end', { userId: g.userId, ...scope }).then(() => { toast('Access ended'); reload(); }).catch((e: Error) => toast(e.message, true)); })}>End access</button>}
           </div>
         );
       })}

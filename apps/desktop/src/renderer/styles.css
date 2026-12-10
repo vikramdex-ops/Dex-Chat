@@ -562,7 +562,8 @@ select.input { padding-right: 6px; }
 .list-row { display: grid; align-items: center; gap: 14px; padding: 12px 16px; background: var(--card); animation: enter var(--med) var(--ease); }
 .list-row.approvals { grid-template-columns: auto 1fr auto auto; }
 .list-row.devices { grid-template-columns: auto 1.2fr 1fr 110px 140px 90px; }
-.list-row.roles { grid-template-columns: auto 1.2fr 1fr 160px; }
+.list-row.roles { grid-template-columns: auto 1.2fr 1fr 160px 120px; }
+.list-row.roles .check { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; }
 .list-row.audit { grid-template-columns: 150px 1fr; }
 .list-head { background: var(--layer-2); padding: 9px 16px; font-size: 12px; color: var(--text-3); font-weight: 600; }
 
