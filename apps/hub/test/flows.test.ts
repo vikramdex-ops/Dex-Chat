@@ -557,3 +557,162 @@ test('a rule that could not work is not saved or turned on', async () => {
   await assert.rejects(priya.request('flow.enable', { id: off.id, enabled: true }), /is empty unless a “Read the PDF title block” step/);
   assert.equal((await priya.request('flow.list', { convId: sp.id }))[0].enabled, false);
 });
+
+// ------------------------------------------------------------------ the whole matrix: every trigger and every step leaves its mark
+const autoOf = async (c: HubClient, id: string) => (await c.request('msg.get', { messageId: id })).auto ?? null;
+const tagStep = (tag: string) => [{ id: 'a1', kind: 'tag', tag }] as FlowGraph['actions'];
+
+test('every trigger marks the message it was about, for every member', async () => {
+  const { hub, owner, priya, ravi } = await office();
+  const qa = await department(owner, 'Quality', [ravi]);
+  const sp = await owner.request('conv.create', { kind: 'space', name: 'Matrix', members: [me(priya), me(ravi)] });
+  const rule = (name: string, trigger: FlowGraph['trigger'], tag: string) => owner.request('flow.save', { convId: sp.id, name, graph: { trigger, conditions: [], actions: tagStep(tag) } });
+  await rule('File', { id: 't1', kind: 'file.added', types: ['dwg'], namePattern: 'GA-*' }, 'cad');
+  await rule('Tick', { id: 't1', kind: 'reaction.added', emoji: '✅' }, 'approved');
+  await rule('Poll', { id: 't1', kind: 'response.confirmed', source: 'poll', choice: 'Yes' }, 'yes');
+  await rule('Form', { id: 't1', kind: 'response.confirmed', source: 'form' }, 'answered');
+  await rule('Words', { id: 't1', kind: 'message.matched', mode: 'keywords', pattern: 'stop work, hold' }, 'stop');
+  await rule('Pattern', { id: 't1', kind: 'message.matched', mode: 'regex', pattern: 'NCR-(\\d+)' }, 'ncr');
+  await rule('Mention', { id: 't1', kind: 'message.mentioned', targets: [{ kind: 'group', id: qa }] }, 'qa');
+
+  const file = await sendFile(hub, priya, sp.id, 'GA-7.dwg', Buffer.from('dwg'));
+  const other = await sendFile(hub, priya, sp.id, 'PID-7.dwg', Buffer.from('dwg'));
+  const plain = await send(priya, sp.id, 'Inspection booked');
+  await ravi.request('msg.react', { messageId: plain.id, emoji: '👍', on: true });
+  await ravi.request('msg.react', { messageId: plain.id, emoji: '✅', on: true });
+  const poll = await owner.request('poll.create', { convId: sp.id, question: 'Pour today?', options: ['Yes', 'No'], clientId: nextClientId() });
+  await ravi.request('poll.vote', { messageId: poll.id, options: [1] });
+  const form = await owner.request('form.create', { convId: sp.id, title: 'Gate pass', fields: [{ label: 'Type', type: 'choice', options: ['Day', 'Night'], required: true }], clientId: nextClientId() });
+  await ravi.request('form.respond', { formId: form.form!.id, answers: { q1: 'Night' } });
+  const words = await send(priya, sp.id, 'Please STOP WORK at grid C');
+  const near = await send(priya, sp.id, 'The household store is open'); // "hold" only as part of a word
+  const ncr = await send(priya, sp.id, 'Raised NCR-204 for the weld');
+  const mention = await send(priya, sp.id, `<@${me(ravi)}> cube results`);
+  await hub.flows.idle();
+
+  const seen = async (id: string) => { const a = await autoOf(ravi, id); return a ? [a.tags.join(), a.runs.map((r) => `${r.name}:${r.outcome}:${r.did}`).join('|')] : null; };
+  assert.deepEqual(await seen(file.id), ['cad', 'File:ok:Tagged #cad']);
+  assert.equal(await seen(other.id), null, 'a file whose name does not fit is left alone');
+  assert.deepEqual(await seen(plain.id), ['approved', 'Tick:ok:Tagged #approved'], 'only the ✅ counted');
+  assert.equal(await seen(poll.id), null, 'a No vote does not start the Yes rule');
+  await priya.request('poll.vote', { messageId: poll.id, options: [0] });
+  await hub.flows.idle();
+  assert.deepEqual(await seen(poll.id), ['yes', 'Poll:ok:Tagged #yes']);
+  assert.deepEqual(await seen(form.id), ['answered', 'Form:ok:Tagged #answered']);
+  assert.deepEqual(await seen(words.id), ['stop', 'Words:ok:Tagged #stop']);
+  assert.equal(await seen(near.id), null, 'keywords match whole words only');
+  assert.deepEqual(await seen(ncr.id), ['ncr', 'Pattern:ok:Tagged #ncr']);
+  assert.deepEqual(await seen(mention.id), ['qa', 'Mention:ok:Tagged #qa']);
+  // the same for someone who opens the conversation later, in one list
+  const list = await priya.request('msg.list', { convId: sp.id }) as { messages: Message[] } | Message[];
+  assert.equal((Array.isArray(list) ? list : list.messages).filter((m) => m.auto?.runs.length).length, 7);
+});
+
+test('every kind of step says what it did on the message, in order', async () => {
+  const { hub, owner, priya, ravi } = await office();
+  const server = http.createServer((req, res) => { req.resume(); req.on('end', () => { res.writeHead(200); res.end('ok'); }); });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  try {
+    await owner.request('admin.flows.settings', { allowLan: true });
+    const sp = await owner.request('conv.create', { kind: 'space', name: 'Steps', members: [me(priya), me(ravi)] });
+    const log = await owner.request('conv.create', { kind: 'space', name: 'Log', members: [me(priya)] });
+    await owner.request('flow.save', { convId: sp.id, name: 'Everything', graph: { trigger: { id: 't1', kind: 'file.added', types: ['pdf'] }, conditions: [], actions: [
+      { id: 'a1', kind: 'extract' },
+      { id: 'a2', kind: 'notify', to: [{ kind: 'user', id: me(ravi) }, { kind: 'role', id: 'author' }], text: '{{file.title}} rev {{file.revision}}' },
+      { id: 'a3', kind: 'post', convId: log.id, text: '{{file.number}} shared by {{author.name}}' },
+      { id: 'a4', kind: 'post', convId: null, text: 'Logged {{file.name}}' },
+      { id: 'a5', kind: 'task', mode: 'reminder', to: [{ kind: 'user', id: me(ravi) }], text: 'Check {{file.name}}', dueInMinutes: 60 },
+      { id: 'a6', kind: 'task', mode: 'todo', to: [{ kind: 'role', id: 'owner' }], text: '', dueInMinutes: 0 },
+      { id: 'a7', kind: 'tag', tag: 'review' },
+      { id: 'a8', kind: 'webhook', url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/hook`, body: '' },
+    ] } });
+    const msg = await sendFile(hub, priya, sp.id, 'GA-9.pdf', pdfFile(['PLOT PLAN'], 'B', 'DDS-GA-9'));
+    await hub.flows.idle();
+    const a = await autoOf(ravi, msg.id);
+    assert.equal(a?.runs[0].outcome, 'ok');
+    assert.equal(a?.runs[0].did, 'Title block read · Notified Ravi, Priya · Posted in Log · Posted in Steps · Reminder set for Ravi · Kept as a To do · Tagged #review · Webhook sent');
+    // and each of them really happened
+    assert.ok((await dmText(ravi, systemId(hub))).some((b) => b.startsWith('PLOT PLAN rev B')));
+    const inLog = await priya.request('msg.list', { convId: log.id }) as { messages: Message[] } | Message[];
+    assert.ok((Array.isArray(inLog) ? inLog : inLog.messages).some((m) => m.body === 'DDS-GA-9 shared by Priya'));
+    assert.equal((await ravi.request('remind.list'))[0].text, 'Check GA-9.pdf');
+    assert.deepEqual((await owner.request('desk.saved')).map((s) => s.message.id), [msg.id]);
+    // what the rule posted carries no mark of its own and started nothing
+    const here = await priya.request('msg.list', { convId: sp.id }) as { messages: Message[] } | Message[];
+    const posted = (Array.isArray(here) ? here : here.messages).find((m) => m.body === 'Logged GA-9.pdf')!;
+    assert.equal(posted.auto ?? null, null);
+  } finally { server.close(); }
+});
+
+test('edge cases: several rules on one message, edits, deletion, replies, renamed and removed rules, test runs', async () => {
+  const { hub, owner, priya, ravi } = await office();
+  const sp = await owner.request('conv.create', { kind: 'space', name: 'Edges', members: [me(priya), me(ravi)] });
+  const words = (name: string, pattern: string, tag: string) => owner.request('flow.save', { convId: sp.id, name, graph: { trigger: { id: 't1', kind: 'message.matched', mode: 'keywords', pattern }, conditions: [], actions: tagStep(tag) } });
+  const first = await words('Urgent', 'urgent', 'urgent');
+  const second = await words('Urgent too', 'urgent', 'urgent');
+  await words('Weld', 'weld', 'weld');
+  // two rules with the same tag and a third: one chip per tag, one mark per rule, oldest rule first
+  const m = await send(priya, sp.id, 'urgent weld repair #urgent');
+  await hub.flows.idle();
+  let a = await autoOf(ravi, m.id);
+  assert.deepEqual(a?.tags.sort(), ['urgent', 'weld']);
+  assert.deepEqual(a?.runs.map((r) => [r.sheet, r.name]), [['A-01', 'Urgent'], ['A-02', 'Urgent too'], ['A-03', 'Weld']]);
+  // editing the text keeps the tags and the marks, and does not run the rules again
+  await priya.request('msg.edit', { messageId: m.id, body: 'urgent weld repair at grid C' });
+  await hub.flows.idle();
+  a = await autoOf(ravi, m.id);
+  assert.deepEqual([a?.tags.sort(), a?.runs.length], [['urgent', 'weld'], 3]);
+  assert.equal((await runsOf(owner, first.id)).length, 1);
+  assert.deepEqual((await priya.request('search', { q: '#weld' })).messages.map((x) => x.message.id), [m.id]);
+  // a renamed rule shows its new name; names stay unique here, but another conversation may reuse one
+  await assert.rejects(owner.request('flow.save', { id: second.id, convId: sp.id, name: ' URGENT ', version: second.version, graph: second.graph }), /Another rule here is already called “URGENT”/);
+  const renamed = await owner.request('flow.save', { id: second.id, convId: sp.id, name: 'Urgent (site)', version: second.version, graph: second.graph });
+  await owner.request('flow.save', { id: renamed.id, convId: sp.id, name: 'Urgent (site)', version: renamed.version, graph: renamed.graph }); // its own name is not a clash
+  const elsewhere = await owner.request('conv.create', { kind: 'space', name: 'Elsewhere', members: [me(priya)] });
+  await owner.request('flow.save', { convId: elsewhere.id, name: 'Urgent', graph: first.graph });
+  assert.deepEqual((await autoOf(ravi, m.id))?.runs.map((r) => r.name), ['Urgent', 'Urgent (site)', 'Weld']);
+  // a removed rule takes its mark with it; the tag it added stays on the message
+  await owner.request('flow.delete', { id: first.id });
+  a = await autoOf(ravi, m.id);
+  assert.deepEqual([a?.tags.sort(), a?.runs.map((r) => r.name)], [['urgent', 'weld'], ['Urgent (site)', 'Weld']]);
+  // a reply in a side-track is a message like any other
+  const reply = await send(ravi, sp.id, 'weld done', m.id);
+  await hub.flows.idle();
+  assert.deepEqual((await autoOf(priya, reply.id))?.runs.map((r) => r.did), ['Tagged #weld']);
+  // a deleted message shows nothing
+  await ravi.request('msg.delete', { messageId: reply.id });
+  const left = await priya.request('msg.list', { convId: sp.id, parentId: m.id }) as { messages: Message[] } | Message[];
+  assert.ok((Array.isArray(left) ? left : left.messages).every((x) => !x.auto));
+  // a test run marks nothing, sends nothing and logs nothing
+  const quiet = await send(priya, sp.id, 'nothing to see');
+  let updates = 0;
+  const count = (name: string, d: unknown) => { if (name === 'msg.updated' && (d as Message).id === quiet.id) updates++; };
+  ravi.on('event', count);
+  const dry = await owner.request('flow.test', { convId: sp.id, graph: { trigger: { id: 't1', kind: 'message.matched', mode: 'keywords', pattern: 'nothing' }, conditions: [], actions: tagStep('seen') }, sample: { messageId: quiet.id } });
+  assert.deepEqual([dry.matched, dry.steps[0].status, dry.steps[0].note], [true, 'would', 'Would tag the message #seen.']);
+  await hub.flows.idle();
+  ravi.off('event', count);
+  assert.deepEqual([updates, await autoOf(ravi, quiet.id)], [0, null]);
+});
+
+test('edge cases for files: several PDFs, an encrypted PDF, an empty file, and the owner is not told the same thing twice', async () => {
+  const { hub, owner, priya, ravi } = await office();
+  const sp = await priya.request('conv.create', { kind: 'space', name: 'Files', members: [me(ravi), me(owner)] });
+  const flow = await priya.request('flow.save', { convId: sp.id, name: 'Review PDFs', graph: reviewRule });
+  // two files on one message: the PDF is read, whichever comes first
+  const sheet = await upload(hub, priya, 'notes.xlsx', Buffer.from('x'), 'application/vnd.ms-excel');
+  const pdf = await upload(hub, priya, 'GA-5.pdf', pdfFile(['SECTION'], 'A', 'GA-5'));
+  const both = await priya.request('msg.send', { convId: sp.id, body: '', files: [sheet.id, pdf.id], clientId: nextClientId() });
+  // an encrypted PDF and an empty file fail with the reason; the tag step does not run
+  const locked = await sendFile(hub, priya, sp.id, 'locked.pdf', buildPdf({ pages: [{ content: 'BT ET' }], encrypt: true }));
+  const empty1 = await sendFile(hub, priya, sp.id, 'empty-1.pdf', Buffer.from(''));
+  const empty2 = await sendFile(hub, priya, sp.id, 'empty-2.pdf', Buffer.from(''));
+  await hub.flows.idle();
+  assert.match((await autoOf(ravi, both.id))!.runs[0].note, /Read GA-5\.pdf: title “SECTION”, revision A, number GA-5\. Tagged #review\./);
+  assert.deepEqual([(await autoOf(ravi, locked.id))!.runs[0].outcome, (await autoOf(ravi, locked.id))!.runs[0].did, (await autoOf(ravi, locked.id))!.tags], ['failed', 'Read the PDF title block failed: The PDF is encrypted, so its text cannot be read.', []]);
+  for (const m of [empty1, empty2]) assert.equal((await autoOf(ravi, m.id))!.runs[0].did, 'Read the PDF title block failed: That file is not a PDF.');
+  assert.deepEqual((await runsOf(priya, flow.id)).map((r) => r.outcome), ['failed', 'failed', 'failed', 'ok']);
+  // the owner hears about each different trouble once, not once per file
+  const told = (await dmText(priya, systemId(hub))).filter((b) => b.includes('Automation “Review PDFs” failed'));
+  assert.deepEqual(told.map((b) => (/encrypted/.test(b) ? 'encrypted' : 'not a PDF')).sort(), ['encrypted', 'not a PDF']);
+});

@@ -80,5 +80,48 @@ try {
   assert.match(await sheet.locator('.fl-why').innerText(), /1 thing to fix before this rule can be saved: A2 · Tag the message: Tag: a tag starts with a letter/);
   await sheet.locator('.fl-why').scrollIntoViewIfNeeded();
   await shot(page, 'flowmarks-03-cannot-save');
+  // a rule cannot take the name of another rule here, and a new rule starts with a free name
+  await sheet.getByRole('button', { name: 'Undo changes' }).click();
+  await sheet.getByLabel('Rule name').fill('Tick → everything');
+  await sheet.locator('.fl-why').waitFor({ state: 'detached' });
+  await sheet.getByRole('button', { name: 'Undo changes' }).click();
+  await page.keyboard.press('Escape');
+  await sheet.waitFor({ state: 'detached' });
+
+  // every other kind of step, started by a reaction: the reacted message says what was done
+  await page.evaluate(async ({ id, ownerId }) => (window as any).dex.request('flow.save', { convId: id, name: 'Tick → everything', graph: {
+    trigger: { id: 't1', kind: 'reaction.added', emoji: '✅' }, conditions: [], actions: [
+      { id: 'a1', kind: 'notify', to: [{ kind: 'user', id: ownerId }], text: '{{actor.name}} approved: {{message.text}}' },
+      { id: 'a2', kind: 'post', convId: null, text: 'Approved by {{actor.name}}' },
+      { id: 'a3', kind: 'task', mode: 'reminder', to: [{ kind: 'role', id: 'actor' }], text: 'Issue it', dueInMinutes: 60 },
+      { id: 'a4', kind: 'task', mode: 'todo', to: [{ kind: 'role', id: 'owner' }], text: '', dueInMinutes: 0 },
+      { id: 'a5', kind: 'tag', tag: 'approved' }] } }), { id: conv.id, ownerId: owner.session!.me.id });
+  await page.locator('.dock textarea').first().fill('Lot 12 ready for issue');
+  await page.locator('.dock textarea').first().press('Enter');
+  const lot = page.locator('.msg', { hasText: 'Lot 12 ready for issue' });
+  await lot.waitFor();
+  const lotId = await page.evaluate(async (id) => { const l = await (window as any).dex.request('msg.list', { convId: id }); return (Array.isArray(l) ? l : l.messages).find((m: any) => m.body === 'Lot 12 ready for issue').id; }, conv.id);
+  await page.evaluate((id) => (window as any).dex.request('msg.react', { messageId: id, emoji: '✅', on: true }), lotId);
+  await lot.locator('.auto-run').waitFor({ timeout: 20000 });
+  assert.match((await lot.locator('.auto-run').textContent())!, /^Notified .+ · Posted in P12513-Iso extraction · Reminder set for Priya Raman · Kept as a To do · Tagged #approved$/);
+  assert.equal(await lot.locator('.auto-tag').innerText(), '#approved');
+  await page.locator('.msg', { hasText: 'Approved by Priya Raman' }).waitFor({ timeout: 10000 });
+  await lot.scrollIntoViewIfNeeded();
+  await shot(page, 'flowmarks-04-reaction-steps');
+
+  // the name of a rule here cannot be reused; a drafted rule with a missing tag cannot be approved
+  await lot.locator('.auto-run').click();
+  await sheet.waitFor();
+  await sheet.getByRole('tab', { name: /Tick → everything/ }).waitFor();
+  await sheet.getByRole('button', { name: 'New rule' }).click();
+  await sheet.getByLabel('Rule name').fill('tick → everything');
+  assert.equal(await sheet.getByRole('button', { name: 'Save and turn on' }).isDisabled(), true);
+  assert.match(await sheet.locator('.fl-why').innerText(), /Another rule here is already called “tick → everything”/);
+  await sheet.getByRole('button', { name: 'Discard' }).click();
+  await sheet.getByLabel('Describe a rule in your own words').fill('When someone uploads a DWG, tag the message');
+  await sheet.getByRole('button', { name: 'Draft the rule' }).click();
+  await sheet.locator('.fl-note.proposed').waitFor({ timeout: 90000 });
+  assert.equal(await sheet.getByRole('button', { name: 'Approve and turn on' }).isDisabled(), true);
+  assert.match(await sheet.locator('.fl-why').innerText(), /Tag the message: Tag: a tag starts with a letter/);
   console.log('FLOWMARKS E2E PASSED');
 } catch (e) { await shot(page, 'flowmarks-FAIL'); throw e; } finally { await app.close(); owner.disconnect(); await hub.stop(); }
