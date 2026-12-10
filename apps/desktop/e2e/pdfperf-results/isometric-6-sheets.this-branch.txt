@@ -1,0 +1,44 @@
+{"name":"source","file":"real file: Isometric, 6 pages","build":"this branch"}
+{"name":"card","picture":true,"sizeMB":0}
+{"name":"memory: before opening","appMB":600}
+{"name":"open: click to first page","cardPictureShownMs":5,"toolbarMs":71,"documentPageSharpMs":405,"worstFrameMs":133}
+{"name":"label","text":"SEARCHABLE TEXT"}
+{"name":"hard: thumbnail jump to an unseen page (5)","firstCaptureMs":83,"anyInkMs":83,"pixelsMs":83,"sharpMs":257,"blankCaptures":1,"captures":10,"endInk":0.1074}
+{"name":"hard: End, to the last page","firstCaptureMs":109,"anyInkMs":109,"pixelsMs":109,"sharpMs":109,"blankCaptures":0,"captures":6,"endInk":0.1139}
+{"name":"hard: Next page 5 times in 5 frames","firstCaptureMs":211,"anyInkMs":211,"pixelsMs":211,"sharpMs":211,"blankCaptures":0,"captures":8,"endInk":0.1139}
+{"name":"hard: 200%, thumbnail jump (4)","firstCaptureMs":132,"anyInkMs":132,"pixelsMs":132,"sharpMs":615,"blankCaptures":0,"captures":10,"endInk":0.0331}
+{"name":"hard: 200%, fling through the file (60 frames)","firstCaptureMs":150,"anyInkMs":150,"pixelsMs":150,"sharpMs":1049,"blankCaptures":0,"captures":6,"endInk":0.0698}
+{"name":"zoom to Fit width","firstPaintMs":11,"sharpMs":94,"blankMs":0,"worstFrameMs":17,"longFrames":0,"frames":48}
+{"name":"Fit width: next page (2)","firstPaintMs":11,"sharpMs":0,"blankMs":0,"worstFrameMs":17,"longFrames":0,"frames":43}
+{"name":"Fit width: next page (3)","firstPaintMs":6,"sharpMs":0,"blankMs":0,"worstFrameMs":20,"longFrames":0,"frames":43}
+{"name":"Fit width: next page (4)","firstPaintMs":7,"sharpMs":0,"blankMs":0,"worstFrameMs":17,"longFrames":0,"frames":43}
+{"name":"zoom to 50%","firstPaintMs":12,"sharpMs":61,"blankMs":0,"worstFrameMs":17,"longFrames":0,"frames":46}
+{"name":"50%: next page (2)","firstPaintMs":11,"sharpMs":0,"blankMs":0,"worstFrameMs":17,"longFrames":0,"frames":43}
+{"name":"50%: next page (3)","firstPaintMs":12,"sharpMs":0,"blankMs":0,"worstFrameMs":17,"longFrames":0,"frames":43}
+{"name":"50%: next page (4)","firstPaintMs":11,"sharpMs":0,"blankMs":0,"worstFrameMs":17,"longFrames":0,"frames":43}
+{"name":"zoom to 100%","firstPaintMs":8,"sharpMs":124,"blankMs":0,"worstFrameMs":17,"longFrames":0,"frames":49}
+{"name":"100%: next page (2)","firstPaintMs":13,"sharpMs":0,"blankMs":0,"worstFrameMs":17,"longFrames":0,"frames":44}
+{"name":"100%: next page (3)","firstPaintMs":13,"sharpMs":0,"blankMs":0,"worstFrameMs":17,"longFrames":0,"frames":44}
+{"name":"100%: next page (4)","firstPaintMs":12,"sharpMs":0,"blankMs":0,"worstFrameMs":17,"longFrames":0,"frames":43}
+{"name":"zoom to 200%","firstPaintMs":7,"sharpMs":140,"blankMs":0,"worstFrameMs":17,"longFrames":0,"frames":51}
+{"name":"200%: next page (2)","firstPaintMs":9,"sharpMs":141,"blankMs":0,"worstFrameMs":17,"longFrames":0,"frames":51}
+{"name":"200%: next page (3)","firstPaintMs":12,"sharpMs":144,"blankMs":0,"worstFrameMs":17,"longFrames":0,"frames":51}
+{"name":"200%: next page (4)","firstPaintMs":12,"sharpMs":128,"blankMs":0,"worstFrameMs":17,"longFrames":0,"frames":50}
+{"name":"50%: scroll through all 6 sheets","firstPaintMs":2,"sharpMs":352,"blankMs":0,"worstFrameMs":17,"longFrames":0,"frames":79}
+{"name":"Ctrl+wheel zoom in, 40 steps","firstPaintMs":5,"sharpMs":721,"blankMs":0,"worstFrameMs":17,"longFrames":0,"frames":87}
+{"name":"Ctrl+wheel zoom out, 40 steps","firstPaintMs":13,"sharpMs":879,"blankMs":0,"worstFrameMs":17,"longFrames":0,"frames":95}
+{"name":"rotate","firstPaintMs":7,"sharpMs":157,"blankMs":0,"worstFrameMs":17,"longFrames":0,"frames":53}
+{"name":"rotate: proportions","box":0.706858407079646,"canvas":0.706858407079646,"img":0.9997997271282122,"imgBox":1.000293427230047}
+{"name":"rotate back (3 more turns)","firstPaintMs":48,"sharpMs":264,"blankMs":33,"worstFrameMs":33,"longFrames":0,"frames":58}
+{"name":"select text: tool on to text selectable","firstPaintMs":96,"sharpMs":0,"doneMs":96,"blankMs":0,"worstFrameMs":200,"longFrames":1,"frames":27}
+{"name":"select text: next page","firstPaintMs":46,"sharpMs":0,"doneMs":46,"blankMs":0,"worstFrameMs":50,"longFrames":2,"frames":37}
+{"name":"select text: behaviour","selectedChars":16,"keptInHandTool":true}
+{"name":"find: open the bar","firstPaintMs":10,"sharpMs":0,"doneMs":10,"blankMs":0,"worstFrameMs":17,"longFrames":0,"frames":44}
+{"name":"find: typed to matches shown","firstPaintMs":12,"sharpMs":0,"doneMs":12,"blankMs":0,"worstFrameMs":17,"longFrames":0,"frames":43}
+{"name":"find result","text":"1 of 53"}
+{"name":"find: next match","firstPaintMs":11,"sharpMs":0,"doneMs":11,"blankMs":0,"worstFrameMs":17,"longFrames":0,"frames":43}
+{"name":"memory: open, after every measure","appMB":962}
+{"name":"memory: closed again","appMB":855}
+{"name":"no-text PDF","label":"NO TEXT TO SEARCH","find":"This PDF has no text to search. It is a scan, or its text was turned into lines."}
+{"name":"errors","errors":[]}
+PDFPERF E2E PASSED

@@ -67,3 +67,4 @@ SOFTWARE.
 ## Runtimes
 
 - transformers.js (Apache-2.0, Hugging Face) and ONNX Runtime (MIT, Microsoft) run the speech models on each PC.
+- PDFium (BSD-3-Clause, the PDFium authors and Google) draws PDF pages in the desktop app; built to WebAssembly by @embedpdf/pdfium (MIT, EmbedPDF). Its licence is shipped as `pdfjs/PDFIUM-LICENSE`.
