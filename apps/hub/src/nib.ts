@@ -852,10 +852,13 @@ export class Nib {
     // meanwhile finds this one and is refused above instead of becoming a second request
     if (ref) this.db.prepare('INSERT INTO one_leave_asks (ref, user_id, body, input, actor, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(ref, me.id, JSON.stringify(body), JSON.stringify({ ...d, kind, to }), this.actor(me), this.now());
     const settled = () => { if (ref) this.db.prepare('DELETE FROM one_leave_asks WHERE ref = ?').run(ref); };
+    // while this first call is out, `oneAsks` leaves the request alone: it is never sent a second time before the first has returned
+    if (ref) this.oneAsking.add(ref);
     try {
       id = await one.apply('leave', uid, body, this.actor(me), ref ?? undefined);
       settled();
     } catch (err) {
+      if (ref) this.oneAsking.delete(ref);
       // no answer in time: One may hold the request all the same. Nothing is concluded: it is asked again under the same name
       // (One answers a repeat with the request it made) until One says what became of it
       if (err instanceof OneSilent && ref) {
@@ -870,6 +873,7 @@ export class Nib {
       if (err instanceof Refused && !tokenRefused(err)) throw err;
       return here('one-away');
     }
+    if (ref) this.oneAsking.delete(ref);
     if (id) this.db.prepare('INSERT INTO one_leave_plans (one_id, user_id, plan, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(one_id) DO UPDATE SET plan = excluded.plan, user_id = excluded.user_id, created_at = excluded.created_at').run(id, me.id, this.planOf(d), this.now());
     this.d.audit(me.id, 'nib.one.leave', me.id, { from: d.from, to, kind, one: id });
     await this.oneSync(true);
@@ -882,9 +886,11 @@ export class Nib {
    * nothing stays noted. Still no word after ten minutes -> the person is noted away here in Connect only, and that note follows
    * One's answer when it comes (see `oneLeaves`). Given up after a week.
    */
+  private oneAsking = new Set<string>();
   private async oneAsks(): Promise<void> {
     const one = this.d.one!;
     for (const a of this.db.prepare('SELECT ref, user_id, body, input, actor, created_at, leave_id FROM one_leave_asks WHERE one_id IS NULL ORDER BY created_at').all() as Array<{ ref: string; user_id: string; body: string; input: string; actor: string; created_at: number; leave_id: string | null }>) {
+      if (this.oneAsking.has(a.ref)) continue;
       const done = () => this.db.prepare('DELETE FROM one_leave_asks WHERE ref = ?').run(a.ref);
       const me = this.d.store.userById(a.user_id);
       const uid = me ? this.oneId(me) : null;

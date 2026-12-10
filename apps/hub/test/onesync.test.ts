@@ -39,7 +39,7 @@ async function fakeOne() {
   const written: Array<{ by: 'uid' | 'email'; who: number | string }> = [];
   const people: Record<string, Record<string, unknown>> = {};
   // `old`: a One from before the bridge. `office`: a broken office answer. `id`: One's own name for itself
-  const state = { status: 200, calls: [] as string[], bodies: [] as Array<{ path: string; body: Record<string, unknown> }>, old: false, id: 'a1b2c3d4e5f60718', punched: true, swallow: false, applyNo: '', norefs: false, bare: false, notLinked: 0,
+  const state = { status: 200, calls: [] as string[], bodies: [] as Array<{ path: string; body: Record<string, unknown> }>, old: false, id: 'a1b2c3d4e5f60718', punched: true, swallow: false, applyNo: '', slow: 0, norefs: false, bare: false, notLinked: 0,
     office: null as null | 'noleaves' | 'wrongday' | 'badrow' | 'empty' | 'nopeople' | 'badgone' | 'otherone' | 'nogone' };
   let next = 100;
   const lead = (email: string) => email === EMAIL.ravi;
@@ -126,6 +126,7 @@ async function fakeOne() {
         leaves.push(l);
         if (ref) refs.set(ref, l.id);
         if (state.swallow) return;   // made, and the answer never comes
+        if (state.slow) { setTimeout(() => send(200, { id: l.id }), state.slow); return; }
         return send(200, { id: l.id });
       }
       if (p === 'permission/apply') {
@@ -1212,5 +1213,28 @@ test('one person refused by One in its words: their day sheet backs off alone, t
     const rows = hub.store.db.prepare('SELECT user_id, due_at FROM one_queue').all() as Array<{ user_id: string; due_at: number }>;
     assert.deepEqual(rows.map((r) => r.user_id), [me(priya)], 'hers waits; his went');
     assert.equal(one.written.length, 1);
+  } finally { one.close(); }
+});
+
+test('the office is read while a leave request is still out: it is not sent a second time, and she hears of it once', async () => {
+  const { hub, priya, one, lines } = await setup();
+  try {
+    one.state.slow = 3000;
+    const before = lines(me(priya)).length;
+    const asked = priya.request('nib.leave', { viaOne: true, kind: 'annual', from: plus(7), to: plus(7) });
+    await new Promise((r) => setTimeout(r, 800));
+    assert.equal((hub.store.db.prepare('SELECT count(*) AS n FROM one_leave_asks').get() as { n: number }).n, 1);
+    const calls = () => one.state.bodies.filter((b) => b.path === 'leave/apply').length;
+    assert.equal(calls(), 1);
+    one.state.slow = 0;   // a repeat, if one were sent, would be answered at once
+    // `oneAsks` itself, while the first call is still out (a full read would wait behind that call's own)
+    await (hub.nib as unknown as { oneAsks(): Promise<void> }).oneAsks();
+    assert.equal(calls(), 1, 'exactly one request to One');
+    assert.deepEqual((await asked).done, ['one-asked']);
+    await hub.nib.oneSync(true);
+    assert.equal(calls(), 1);
+    assert.equal(one.leaves.length, 1);
+    assert.equal((hub.store.db.prepare('SELECT count(*) AS n FROM one_leave_asks').get() as { n: number }).n, 0);
+    assert.equal(lines(me(priya)).length, before, 'her answer is the form itself: no stray line from Nib');
   } finally { one.close(); }
 });
