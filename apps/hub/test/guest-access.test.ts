@@ -585,3 +585,36 @@ test('meetings are no side door: a guest joins a meeting thread or a meeting Spa
   assert.equal(await inConv(priya, space2, anaId), true);
   assert.ok(grants(o, anaId).find((x) => x.conv_id === space2)!.until !== null);
 });
+
+test('a date in the Control room is a date everywhere: a guest in no conversation who is put in one gets that end, and is signed out when it passes', async () => {
+  const o = await office();
+  const { hub, owner, priya } = o;
+  const sp = await priya.request('conv.create', { kind: 'space', name: 'Pipe rack', private: true, members: [me(owner)] });
+  const gone = await owner.request('conv.create', { kind: 'space', name: 'Closed job', private: true });
+  const code = (await owner.request('admin.guests.invite', { spaceIds: [gone.id], accessDays: 5, validDays: 7, uses: 2 })).code;
+  // the invite's only Space is taken away before it is used: the guests it lets in are in nothing
+  hub.store.db.prepare("UPDATE guest_invites SET space_ids = '[]'").run();
+  const ana = person(o, 'ana', code);
+  const bob = person(o, 'bob', code);
+  await until(ana, (s) => s.kind === 'ready');
+  await until(bob, (s) => s.kind === 'ready');
+  const [anaId, bobId] = [me(ana), me(bob)];
+  assert.deepEqual(grants(o, anaId), []);
+  assert.ok(Math.abs(hub.guests.until(anaId)! - (Date.now() + 5 * DAY)) < 60_000, 'the invite gave them a date all the same');
+
+  // an administrator extends her, then puts her in a Space: the membership ends on the date shown
+  const shown = (await owner.request('admin.guests.extend', { userId: anaId, days: 10 })).until;
+  assert.ok(Math.abs(shown - (Date.now() + 15 * DAY)) < 60_000);
+  await owner.request('conv.addMembers', { convId: sp.id, userIds: [anaId] });
+  assert.deepEqual(grants(o, anaId).map((g) => [g.conv_id, g.until, g.ended_at]), [[sp.id, shown, null]]);
+  assert.equal(hub.guests.until(anaId), shown);
+
+  // Bob is never put anywhere: his date passes and he is signed out; hers has not
+  hub.guests.tick(Date.now() + 6 * DAY);
+  await until(bob, (s) => s.kind === 'rejected');
+  assert.ok(!hub.store.devices().some((d) => d.userId === bobId && d.status === 'approved'));
+  assert.equal(ana.state.kind, 'ready');
+  hub.guests.tick(Date.now() + 16 * DAY);
+  await until(ana, (s) => s.kind === 'rejected');
+  assert.ok(!(await priya.request('conv.list')).find((c) => c.id === sp.id)!.members.includes(anaId));
+});

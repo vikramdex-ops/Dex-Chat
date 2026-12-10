@@ -258,13 +258,14 @@ export class Guests {
 
   /**
    * Someone from the office put a guest into a conversation: an access of its own, ending when the guest's
-   * longest access does now. Never one with no end: a guest with no dated access (made a guest by an
-   * administrator, with no invite) gets no grant, and stays in the conversation the way they are in their others.
+   * longest access does now, or on the date the Control room shows for them when they are in nothing yet.
+   * Never one with no end: a guest with no date at all (made a guest by an administrator, with no invite)
+   * gets no grant, and stays in the conversation the way they are in their others.
    */
   private entered(userId: string, convId: string, kind: 'space' | 'direct', by: string): void {
     this.db.prepare('UPDATE guest_grants SET kind = ? WHERE conv_id = ? AND ended_at IS NULL').run(kind, convId); // a group conversation that became a Space
     const rows = this.live(userId);
-    const until = rows.length ? this.latest(rows) : null;
+    const until = rows.length ? this.latest(rows) : this.until(userId);
     if (until !== null && !rows.some((g) => g.conv_id === convId)) {
       this.grant(userId, convId, kind, null, by, until);
       this.syncAccess(userId);
@@ -316,7 +317,8 @@ export class Guests {
     const left = this.live(userId);
     // the last of an invited guest's access: out of everything. A guest who never came by an invite (made one by an
     // administrator) is only taken out of the conversations these grants covered, never signed out by them.
-    if (!left.length && this.db.prepare('SELECT 1 FROM guest_grants WHERE user_id = ? AND invite_id IS NOT NULL').get(userId)) { this.endAll(userId, actor, why, rows[0]?.invited_by ?? null); return; }
+    if (!left.length && this.db.prepare(`SELECT 1 FROM guest_grants WHERE user_id = ? AND invite_id IS NOT NULL
+      UNION SELECT 1 FROM guest_access WHERE user_id = ? AND invite_id IS NOT NULL`).get(userId, userId)) { this.endAll(userId, actor, why, rows[0]?.invited_by ?? null); return; }
     const covered = new Set(left.map((g) => g.conv_id));
     for (const g of rows) {
       if (covered.has(g.conv_id)) continue;
@@ -441,6 +443,8 @@ export class Guests {
       } catch { /* not possible now */ }
     }
     this.syncAccess(userId);
+    // an invite that put them in nothing (its Space is gone): the date still stands, and the timer keeps it
+    if (!this.live(userId).length) this.db.prepare('INSERT INTO guest_access (user_id, until, invite_id) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET until = excluded.until, invite_id = excluded.invite_id').run(userId, until, invite.id);
     // the badge people see beside the guest's name: GUEST or CLIENT, and their company
     if (invite.kind || invite.company) this.store.setGuestDetails(userId, invite.kind === 'client' ? 'client' : 'guest', invite.company ?? null);
     this.store.audit(null, 'guest.joined', userId, { invite: invite.hint, until });
@@ -466,6 +470,12 @@ export class Guests {
     for (const [userId, rows] of byUser) {
       // one guest's trouble does not hold up everyone after them
       try { this.endGrants(userId, rows, null, 'expired'); } catch (err) { this.problem(`guest access not ended for ${userId}`, err as Error); }
+    }
+    // a guest in no conversation has only the date the Control room shows: when it passes they are signed out all the same
+    const dated = this.db.prepare(`SELECT a.user_id FROM guest_access a JOIN users u ON u.id = a.user_id WHERE u.role = 'guest' AND a.until IS NOT NULL AND a.until < ?
+      AND NOT EXISTS (SELECT 1 FROM guest_grants g WHERE g.user_id = a.user_id AND g.ended_at IS NULL)`).all(now) as Array<{ user_id: string }>;
+    for (const r of dated) {
+      try { this.endAll(r.user_id, null, 'expired'); } catch (err) { this.problem(`guest access not ended for ${r.user_id}`, err as Error); }
     }
   }
   /** Set by the hub: its log. */
@@ -688,14 +698,15 @@ export class Guests {
         // every access they hold now runs that much longer; one that has ended is not brought back
         const now = Date.now();
         const rows = this.live(u.id);
+        const shown = this.until(u.id);
         if (!rows.length && this.hadGrants(u.id)) throw new GuestError('This guest’s access has ended. Send them a new invite.');
         if (!rows.length) for (const c of this.convsOf(u.id)) this.grant(u.id, c.id, c.kind, BY_ADMIN, me.id, Math.max(now, this.until(u.id) ?? now) + days * DAY);
         for (const g of rows) if (g.until !== null) this.db.prepare('UPDATE guest_grants SET until = ? WHERE id = ?').run(Math.max(now, g.until) + days * DAY, g.id);
         this.syncAccess(u.id);
         let until = this.until(u.id);
         if (!this.live(u.id).length) {
-          // in no conversation at all: the date is kept for when they are put in one
-          until = Math.max(now, until ?? now) + days * DAY;
+          // in no conversation at all: the date is kept, the timer signs them out on it, and it is the end of any conversation they are put in
+          until = Math.max(now, shown ?? now) + days * DAY;
           this.db.prepare('INSERT INTO guest_access (user_id, until) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET until = excluded.until').run(u.id, until);
         }
         this.store.audit(me.id, 'guest.extended', u.id, { days });
