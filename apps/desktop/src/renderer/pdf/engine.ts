@@ -53,6 +53,8 @@ const KEPT_OUT_OF_VIEW = 12_000_000;
 const TEXTS_KEPT = 60;
 /** Longer side of a page's small picture, in pixels: sharp in the page strip, a soft stand-in on the sheet. */
 const PREVIEW_PX = 1000;
+/** Ends the key of a canvas PDF.js drew before PDFium's workers came up: it is shown until PDFium's own replace it. */
+const BY_PDFJS = '|pdfjs';
 export class PdfEngine {
   readonly doc: PDFDocumentProxy;
   readonly count: number;
@@ -90,14 +92,57 @@ export class PdfEngine {
   private readonly tileBatches = new Map<string, TileBatch>();
   /** Pages PDFium would draw wrongly: drawn by PDF.js. */
   private readonly pdfjsPages = new Set<number>();
+  /** Pages in view that PDF.js had drawn when PDFium's workers came up: PDFium's drawings of them stay hidden until all are there. */
+  private readonly taking = new Set<number>();
+  private slow = false;
+  /** Told when the whole file starts or stops being drawn by PDF.js alone (see `fellBack`). */
+  onFallback: ((whole: boolean) => void) | null = null;
 
   constructor(lib: PdfLib, doc: PDFDocumentProxy, raster?: Promise<Raster | null>) {
-    void raster?.then((r) => { if (this.dead) r?.destroy(); else { this.raster = r; this.rasterReady = null; } });
+    void raster?.then((r) => { if (r) this.adopt(r); else { this.rasterReady = null; this.tell(); } });
     this.rasterReady = raster ?? null;
     this.lib = lib;
     this.doc = doc;
     this.count = doc.numPages;
     this.infos = Array.from({ length: doc.numPages }, () => null);
+  }
+
+  /**
+   * True when none of this file is PDFium's to draw: its workers did not start or have closed, or
+   * every page is one it would draw wrongly. One page drawn by PDF.js among others is not it.
+   */
+  get fellBack(): boolean {
+    return !this.rasterReady && (!this.raster || this.raster.closed || this.pdfjsPages.size >= this.count);
+  }
+
+  private tell(): void {
+    const now = this.fellBack;
+    if (now === this.slow || this.dead) return;
+    this.slow = now;
+    this.onFallback?.(now);
+  }
+
+  /**
+   * PDFium's workers are up: they draw from here on. Nothing waits for them: until now PDF.js has
+   * been drawing. What it has in hand for the view is dropped and asked again of PDFium; what it
+   * has put on a sheet in view stays there until PDFium has drawn all that sheet needs, and the
+   * sheet then changes hands in one go, so it is never part one engine's work and part the other's.
+   */
+  adopt(r: Raster): void {
+    if (this.dead || this.raster) { r.destroy(); return; }
+    this.raster = r;
+    this.rasterReady = null;
+    for (const j of [...this.running.values()]) if (!j.keep) { j.cancelled = true; j.task?.cancel(); this.running.delete(j.key); }
+    for (const d of [...this.drawn.values()]) {
+      if (this.pdfjsPages.has(d.page)) continue;
+      if (!this.slots.has(d.page)) { this.drop(d.key); continue; }
+      this.drawn.delete(d.key);
+      d.key = `${d.key}${BY_PDFJS}`;
+      this.drawn.set(d.key, d);
+      this.taking.add(d.page);
+    }
+    this.tell();
+    if (this.last) this.update(this.last);
   }
 
   page(i: number): Promise<PDFPageProxy> {
@@ -152,7 +197,7 @@ export class PdfEngine {
     slot.preview?.remove();
     delete slot.layer.dataset.sharp;
     // the whole-page canvas waits, out of the document, for the page to come back; tiles go
-    for (const d of [...this.drawn.values()]) if (d.page === i) { if (d.whole) { d.canvas.remove(); d.needed = false; } else this.drop(d.key); }
+    for (const d of [...this.drawn.values()]) if (d.page === i) { if (d.whole && !d.key.endsWith(BY_PDFJS)) { d.canvas.remove(); d.needed = false; } else this.drop(d.key); }
     for (const j of this.queue) if (j.page === i && !j.keep) j.cancelled = true;
     this.queue = this.queue.filter((j) => !j.cancelled);
     for (const j of this.running.values()) if (j.page === i && !j.keep) { j.cancelled = true; j.task?.cancel(); }
@@ -304,7 +349,7 @@ export class PdfEngine {
       if (this.cost > AHEAD_MAX_MS && !this.drawn.has(id)) continue;
       const key = this.need(id, i, 10, (job) => this.drawWhole(job, i, (plan.devW / disp.w) * whole, rot, slot, plan.mode !== 'single', view.rotation));
       // tiles already drawn stay while the page is just outside the view: scrolling back and forth draws nothing again
-      const keys = new Set([key, ...(plan.mode === 'tiled' ? tilesAt(this.drawn.keys(), i, `${rot}@${(plan.devW / disp.w).toFixed(5)}`) : [])]);
+      const keys = new Set([key, ...(plan.mode === 'tiled' ? tilesAt(this.drawn.keys(), i, `${rot}@${(plan.devW / disp.w).toFixed(5)}`).filter((k) => !k.endsWith(BY_PDFJS)) : [])]);
       this.wanted.set(i, keys);
       for (const k of keys) needed.add(k);
     }
@@ -333,7 +378,8 @@ export class PdfEngine {
       this.wanted.set(i, keys);
       for (const k of keys) needed.add(k);
     }
-    for (const d of this.drawn.values()) { d.needed = needed.has(d.key); if (d.needed) d.lastUsed = this.clock; }
+    // what PDF.js drew of a sheet PDFium is taking over is still what the reader sees of it
+    for (const d of this.drawn.values()) { d.needed = needed.has(d.key) || (this.taking.has(d.page) && d.key.endsWith(BY_PDFJS)); if (d.needed) d.lastUsed = this.clock; }
     // what is queued or drawing but no longer in view
     for (const j of this.queue) if (!j.keep && !needed.has(j.key)) j.cancelled = true;
     this.queue = this.queue.filter((j) => !j.cancelled);
@@ -373,7 +419,8 @@ export class PdfEngine {
       this.queue = this.queue.filter((j) => j !== job && !j.cancelled);
       this.running.set(job.key, job);
       void job.run(job).catch(() => { /* cancelled, or the page could not be drawn */ }).finally(() => {
-        this.running.delete(job.key);
+        // not when PDFium took the drawing over meanwhile: the key is then another job's
+        if (this.running.get(job.key) === job) this.running.delete(job.key);
         this.release(job.page);
         this.pump();
       });
@@ -382,7 +429,7 @@ export class PdfEngine {
 
   private place(job: Job, i: number, slot: Slot, canvas: HTMLCanvasElement, style: Partial<CSSStyleDeclaration>): void {
     if (job.cancelled || this.dead || this.slots.get(i) !== slot) { canvas.width = 0; canvas.height = 0; return; }
-    Object.assign(canvas.style, { position: 'absolute', ...style });
+    Object.assign(canvas.style, { position: 'absolute', ...style, visibility: this.taking.has(i) ? 'hidden' : '' });
     canvas.setAttribute('aria-hidden', 'true');
     canvas.dataset.key = job.key;
     slot.layer.appendChild(canvas);
@@ -404,7 +451,8 @@ export class PdfEngine {
    */
   private async pdfium(job: Job, canvas: HTMLCanvasElement, what: RasterJob): Promise<boolean> {
     if (this.pdfjsPages.has(what.page)) return false;
-    const raster = this.raster ?? (this.rasterReady ? await this.rasterReady : null);
+    // workers still starting are not waited for (on a loaded PC that is many seconds): PDF.js draws, and `adopt` hands over
+    const raster = this.raster;
     if (!raster || raster.closed || this.dead) return false;
     if (job.cancelled) throw new Error('cancelled');
     const whole = what.x === 0 && what.y === 0 && what.w === what.W && what.h === what.H;
@@ -418,14 +466,15 @@ export class PdfEngine {
     try { bitmap = await task.promise; } catch (e) {
       if (job.cancelled || job.preempted || this.dead) throw e;
       // a page with a form field, a bare mark-up or a font the file does not carry: PDF.js draws that page
-      if (e instanceof NeedsPdfjs) { this.pdfjsPages.add(what.page); console.info(`PDFT ${e.message}: drawn by PDF.js`); return false; }
+      if (e instanceof NeedsPdfjs) { this.pdfjsPages.add(what.page); console.info(`PDFT ${e.message}: drawn by PDF.js`); this.tell(); return false; }
       console.warn(`PDFT PDFium gave up on page ${what.page + 1}: ${(e as Error).message}`);
       // the pool is closed (a worker died or hung): PDF.js draws this file from here on
-      if (raster.closed) this.raster = null;
+      if (raster.closed && this.raster === raster) this.raster = null;
       // one drawing failed (not enough memory for a large region, say): PDF.js draws this page, all of
       // it, so that one sheet is never part one engine's work and part the other's
       this.pdfjsPages.add(what.page);
       for (const d of [...this.drawn.values()]) if (d.page === what.page) this.drop(d.key);
+      this.tell();
       queueMicrotask(() => { if (!this.dead && this.last) this.update(this.last); });
       return false;
     }
@@ -552,6 +601,8 @@ export class PdfEngine {
     if (!d) return;
     this.drawn.delete(key);
     d.canvas.remove();
+    // PDF.js's drawing of a sheet is gone (PDFium's are all there, or it had to go): what PDFium has drawn of it shows
+    if (key.endsWith(BY_PDFJS) && this.taking.delete(d.page)) for (const o of this.drawn.values()) if (o.page === d.page) o.canvas.style.visibility = '';
     // give the memory back now, not when the canvas is collected
     d.canvas.width = 0;
     d.canvas.height = 0;

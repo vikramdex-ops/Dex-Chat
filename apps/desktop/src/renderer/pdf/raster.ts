@@ -13,6 +13,29 @@ export class NeedsPdfjs extends Error {}
 const START_MS = 20_000;
 /** A drawing a worker has not finished in this long: the worker is taken for hung and the pool is closed. */
 const DRAW_MS = 30_000;
+/** After the first worker ran out of time to start (a loaded PC), the workers are tried once more this much later. */
+const RETRY_MS = 30_000;
+
+export interface RasterOptions {
+  /** Makes one worker (the tests give their own). */
+  spawn?: () => Worker;
+  cores?: number;
+  startMs?: number;
+  drawMs?: number;
+  retryMs?: number;
+  /** Given the pool when it started on the second try, after the first ran out of time. Without it there is no second try. */
+  late?: (r: Raster) => void;
+  /** Is a pool still wanted? Asked before the second try and when it is up. */
+  wanted?: () => boolean;
+}
+
+/**
+ * Open the file with PDF.js (`open`) while PDFium's workers start on it. When PDF.js cannot open
+ * it there is nothing for the workers to draw: they are closed, and the failure is passed on.
+ */
+export async function alongside<T>(raster: () => Promise<Raster | null>, open: () => Promise<T>): Promise<T> {
+  try { return await open(); } catch (e) { void raster().then((r) => r?.destroy()); throw e; }
+}
 
 /** How many workers draw a file of this size: each keeps a copy of it. */
 export const poolSize = (bytes: number, cores = 4): number => Math.max(1, Math.min(bytes > 150e6 ? 1 : 2, cores - 1));
@@ -29,7 +52,10 @@ export class Raster {
   /** Workers drawing now or about to: the engine runs this many drawings at once. */
   get size(): number { return this.units.length; }
 
-  private constructor(first: Unit) {
+  private readonly drawMs: number;
+
+  private constructor(first: Unit, drawMs: number) {
+    this.drawMs = drawMs;
     this.add(first);
   }
 
@@ -51,26 +77,34 @@ export class Raster {
   }
 
   /** Start the workers on a file. Null when PDFium cannot open it (protected, damaged) or workers cannot start: the caller draws with PDF.js. */
-  static async open(src: PdfSource): Promise<Raster | null> {
+  static async open(src: PdfSource, opts: RasterOptions = {}): Promise<Raster | null> {
     try {
       // a Blob goes to the workers as it is: no copy of the file is made in this window
       const blob = src instanceof Blob ? src : new Blob([src as BlobPart]);
-      const n = poolSize(blob.size, navigator.hardwareConcurrency || 4);
-      const start = () => new Promise<Unit | null>((resolve) => {
-        const worker = new Worker(new URL('./pdfium.worker.ts', import.meta.url), { type: 'module', name: 'pdf-pdfium' });
-        worker.onmessage = (e: MessageEvent<RasterReply>) => { if (e.data.t === 'opened') resolve({ worker, busy: false, pages: [] }); else { worker.terminate(); resolve(null); } };
-        worker.onerror = () => { worker.terminate(); resolve(null); };
-        const late = setTimeout(() => { worker.terminate(); resolve(null); }, START_MS);
-        const told = worker.onmessage;
-        worker.onmessage = (e) => { clearTimeout(late); told?.call(worker, e); };
+      const n = poolSize(blob.size, opts.cores ?? (navigator.hardwareConcurrency || 4));
+      const spawn = opts.spawn ?? (() => new Worker(new URL('./pdfium.worker.ts', import.meta.url), { type: 'module', name: 'pdf-pdfium' }));
+      /** A worker with the file open; 'late' when it did not say so in time; null when PDFium cannot read the file or the worker broke. */
+      const start = () => new Promise<Unit | 'late' | null>((resolve) => {
+        const worker = spawn();
+        const late = setTimeout(() => { worker.terminate(); resolve('late'); }, opts.startMs ?? START_MS);
+        worker.onmessage = (e: MessageEvent<RasterReply>) => { clearTimeout(late); if (e.data.t === 'opened') resolve({ worker, busy: false, pages: [] }); else { worker.terminate(); resolve(null); } };
+        worker.onerror = () => { clearTimeout(late); worker.terminate(); resolve(null); };
         worker.postMessage({ t: 'open', data: blob } satisfies RasterRequest);
       });
       // the first worker says whether PDFium can read the file at all; the rest start behind it
+      const pool = (first: Unit): Raster => {
+        const raster = new Raster(first, opts.drawMs ?? DRAW_MS);
+        for (let k = 1; k < n; k++) void start().then((u) => { if (!u || u === 'late') return; if (raster.dead) { u.worker.terminate(); return; } raster.add(u); });
+        return raster;
+      };
       const first = await start();
-      if (!first) return null;
-      const raster = new Raster(first);
-      for (let k = 1; k < n; k++) void start().then((u) => { if (!u) return; if (raster.dead) { u.worker.terminate(); return; } raster.add(u); });
-      return raster;
+      if (first === 'late') {
+        // a PC too busy to start a worker in time is not a file PDFium cannot read: once more, later, and PDF.js draws meanwhile
+        const { late, wanted = () => true } = opts;
+        if (late) setTimeout(() => { if (wanted()) void start().then((u) => { if (!u || u === 'late') return; if (wanted()) late(pool(u)); else u.worker.terminate(); }); }, opts.retryMs ?? RETRY_MS);
+        return null;
+      }
+      return first ? pool(first) : null;
     } catch { return null; }
   }
 
@@ -106,7 +140,7 @@ export class Raster {
       const id = ++this.seq;
       this.pending.set(id, w);
       // a worker that hangs says nothing: its drawing is refused, and the pool closed (PDF.js draws from then on)
-      w.late = setTimeout(() => { if (this.pending.get(id) !== w) return; this.pending.delete(id); if (!w.cancelled) w.reject(new Error('PDFium did not finish the drawing')); this.destroy(); }, DRAW_MS);
+      w.late = setTimeout(() => { if (this.pending.get(id) !== w) return; this.pending.delete(id); if (!w.cancelled) w.reject(new Error('PDFium did not finish the drawing')); this.destroy(); }, this.drawMs);
       const { prio: _prio, ...job } = w.job;
       unit.worker.postMessage({ t: 'draw', id, ...job } satisfies RasterRequest);
     }
@@ -120,7 +154,7 @@ export class Raster {
     this.dead = true;
     for (const w of this.waiting.splice(0)) w.reject(new Error('closed'));
     // drawings a worker had in hand are never coming back
-    for (const w of this.pending.values()) if (!w.cancelled) w.reject(new Error('closed'));
+    for (const w of this.pending.values()) { clearTimeout(w.late); if (!w.cancelled) w.reject(new Error('closed')); }
     this.pending.clear();
     for (const u of this.units) u.worker.terminate();
   }
