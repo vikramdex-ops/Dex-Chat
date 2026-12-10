@@ -64,7 +64,7 @@ export function InviteGuestDialog({ c, me, staff = [], onClose }: { c?: Conversa
   if (!allowed) {
     return (
       <Dialog title={title} onClose={onClose} narrow>
-        <p style={{ margin: 0 }}>Your office has not turned on guest invites outside the Control room yet.</p>
+        <p style={{ margin: 0 }}>Your office has turned off guest invites outside the Control room.</p>
         <p className="faint" style={{ margin: 0, fontSize: 12.5 }}>An administrator can invite the guest for you (Control room ▸ Guests), or let the owners and admins of groups invite guests themselves: Control room ▸ Policies ▸ Guests ▸ “Space admins may invite guests to their Space”.</p>
         <div className="dialog-actions"><button className="btn primary" onClick={onClose}>Close</button></div>
       </Dialog>
@@ -77,7 +77,8 @@ export function InviteGuestDialog({ c, me, staff = [], onClose }: { c?: Conversa
     const text = clientInvitation({ guestName, inviter: me.displayName, office, space: c ? c.name ?? 'project' : null, people: names, code: made.code, codeExpiresAt: made.expiresAt, days: made.accessDays, outside: made.outside });
     const mail = `mailto:${encodeURIComponent(made.email ?? '')}?subject=${encodeURIComponent(`Your invitation to ${office} on Dexterity Connect`)}&body=${encodeURIComponent(text)}`;
     return (
-      <Dialog title={`Invite for ${guestName}`} onClose={onClose} narrow>
+      <Dialog title={`Invite for ${guestName}`} onClose={onClose}>
+        <div className="dialog-cols guest-made">
         <div className="guest-code">
           <div className="label">Invite code · shown once</div>
           <div className="code big selectable">{made.code}</div>
@@ -97,9 +98,13 @@ export function InviteGuestDialog({ c, me, staff = [], onClose }: { c?: Conversa
           {!made.outside && <p className="faint" style={{ fontSize: 12.5, margin: 0 }}>This code works on the office network, in the app (“Join as a guest or client” on the welcome screen). For a guest on their own network, an administrator turns on access from outside the office (Control room ▸ Outside the office).</p>}
           {made.outside && !made.outside.link && <p className="faint" style={{ fontSize: 12.5, margin: 0 }}>There is no browser link yet: the web app is served by your office’s meeting site, which is not set up (Control room ▸ Outside the office). The guest installs the app and pastes the long code.</p>}
         </div>
+        <div>
+        <div className="label">The invitation, ready to send</div>
         <pre className="guest-invitation selectable">{text}</pre>
         <p className="faint" style={{ fontSize: 12, margin: 0 }}>Dexterity Connect does not send email itself. “Write an email” opens your own mail app with this invitation written{made.email ? ` to ${made.email}` : ''}; or copy it into any message.</p>
-        <div className="dialog-actions">
+        </div>
+        </div>
+        <div className="dialog-actions" style={{ justifyContent: 'flex-end', flexWrap: 'wrap' }}>
           <button className="btn ghost" onClick={() => copy(made.code, 'Code copied')}><Icon name="copy" size={15} />Copy code</button>
           {made.outside?.link && <button className="btn ghost" onClick={() => copy(made.outside!.link!, 'Link copied')}><Icon name="globe" size={15} />Copy link</button>}
           <a className="btn ghost" href={mail}><Icon name="mail" size={15} />Write an email</a>
@@ -110,7 +115,9 @@ export function InviteGuestDialog({ c, me, staff = [], onClose }: { c?: Conversa
   }
   const shown = people.filter((u) => !q || u.displayName.toLowerCase().includes(q.toLowerCase()));
   return (
-    <Dialog title={title} onClose={onClose} narrow>
+    <Dialog title={title} onClose={onClose}>
+      <div className="dialog-cols guest-form">
+      <div>
       <p className="faint" style={{ margin: 0, fontSize: 12.5 }}>{c
         ? 'A client or consultant joins this group only: they see its messages and its people, and nothing else in the office. You get a code and an invitation to send them yourself.'
         : 'A client or consultant gets a Direct conversation with each person you choose, and sees nobody else in the office. You get a code and an invitation to send them yourself.'}</p>
@@ -129,21 +136,25 @@ export function InviteGuestDialog({ c, me, staff = [], onClose }: { c?: Conversa
           </div>
         </>
       )}
-      <Segmented<GuestKind> label="Badge" value={kind} onChange={setKind} options={[{ value: 'client', label: 'Client' }, { value: 'guest', label: 'Guest (consultant, vendor)' }]} />
       <label className="label" htmlFor="guest-name">Their name</label>
       <input id="guest-name" className="input" autoFocus maxLength={GUEST_NAME_LIMIT} value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Ana Pereira" />
       <label className="label" htmlFor="guest-company">Company</label>
       <input id="guest-company" className="input" maxLength={GUEST_NAME_LIMIT} value={company} onChange={(e) => setCompany(e.target.value)} placeholder="Optional" />
+      </div>
+      <div>
+      <Segmented<GuestKind> label="Badge" value={kind} onChange={setKind} options={[{ value: 'client', label: 'Client' }, { value: 'guest', label: 'Guest (consultant, vendor)' }]} />
       <label className="label" htmlFor="guest-email">Email</label>
       <input id="guest-email" className="input" type="email" maxLength={254} value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Optional: to address the invitation in your mail app" aria-invalid={!emailOk} />
       <Segmented<number> label="Access for" value={days} onChange={setDays} options={SPACE_GUEST_DAYS.map((d) => ({ value: d, label: `${d} days` }))} />
       <label className="label" htmlFor="guest-note">Note for administrators</label>
       <input id="guest-note" className="input" maxLength={120} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Optional, e.g. piping lead for the client" />
-      <div className="dialog-actions">
+      {!c && <GuestRosterList load={() => window.dex.request('guests.mine')} users={new Map([...staff, me].map((u) => [u.id, u] as const))} meId={me.id} heading="Your one-to-one guests" />}
+      </div>
+      </div>
+      <div className="dialog-actions" style={{ justifyContent: 'flex-end' }}>
         <button className="btn ghost" onClick={onClose}>Cancel</button>
         <button className="btn primary" disabled={busy || !name.trim() || !emailOk || (!c && !withIds.length)} onClick={create}><Icon name="plus" size={15} />Create invite</button>
       </div>
-      {!c && <GuestRosterList load={() => window.dex.request('guests.mine')} users={new Map([...staff, me].map((u) => [u.id, u] as const))} meId={me.id} heading="Your one-to-one guests" />}
     </Dialog>
   );
 }

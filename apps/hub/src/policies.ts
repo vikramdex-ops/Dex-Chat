@@ -72,7 +72,7 @@ export class Policies {
       assistElevated: this.meta('policy_assist_elevated') === '1',
       assistPrivacy: this.meta('policy_assist_privacy') === '1',
       personalDevices: this.meta('policy_personal_devices') !== '0',
-      spaceGuestInvites: this.meta('policy_space_guest_invites') === '1',
+      spaceGuestInvites: this.meta('policy_space_guest_invites') !== '0',
       memberEmoji: this.meta('policy_member_emoji') !== '0',
       dlp: this.json('policy_dlp', []),
       blockedFileTypes: this.json('policy_blocked_types', []),

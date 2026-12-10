@@ -2114,6 +2114,8 @@ function Notice({ m, users, meId }: { m: Message; users: Map<string, PublicUser>
         : s.kind === 'promoted' ? `${actor} made ${list(s.users)} ${one ? 'an admin' : 'admins'}`
           : s.kind === 'demoted' ? (itIsMe ? `${actor} made you a member again: you are no longer an admin` : `${actor} made ${list(s.users)} ${one ? 'a member' : 'members'} again: no longer ${one ? 'an admin' : 'admins'}`)
             : s.kind === 'owner' ? `${list(s.users)} ${itIsMe ? 'are' : 'is'} now the owner of this group`
+              : s.kind === 'deleted' ? `${actor} deleted this group: it was hidden for everyone, and nothing was erased`
+              : s.kind === 'undeleted' ? `${actor} restored this group after it was deleted`
               : s.kind === 'archived' ? `${actor} archived this group: it is read-only`
                 : s.kind === 'restored' ? `${actor} restored this group`
                   : s.kind === 'opened' ? `${actor} opened this group: anyone in the office can join`

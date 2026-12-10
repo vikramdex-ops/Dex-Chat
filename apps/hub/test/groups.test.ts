@@ -202,7 +202,8 @@ test('a one-to-one invite: the guest gets Direct conversations with the chosen p
   const { owner, priya, ravi } = o;
   const ask = { userIds: [me(priya)], name: 'Carl Consultant', days: 7 };
 
-  // off by default for people who are not administrators
+  // on unless the office turned it off; then people who are not administrators are told to ask
+  await owner.request('admin.policy.set', { spaceGuestInvites: false });
   await assert.rejects(priya.request('guests.inviteDirect', ask), /Ask an administrator/);
   await owner.request('admin.policy.set', { spaceGuestInvites: true });
   // you invite a guest to talk to you (and colleagues you add), not to someone else alone

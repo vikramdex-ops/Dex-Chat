@@ -1,16 +1,15 @@
 // The three kinds of Space, told apart in one place: a group (people working together), a project
-// group (a job number in its name or topic) and a meeting's chat (a private Space the hub makes for a
+// group (one with a project number) and a meeting's chat (a private Space the hub makes for a
 // call, a Calendar meeting's thread or a webinar's backstage). The hub writes no kind on a Space, so
 // meeting chats are known by the name and topic it gives them (apps/hub/src/meetings.ts, meet-threads.ts).
+import { JOB_RE as JOB } from '@dex/core';
 import type { Conversation } from '@dex/core';
 
 export type SpaceKind = 'group' | 'project' | 'meeting';
 export type MeetingSort = 'thread' | 'call' | 'backstage';
 
-type Conv = Pick<Conversation, 'kind' | 'name' | 'topic' | 'private' | 'everyone'>;
+type Conv = Pick<Conversation, 'kind' | 'name' | 'topic' | 'private' | 'everyone'> & Pick<Partial<Conversation>, 'project'>;
 
-/** A job number such as P-12, P-12513 or J4410 (the Projects lens has always used this). */
-const JOB = /\b[A-Z]{1,3}-?\d{2,6}\b/;
 const ID = String.raw`\d{3}-\d{3}-\d{3}`;
 
 // the topics the hub writes
@@ -42,30 +41,20 @@ function meeting(c: Conv): MeetingSort | null {
   return null;
 }
 
-/** The job number a Space carries (a meeting chat: in its name only, as its topic is the hub's). */
+/**
+ * A Space's project number: the field the hub keeps for it. A hub from before the field sends none, and
+ * the number is read from the Space's text as it always was (a meeting chat: its name only, as its topic is the hub's).
+ */
 export function jobCode(c: Conv): string | null {
   if (c.kind !== 'space' || c.everyone) return null;
+  if (c.project !== undefined) return c.project;
   const text = meeting(c) ? c.name ?? '' : `${c.name ?? ''} ${c.topic ?? ''}`;
   return text.match(JOB)?.[0] ?? null;
 }
 
-/** The job number in what someone is typing for a new Space (its name and topic). */
+/** The job number in what someone is typing as a new Space's name (what the project number field offers). */
 export function jobCodeIn(name: string, topic = ''): string | null {
   return `${name} ${topic}`.match(JOB)?.[0] ?? null;
-}
-
-/** A job number by itself, as someone types it in Group details. */
-export const JOB_ONLY = /^[A-Z]{1,3}-?\d{2,6}$/;
-
-/**
- * A Space's topic with its project number set, changed or taken out. The number lives in the name
- * or the topic (the hub keeps no kind on a Space), so Group details writes it at the front of the
- * topic. Null when the number is in the name: renaming is how that one changes.
- */
-export function topicWithJob(name: string, topic: string | null, code: string | null): string | null {
-  if (name.match(JOB)) return null;
-  const rest = (topic ?? '').replace(JOB, '').replace(/^[\s·:,-]+/, '').replace(/\s{2,}/g, ' ').trim();
-  return (code ? (rest ? `${code} · ${rest}` : code) : rest).slice(0, 240);
 }
 
 /** A Space's kind; null for a Direct conversation. The Office Space is always a group. */

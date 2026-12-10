@@ -156,7 +156,7 @@ export class Guests {
     if (c.archived) throw new GuestError('This Space is archived. Restore it before inviting anyone.');
     const admin = me.role === 'owner' || me.role === 'admin';
     if (!admin && !(allowed && this.messaging.moderates(convId, me))) {
-      throw new GuestError(allowed ? 'Only the person who created this Space, its moderators or an administrator can invite guests to it.' : 'Ask an administrator to invite guests: the office has not turned on guest invites from Spaces.');
+      throw new GuestError(allowed ? 'Only the person who created this Space, its moderators or an administrator can invite guests to it.' : 'Ask an administrator to invite guests: the office has turned off guest invites from Spaces.');
     }
     return this.make(me, d, { spaceIds: [convId], space: convId, directWith: null });
   }
@@ -195,7 +195,7 @@ export class Guests {
   inviteDirect(me: PublicUser, d: Record<string, unknown>, allowed: boolean): Ops['guests.inviteDirect']['res'] {
     if (me.role === 'guest' || me.role === 'bot') throw new GuestError('Only people in the office can invite guests.');
     const admin = me.role === 'owner' || me.role === 'admin';
-    if (!admin && !allowed) throw new GuestError('Ask an administrator to invite guests: the office has not turned on guest invites from Spaces.');
+    if (!admin && !allowed) throw new GuestError('Ask an administrator to invite guests: the office has turned off guest invites from Spaces.');
     if (!Array.isArray(d.userIds)) throw new GuestError('Choose who the guest will talk to.');
     const staff = new Map(this.store.activeUsers().filter((u) => u.role !== 'guest' && u.role !== 'bot').map((u) => [u.id, u] as const));
     const ids = [...new Set(d.userIds.filter((x): x is string => typeof x === 'string'))];

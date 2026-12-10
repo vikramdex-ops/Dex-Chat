@@ -55,6 +55,8 @@ const AUDIT_TEXT: Record<string, string> = {
   'guest.ended': "ended a guest's access",
   'guest.expired': 'guest access expired',
   'compliance.policy': 'changed message retention',
+  'conv.delete': 'deleted a group (hidden, nothing erased)',
+  'conv.restore': 'restored a deleted group',
   'compliance.hold': 'placed a legal hold',
   'compliance.release': 'released a legal hold',
   'compliance.export': 'exported messages',

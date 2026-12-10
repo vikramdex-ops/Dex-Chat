@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { CompliancePolicy, GuestInvite, LegalHold, Ops, PublicUser } from '@dex/core';
 import { Avatar, Icon, Segmented, relativeTime, useToast } from '../ui.tsx';
 import { useChat } from '../chat/store.ts';
+import { DeletedGroupsDialog } from '../chat/DeletedGroups.tsx';
 
 const day = (t: number) => new Date(t).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
 
@@ -128,6 +129,7 @@ export function ComplianceAdmin({ users }: { users: PublicUser[] }) {
   const toast = useToast();
   const [policy, setPolicy] = useState<CompliancePolicy | null>(null);
   const [holds, setHolds] = useState<LegalHold[]>([]);
+  const [deleted, setDeleted] = useState(false);
   const [convs, setConvs] = useState<Ops['admin.compliance.conversations']['res']>([]);
   const [holdKind, setHoldKind] = useState<'user' | 'conv'>('user');
   const [holdTarget, setHoldTarget] = useState('');
@@ -164,6 +166,12 @@ export function ComplianceAdmin({ users }: { users: PublicUser[] }) {
   if (!policy) return <div className="tl-more"><span className="spinner" /></div>;
   return (
     <div className="org-admin">
+      <section className="card">
+        <div className="eyebrow">Deleted groups</div>
+        <p className="muted">A group its owner or an administrator deleted is hidden for everyone, and nothing in it is erased: retention and legal holds apply to it as before. Open one to read it, or restore it as it was.</p>
+        <div className="row-actions"><button className="btn" onClick={() => setDeleted(true)}>Deleted groups…</button></div>
+        {deleted && <DeletedGroupsDialog users={new Map(users.map((u) => [u.id, u]))} isAdmin onClose={() => setDeleted(false)} />}
+      </section>
       <section className="card">
         <div className="eyebrow">How long messages are kept</div>
         <div className="form-row">

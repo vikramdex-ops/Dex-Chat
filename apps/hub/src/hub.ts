@@ -312,6 +312,7 @@ export class Hub {
       log: (level, msg, extra) => this.log(level, msg, extra),
     });
     this.messaging = new Messaging(this.store.db, (userIds, name, data) => this.deliver(userIds, name, data), () => this.store.activeUsers(), this.files);
+    this.messaging.audit = (actor, action, target, detail) => this.store.audit(actor, action, target, detail);
     this.work = new Work(this.store.db, () => this.store.activeUsers(), (uid) => {
       // a connected device counts as seen now
       if ([...this.conns].some((c) => c.ready && c.userId === uid)) return Date.now();

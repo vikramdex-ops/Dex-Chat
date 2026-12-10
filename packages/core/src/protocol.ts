@@ -396,6 +396,19 @@ export interface Conversation {
   moderators: string[];
   /** Who adds people to a Space: any member, or its owner and admins only (missing on older hubs: any member). */
   addPolicy?: 'everyone' | 'moderators';
+  /** A Space's project number (P-12513); null for a plain group. Missing on older hubs, where apps read it out of the name and topic. */
+  project?: string | null;
+}
+
+/** A Space its owner or an administrator deleted: hidden from everyone's lists, nothing erased; it can be opened read-only and restored. */
+export interface DeletedGroup {
+  id: string; name: string | null; topic: string | null; project: string | null; private: boolean;
+  createdBy: string; createdAt: number; deletedBy: string | null; deletedAt: number;
+  /** Who was in it when it was deleted. */
+  members: string[];
+  messages: number;
+  /** The viewer may restore it. */
+  canRestore: boolean;
 }
 
 export interface FileInfo {
@@ -440,7 +453,7 @@ export interface Message {
   /** A side-track reply also shown in the conversation: the message it answers. */
   inReplyTo?: { messageId: string; authorId: string } | null;
   /** A notice rather than something someone wrote: people joining, leaving, a rename. */
-  system?: { kind: 'joined' | 'left' | 'added' | 'removed' | 'renamed' | 'away' | 'promoted' | 'demoted' | 'owner' | 'archived' | 'restored' | 'opened' | 'closed' | 'described'; users: string[]; name?: string; until?: number } | null;
+  system?: { kind: 'joined' | 'left' | 'added' | 'removed' | 'renamed' | 'away' | 'promoted' | 'demoted' | 'owner' | 'archived' | 'restored' | 'opened' | 'closed' | 'described' | 'deleted' | 'undeleted'; users: string[]; name?: string; until?: number } | null;
   poll: PollView | null;
   form: FormView | null;
   /** An integration's interactive card (a step of a flow, Pick up where you left off…). */
@@ -1048,7 +1061,7 @@ export interface Ops extends FlowOps, BotOps, MessageKindOps, NibOps {
   'conv.list': { req: void; res: Conversation[] };
   'conv.browse': { req: void; res: Conversation[] };
   'conv.create': {
-    req: { kind: 'space'; name: string; topic?: string; private?: boolean; members?: string[] } | { kind: 'direct'; members: string[] };
+    req: { kind: 'space'; name: string; topic?: string; private?: boolean; members?: string[]; /** project number, e.g. P-12513 */ project?: string | null } | { kind: 'direct'; members: string[] };
     res: Conversation;
   };
   /** Start a new Space from a message: it and its side-track replies are copied in (with credit). */
@@ -1064,7 +1077,17 @@ export interface Ops extends FlowOps, BotOps, MessageKindOps, NibOps {
   /** A Space's moderator takes someone out of it. */
   'conv.removeMember': { req: { convId: string; userId: string }; res: Conversation };
   'conv.addMembers': { req: { convId: string; userIds: string[] }; res: Conversation };
-  'conv.update': { req: { convId: string; name?: string; topic?: string | null; /** closed (people are added) or open (anyone in the office can join) */ private?: boolean }; res: Conversation };
+  'conv.update': { req: { convId: string; name?: string; topic?: string | null; /** closed (people are added) or open (anyone in the office can join) */ private?: boolean; /** project number (P-12513); null or '' for none */ project?: string | null }; res: Conversation };
+  /** Delete a Space: it is hidden for everyone and takes nothing new; nothing is erased. Its owner, or an administrator. */
+  'conv.delete': { req: { convId: string }; res: { ok: true } };
+  /** Bring a deleted Space back as it was, people included. Its owner, or an administrator. */
+  'conv.restore': { req: { convId: string }; res: Conversation };
+  /** Deleted Spaces the viewer may open: the ones they were in (people from the office only), all of them for an administrator. */
+  'conv.deleted.list': { req: void; res: DeletedGroup[] };
+  /** A deleted Space's messages, read-only (as msg.list). */
+  'conv.deleted.messages': { req: { convId: string; before?: string; limit?: number; parentId?: string }; res: { messages: Message[]; hasMore: boolean } };
+  /** A deleted Space's files, read-only (as file.list). */
+  'conv.deleted.files': { req: { convId: string }; res: Array<FileInfo & { messageId: string; authorId: string }> };
   /** Hand a Space to another member: its owner, or an administrator. The owner before stays on as an admin. */
   'conv.transfer': { req: { convId: string; userId: string }; res: Conversation };
   'conv.read': { req: { convId: string; messageId: string }; res: Conversation };

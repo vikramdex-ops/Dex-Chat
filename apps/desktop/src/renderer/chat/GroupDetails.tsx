@@ -4,9 +4,10 @@
 // leaving and archiving. The hub checks every one of these again (apps/hub/src/messaging.ts, guests.ts):
 // what is hidden here is refused there.
 import { useEffect, useState } from 'react';
+import { JOB_ONLY } from '@dex/core';
 import type { Conversation, PublicUser } from '@dex/core';
 import { Avatar, Dialog, Icon, Segmented, confirmAction, presenceFor, useToast } from '../ui.tsx';
-import { JOB_ONLY, jobCode, jobCodeIn, kindLabel, spaceKind, topicWithJob } from './spaceKind.ts';
+import { jobCode, kindLabel, spaceKind } from './spaceKind.ts';
 import { GuestBadge, GuestRosterList, InviteGuestDialog, offersGuestInvite } from './SpaceGuests.tsx';
 import { PeoplePicker } from './Pane.tsx';
 
@@ -47,29 +48,32 @@ export function GroupDetailsDialog({ c, users, meId, isAdmin, online, invite = f
 
   // ---- details
   const code = jobCode(c);
-  const codeInName = !!(c.name ?? '').match(/\b[A-Z]{1,3}-?\d{2,6}\b/);
+  // a hub from before the project number was a field cannot keep one
+  const hasField = c.project !== undefined;
   const [name, setName] = useState(c.name ?? '');
   const [topic, setTopic] = useState(c.topic ?? '');
   const [job, setJob] = useState(code ?? '');
   const [priv, setPriv] = useState(c.private);
   // someone else's change while this is open shows, unless I am in the middle of typing over it
-  useEffect(() => { setName(c.name ?? ''); setTopic(c.topic ?? ''); setJob(jobCode(c) ?? ''); setPriv(c.private); }, [c.name, c.topic, c.private]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setName(c.name ?? ''); setTopic(c.topic ?? ''); setJob(jobCode(c) ?? ''); setPriv(c.private); }, [c.name, c.topic, c.private, c.project]); // eslint-disable-line react-hooks/exhaustive-deps
   const jobText = job.trim().toUpperCase();
   const jobOk = !jobText || JOB_ONLY.test(jobText);
-  // the project number is kept at the front of the description (or is part of the name)
-  const typed = topic.trim();
-  const nextTopic = codeInName || hubNamed || !jobOk || (jobText === (code ?? '') && (jobCodeIn(name, typed) ?? '') === jobText) ? typed : topicWithJob(name, typed, jobText || null) ?? typed;
-  const dirty = name.trim() !== (c.name ?? '') || nextTopic !== (c.topic ?? '') || priv !== c.private;
+  const nextTopic = topic.trim();
+  const jobChanged = hasField && jobOk && jobText !== (code ?? '');
+  const dirty = name.trim() !== (c.name ?? '') || nextTopic !== (c.topic ?? '') || priv !== c.private || jobChanged;
   const save = () => void act(window.dex.request('conv.update', {
     convId: c.id,
     ...(name.trim() !== (c.name ?? '') ? { name: name.trim() } : {}),
     ...(nextTopic !== (c.topic ?? '') ? { topic: nextTopic || null } : {}),
     ...(priv !== c.private ? { private: priv } : {}),
+    // always sent to a hub that has the field, so a rename never guesses a number from the new name
+    ...(hasField && jobOk ? { project: jobText || null } : {}),
   }), 'Saved');
 
   // ---- people
   const [adding, setAdding] = useState(false);
   const [inviting, setInviting] = useState(invite);
+  const [deleting, setDeleting] = useState(false);
   const members = (c.members.map((id) => users.get(id)).filter(Boolean) as PublicUser[])
     .sort((a, b) => ROLE_ORDER.indexOf(groupRole(c, a)) - ROLE_ORDER.indexOf(groupRole(c, b)) || a.displayName.localeCompare(b.displayName));
   const candidates = [...users.values()].filter((u) => !c.members.includes(u.id) && u.role !== 'bot');
@@ -79,7 +83,7 @@ export function GroupDetailsDialog({ c, users, meId, isAdmin, online, invite = f
 
   return (
     <Dialog title={`${kindLabel(c) ?? 'Group'} details`} onClose={onClose}>
-      <div className="group-details">
+      <div className="dialog-cols group-details">
         <p className="faint group-facts" aria-label="About this group">
           <span>{kindLabel(c)}</span>
           {code && <span className="code" translate="no">{code}</span>}
@@ -88,6 +92,7 @@ export function GroupDetailsDialog({ c, users, meId, isAdmin, online, invite = f
           {c.archived && <span>Archived</span>}
         </p>
 
+        <div>
         {/* ------------------------------------------------ details */}
         <section aria-label="Details">
           <div className="label">Details</div>
@@ -97,12 +102,10 @@ export function GroupDetailsDialog({ c, users, meId, isAdmin, online, invite = f
               <input id="gd-name" className="input" maxLength={60} value={name} onChange={(e) => setName(e.target.value)} />
               <label className="label" htmlFor="gd-topic">Description</label>
               <textarea id="gd-topic" className="input" rows={2} maxLength={240} value={topic} onChange={(e) => setTopic(e.target.value)} placeholder="What this group is for" />
-              <label className="label" htmlFor="gd-job">Project number</label>
-              <input id="gd-job" className="input mono" maxLength={10} value={job} disabled={codeInName} onChange={(e) => setJob(e.target.value)} placeholder="e.g. P-12513" aria-invalid={!jobOk} />
-              <span className="faint" style={{ fontSize: 12 }}>{codeInName
-                ? 'The number is part of the name: rename the group to change it.'
-                : !jobOk ? 'A project number is one to three letters and two to six digits, such as P-12513 or J4410.'
-                  : 'With a project number this is a project group. It is kept at the front of the description. Leave it empty for a plain group.'}</span>
+              {hasField && <label className="label" htmlFor="gd-job">Project number</label>}
+              {hasField && <input id="gd-job" className="input mono" maxLength={10} value={job} onChange={(e) => setJob(e.target.value)} placeholder="e.g. P-12513" aria-invalid={!jobOk} />}
+              {hasField && <span className="faint" style={{ fontSize: 12 }}>{!jobOk ? 'A project number is one to three letters and two to six digits, such as P-12513 or J4410.'
+                : 'With a project number this is a project group, listed under Projects. Leave it empty for a plain group.'}</span>}
               {!c.everyone && (
                 <>
                   <Segmented<'open' | 'closed'> label="Who can join" value={priv ? 'closed' : 'open'} onChange={(v) => { if (owner) setPriv(v === 'closed'); }}
@@ -123,6 +126,22 @@ export function GroupDetailsDialog({ c, users, meId, isAdmin, online, invite = f
           )}
         </section>
 
+        {/* ------------------------------------------------ leave, archive */}
+        {c.kind === 'space' && !c.everyone && (
+          <section aria-label="Leave, archive or delete" className="row-actions group-end">
+            <button className="btn ghost danger" onClick={() => void confirmAction({ title: `Leave ${c.name}?`, body: c.createdBy === meId ? 'The group passes to its longest-standing admin, or member.' : undefined, confirm: 'Leave', danger: true })
+              .then((ok) => { if (ok) void act(window.dex.request('conv.leave', { convId: c.id }), `You left the ${what}`).then((done) => { if (done) onClose(); }); })}>Leave this {what}</button>
+            {owner && (c.archived
+              ? <button className="btn" onClick={() => void act(window.dex.request('conv.archive', { convId: c.id, archived: false }), 'Restored')}><Icon name="archive" size={15} />Restore this {what}</button>
+              : <button className="btn" onClick={() => void confirmAction({ title: `Archive ${c.name}?`, body: 'It becomes read-only for everyone until its owner restores it. Nothing is deleted.', confirm: `Archive this ${what}` }).then((ok) => { if (ok) void act(window.dex.request('conv.archive', { convId: c.id, archived: true }), 'Archived'); })}><Icon name="archive" size={15} />Archive this {what}</button>)}
+            {owner && !hubNamed && c.project !== undefined && (
+              <button className="btn ghost danger" onClick={() => setDeleting(true)}>Delete this {what}</button>
+            )}
+            {owner && <span className="faint group-end-note">Archive: stays in the list, read-only. Delete: hidden for everyone, nothing erased, can be restored.</span>}
+          </section>
+        )}
+        </div>
+        <div>
         {/* ------------------------------------------------ people */}
         <section aria-label="People">
           <div className="label">People · {members.length}</div>
@@ -194,18 +213,36 @@ export function GroupDetailsDialog({ c, users, meId, isAdmin, online, invite = f
           </section>
         )}
 
-        {/* ------------------------------------------------ leave, archive */}
-        {c.kind === 'space' && !c.everyone && (
-          <section aria-label="Leave or archive" className="row-actions group-end">
-            <button className="btn ghost danger" onClick={() => void confirmAction({ title: `Leave ${c.name}?`, body: c.createdBy === meId ? 'The group passes to its longest-standing admin, or member.' : undefined, confirm: 'Leave', danger: true })
-              .then((ok) => { if (ok) void act(window.dex.request('conv.leave', { convId: c.id }), `You left the ${what}`).then((done) => { if (done) onClose(); }); })}>Leave this {what}</button>
-            {owner && (c.archived
-              ? <button className="btn" onClick={() => void act(window.dex.request('conv.archive', { convId: c.id, archived: false }), 'Restored')}><Icon name="archive" size={15} />Restore this {what}</button>
-              : <button className="btn" onClick={() => void confirmAction({ title: `Archive ${c.name}?`, body: 'It becomes read-only for everyone until its owner restores it. Nothing is deleted.', confirm: `Archive this ${what}` }).then((ok) => { if (ok) void act(window.dex.request('conv.archive', { convId: c.id, archived: true }), 'Archived'); })}><Icon name="archive" size={15} />Archive this {what}</button>)}
-          </section>
-        )}
+        </div>
       </div>
       {inviting && me && <InviteGuestDialog c={c} me={me} onClose={() => setInviting(false)} />}
+      {deleting && (
+        <Dialog title={`Delete ${c.name}?`} onClose={() => setDeleting(false)}>
+          <div className="dialog-cols group-delete">
+            <section aria-label="What happens">
+              <div className="label">It is hidden for everyone</div>
+              <ul>
+                <li>It leaves every list, search, mention and notification.</li>
+                <li>Nobody can post in it, join it or be invited to it.</li>
+                <li>Guests and clients lose it.</li>
+              </ul>
+            </section>
+            <section aria-label="What is kept">
+              <div className="label">Nothing is erased</div>
+              <ul>
+                <li>Every message, file and pin is kept, with the list of who was in it.</li>
+                <li>People from the office who are in it can open it to read under Deleted groups.</li>
+                <li>Its owner or an administrator can restore it, as it was.</li>
+              </ul>
+            </section>
+          </div>
+          <p className="faint" style={{ margin: 0, fontSize: 12.5 }}>To keep it in everyone’s list as read-only, archive it instead.</p>
+          <div className="dialog-actions" style={{ justifyContent: 'flex-end' }}>
+            <button className="btn ghost" onClick={() => setDeleting(false)}>Keep it</button>
+            <button className="btn danger" onClick={() => void act(window.dex.request('conv.delete', { convId: c.id }), `${c.name} is deleted: it is under Deleted groups`).then((done) => { setDeleting(false); if (done) onClose(); })}>Delete this {what}</button>
+          </div>
+        </Dialog>
+      )}
     </Dialog>
   );
 }

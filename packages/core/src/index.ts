@@ -23,6 +23,7 @@ export * from './zoho.ts';
 export * from './sheets.ts';
 export * from './share.ts';
 export * from './spaceguests.ts';
+export * from './project.ts';
 export * from './cfsetup.ts';
 export * from './hubupdate.ts';
 export * from './transcript.ts';

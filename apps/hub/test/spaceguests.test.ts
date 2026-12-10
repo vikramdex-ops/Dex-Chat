@@ -11,7 +11,9 @@ test('a Space invites a guest: only when the office allows it, only its creator,
   await priya.request('conv.create', { kind: 'space', name: 'P-12 internal', members: [me(ravi)] });
   const ask = { convId: p12.id, name: 'Ana Client', company: 'ClientCo', days: 30 };
 
-  // the policy is off by default: the Space's creator is told to ask an administrator
+  // the policy is on unless the office turned it off; off, the Space's creator is told to ask an administrator
+  assert.equal((await owner.request('policy.get')).spaceGuestInvites, true);
+  await owner.request('admin.policy.set', { spaceGuestInvites: false });
   assert.equal((await owner.request('policy.get')).spaceGuestInvites, false);
   await assert.rejects(priya.request('guests.inviteToSpace', ask), /Ask an administrator/);
 

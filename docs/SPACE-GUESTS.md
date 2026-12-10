@@ -8,10 +8,11 @@ Code: `packages/core/src/spaceguests.ts` (the choices and the invitation text), 
 `apps/desktop/src/renderer/chat/SpaceGuests.tsx` (the dialog and the guest's welcome). Tests:
 `apps/hub/test/spaceguests.test.ts`, `packages/core/test/spaceguests.test.ts`.
 
-## Turning it on
+## The setting
 
 The setting is **Control room ▸ Policies ▸ Guests ▸ Space admins may invite guests to their Space**.
-It is off until an administrator turns it on.
+It is on unless an administrator turned it off (the default changed on 10 December 2026; an office
+that had turned it off stays off). One-to-one guest invites follow the same setting.
 
 - **Off:** only administrators invite guests, from a Space or from Control room ▸ Guests, as before.
 - **On:** a Space's creator and its moderators can invite guests to that Space. Members who do not

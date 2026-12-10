@@ -1,12 +1,12 @@
 // Spaces, Direct conversations, messages, side-tracks, reactions, pins, read state and
 // typing, stored on the hub (SQLite). Every operation is authorised by membership.
 import type { DatabaseSync } from 'node:sqlite';
-import { MENTION_RE, hashtags, ulid } from '@dex/core';
+import { MENTION_RE, cleanProject, hashtags, projectFromText, ulid } from '@dex/core';
 import { addWraps, isSealed, sealsFiles } from '@dex/core/e2e';
 import { encryptionRequiredMessage } from '@dex/core/e2e-client';
 import { applyDlp, dlpBlockedMessage } from '@dex/core/dlp';
 import type { DlpRule } from '@dex/core/dlp';
-import type { Conversation, FileInfo, FlowEvent, FormField, FormView, Message, MessagePreview, Ops, PollView, PublicUser, ReportItem } from '@dex/core';
+import type { Conversation, DeletedGroup, FileInfo, FlowEvent, FormField, FormView, Message, MessagePreview, Ops, PollView, PublicUser, ReportItem } from '@dex/core';
 import type { FileStore } from './files.ts';
 
 export class MsgError extends Error {}
@@ -23,7 +23,7 @@ const toReport = (r: ReportRow): ReportItem => ({
 function parseSystem(raw: string): Message['system'] {
   try {
     const s = JSON.parse(raw) as { kind?: string; users?: unknown; name?: unknown };
-    if (!['joined', 'left', 'added', 'removed', 'renamed', 'away', 'promoted', 'demoted', 'owner', 'archived', 'restored', 'opened', 'closed', 'described'].includes(String(s.kind))) return null;
+    if (!['joined', 'left', 'added', 'removed', 'renamed', 'away', 'promoted', 'demoted', 'owner', 'archived', 'restored', 'opened', 'closed', 'described', 'deleted', 'undeleted'].includes(String(s.kind))) return null;
     return { kind: s.kind as NonNullable<Message['system']>['kind'], users: Array.isArray(s.users) ? s.users.map(String).slice(0, 50) : [], ...(typeof s.name === 'string' ? { name: s.name } : {}), ...(typeof (s as { until?: unknown }).until === 'number' ? { until: (s as { until: number }).until } : {}) };
   } catch { return null; }
 }
@@ -118,7 +118,7 @@ CREATE TABLE IF NOT EXISTS form_responses (
 CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(body, message_id UNINDEXED, conv_id UNINDEXED, tokenize = 'unicode61 remove_diacritics 2');
 `;
 
-interface ConvRow { id: string; kind: 'space' | 'direct'; name: string | null; topic: string | null; private: number; everyone: number; created_by: string; created_at: number; archived: number; post_policy: 'everyone' | 'moderators'; add_policy?: 'everyone' | 'moderators' }
+interface ConvRow { id: string; kind: 'space' | 'direct'; name: string | null; topic: string | null; private: number; everyone: number; created_by: string; created_at: number; archived: number; post_policy: 'everyone' | 'moderators'; add_policy?: 'everyone' | 'moderators'; project?: string | null; deleted_at?: number | null; deleted_by?: string | null; deleted_members?: string | null }
 export interface MsgRow { id: string; conv_id: string; author_id: string; body: string; parent_id: string | null; created_at: number; edited_at: number | null; deleted: number; pinned: number; pin_until?: number | null; client_id: string | null; forwarded: string | null; ref?: string | null; system?: string | null; reply_to?: string | null; removed_by?: string | null; removed_reason?: string | null; plain?: string | null }
 
 const SEALED_FILES_ONLY = 'Encrypted files stay in the end-to-end encrypted Direct conversation they were sent in. Save the file and attach it again to share it somewhere else.';
@@ -256,6 +256,15 @@ export class Messaging {
     add('conversations', 'post_policy', "TEXT NOT NULL DEFAULT 'everyone'");
     // who adds people to a Space: any member, or its owner and admins only
     add('conversations', 'add_policy', "TEXT NOT NULL DEFAULT 'everyone'");
+    // a Space's project number, a field of its own (it used to be read out of the name and description)
+    add('conversations', 'project', 'TEXT');
+    // a deleted Space is hidden, never erased: when, by whom, and who was in it (their conv_members rows, put back on restore)
+    add('conversations', 'deleted_at', 'INTEGER');
+    add('conversations', 'deleted_by', 'TEXT');
+    add('conversations', 'deleted_members', 'TEXT');
+    this.migrateProjects();
+    // people from the office who may open a deleted Space read its files too; guests never
+    { const prev = files.extraRead; files.extraRead = (userId, fileId) => prev(userId, fileId) || this.deletedFileReadable(userId, fileId); }
     // hubs upgraded from a version without search: index what is already there
     db.exec('CREATE TABLE IF NOT EXISTS search_rows (n INTEGER PRIMARY KEY, message_id TEXT NOT NULL UNIQUE)');
     const indexed = (db.prepare('SELECT COUNT(*) AS n FROM messages_fts').get() as { n: number }).n;
@@ -315,6 +324,66 @@ export class Messaging {
   // ------------------------------------------------------------ helpers
   private conv(id: string): ConvRow | undefined {
     return this.db.prepare('SELECT * FROM conversations WHERE id = ?').get(id) as ConvRow | undefined;
+  }
+
+  /**
+   * Once per hub: Spaces made before the project number was a field get theirs from their text. A number
+   * at the front of the description moves out of it; one in the name is copied. Running it again changes nothing.
+   */
+  migrateProjects(force = false): number {
+    this.db.exec('CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+    if (!force && this.db.prepare("SELECT 1 FROM meta WHERE key = 'conv_project_migrated'").get()) return 0;
+    const rows = this.db.prepare("SELECT id, name, topic FROM conversations WHERE kind = 'space' AND everyone = 0 AND project IS NULL").all() as Array<{ id: string; name: string | null; topic: string | null }>;
+    let n = 0;
+    for (const r of rows) {
+      const p = projectFromText(r.name, r.topic);
+      if (!p.project) continue;
+      this.db.prepare('UPDATE conversations SET project = ?, topic = ? WHERE id = ?').run(p.project, p.topic, r.id);
+      n++;
+    }
+    this.db.prepare("INSERT INTO meta (key, value) VALUES ('conv_project_migrated', '1') ON CONFLICT(key) DO NOTHING").run();
+    return n;
+  }
+
+  /** Set by the hub: the office's audit log. */
+  audit: (actor: string, action: string, target: string, detail?: unknown) => void = () => {};
+
+  private wasIn(c: ConvRow): string[] {
+    try { return (JSON.parse(c.deleted_members ?? '[]') as Array<{ user_id: string }>).map((r) => r.user_id); } catch { return []; }
+  }
+
+  /** A deleted Space opens, read-only, for administrators, its owner and the people from the office who were in it. Never for a guest or client. */
+  private mayViewDeleted(c: ConvRow, user: PublicUser): boolean {
+    if (!c.deleted_at || user.role === 'guest' || user.role === 'bot') return false;
+    return this.owns(c, user) || this.wasIn(c).includes(user.id);
+  }
+
+  /** Who brings a deleted Space back: its owner or an administrator only (owner's ruling, 10 December 2026). */
+  private mayRestoreDeleted(c: ConvRow, user: PublicUser): boolean {
+    return this.mayViewDeleted(c, user) && this.owns(c, user);
+  }
+
+  private deletedConv(convId: unknown, me: PublicUser): ConvRow {
+    const c = typeof convId === 'string' ? this.conv(convId) : undefined;
+    if (!c || !this.mayViewDeleted(c, me)) throw new MsgError('Conversation not found.');
+    return c;
+  }
+
+  private deletedFileReadable(userId: string, fileId: string): boolean {
+    const convs = this.db.prepare(`SELECT DISTINCT c.* FROM message_files mf JOIN messages m ON m.id = mf.message_id JOIN conversations c ON c.id = mf.conv_id
+      WHERE mf.file_id = ? AND m.deleted = 0 AND c.deleted_at IS NOT NULL`).all(fileId) as unknown as ConvRow[];
+    if (!convs.length) return false;
+    const user = this.users().find((u) => u.id === userId);
+    return !!user && convs.some((c) => this.mayViewDeleted(c, user));
+  }
+
+  private deletedView(c: ConvRow, me: PublicUser): DeletedGroup {
+    return {
+      id: c.id, name: c.name, topic: c.topic, project: c.project ?? null, private: !!c.private, createdBy: c.created_by, createdAt: c.created_at,
+      deletedBy: c.deleted_by ?? null, deletedAt: c.deleted_at ?? 0, members: this.wasIn(c),
+      messages: (this.db.prepare('SELECT COUNT(*) AS n FROM messages WHERE conv_id = ? AND deleted = 0 AND system IS NULL').get(c.id) as { n: number }).n,
+      canRestore: this.mayRestoreDeleted(c, me),
+    };
   }
 
   members(convId: string): string[] {
@@ -388,7 +457,7 @@ export class Messaging {
       reads: this.readsFor(c.id, viewer),
       delivered: this.deliveredFor(c.id),
       pinnedAt: m?.pinned_at ?? null, section: m?.section ?? null, mutedUntil: m?.muted_until ?? null,
-      archived: !!c.archived, postPolicy: c.post_policy ?? 'everyone', addPolicy: c.add_policy ?? 'everyone',
+      archived: !!c.archived, postPolicy: c.post_policy ?? 'everyone', addPolicy: c.add_policy ?? 'everyone', project: c.project ?? null,
       moderators: (this.db.prepare('SELECT user_id FROM conv_members WHERE conv_id = ? AND moderator = 1').all(c.id) as Array<{ user_id: string }>).map((r) => r.user_id),
     };
   }
@@ -429,7 +498,7 @@ export class Messaging {
         reads: Object.fromEntries(list.filter((r) => r.user_id === viewer || (share && r.receipts !== 0)).map((r) => [r.user_id, r.last_read_id])),
         delivered: Object.fromEntries(list.flatMap((r) => (r.last_delivered_id ? [[r.user_id, r.last_delivered_id] as const] : []))),
         pinnedAt: o?.pinned_at ?? null, section: o?.section ?? null, mutedUntil: o?.muted_until ?? null,
-        archived: !!c.archived, postPolicy: c.post_policy ?? 'everyone', addPolicy: c.add_policy ?? 'everyone',
+        archived: !!c.archived, postPolicy: c.post_policy ?? 'everyone', addPolicy: c.add_policy ?? 'everyone', project: c.project ?? null,
         moderators: list.filter((r) => r.moderator === 1).map((r) => r.user_id),
       };
     });
@@ -605,11 +674,12 @@ export class Messaging {
 
   /** For integrations: an open or private Space by name. */
   spaceByName(name: string): string | null {
-    const r = this.db.prepare(`SELECT id FROM conversations WHERE kind = 'space' AND name = ? COLLATE NOCASE`).get(name) as { id: string } | undefined;
+    const r = this.db.prepare(`SELECT id FROM conversations WHERE kind = 'space' AND deleted_at IS NULL AND name = ? COLLATE NOCASE`).get(name) as { id: string } | undefined;
     return r?.id ?? null;
   }
 
   ensureMember(convId: string, userId: string): void {
+    if (this.conv(convId)?.deleted_at) return; // a deleted Space takes no one in
     if (!this.isMember(convId, userId)) { this.addMember(convId, userId); this.pushConv(convId); }
   }
 
@@ -657,13 +727,13 @@ export class Messaging {
 
     switch (op) {
       case 'conv.list': {
-        const rows = this.db.prepare(`SELECT c.* FROM conversations c JOIN conv_members m ON m.conv_id = c.id WHERE m.user_id = ?`).all(me.id) as unknown as ConvRow[];
+        const rows = this.db.prepare(`SELECT c.* FROM conversations c JOIN conv_members m ON m.conv_id = c.id WHERE m.user_id = ? AND c.deleted_at IS NULL`).all(me.id) as unknown as ConvRow[];
         return this.viewMany(rows, me.id) satisfies Ops['conv.list']['res'];
       }
 
       case 'conv.browse': {
         if (me.role === 'guest') return [];
-        const rows = this.db.prepare(`SELECT * FROM conversations c WHERE c.kind = 'space' AND c.private = 0
+        const rows = this.db.prepare(`SELECT * FROM conversations c WHERE c.kind = 'space' AND c.private = 0 AND c.deleted_at IS NULL
           AND NOT EXISTS (SELECT 1 FROM conv_members m WHERE m.conv_id = c.id AND m.user_id = ?) ORDER BY c.name COLLATE NOCASE`).all(me.id) as unknown as ConvRow[];
         return rows.map((c) => this.view(c, me.id));
       }
@@ -714,8 +784,13 @@ export class Messaging {
         const taken = this.db.prepare(`SELECT 1 FROM conversations WHERE kind = 'space' AND name = ? COLLATE NOCASE`).get(name);
         if (taken) throw new MsgError('A Space with that name already exists.');
         const id = ulid();
-        this.db.prepare(`INSERT INTO conversations (id, kind, name, topic, private, created_by, created_at) VALUES (?, 'space', ?, ?, ?, ?, ?)`)
-          .run(id, name, str(d.topic, 240) || null, d.private === true ? 1 : 0, me.id, Date.now());
+        const topic = str(d.topic, 240) || null;
+        // the project number is a field; an app from before it was one sends none, and the number is read from what it typed
+        const given = cleanProject(d.project);
+        if (!given.ok) throw new MsgError('A project number looks like P-12513.');
+        const project = d.project === undefined ? projectFromText(name, topic).project : given.project;
+        this.db.prepare(`INSERT INTO conversations (id, kind, name, topic, private, created_by, created_at, project) VALUES (?, 'space', ?, ?, ?, ?, ?, ?)`)
+          .run(id, name, topic, d.private === true ? 1 : 0, me.id, Date.now(), project);
         for (const u of [me.id, ...others]) this.addMember(id, u);
         this.pushConv(id);
         return this.view(this.conv(id)!, me.id);
@@ -724,7 +799,7 @@ export class Messaging {
       case 'conv.join': {
         if (me.role === 'guest') throw new MsgError('Guests can only use the Spaces they were invited to.');
         const c = typeof d.convId === 'string' ? this.conv(d.convId) : undefined;
-        if (!c || c.kind !== 'space' || (c.private && !this.isMember(c.id, me.id))) throw new MsgError('Space not found.');
+        if (!c || c.kind !== 'space' || c.deleted_at || (c.private && !this.isMember(c.id, me.id))) throw new MsgError('Space not found.');
         const was = this.isMember(c.id, me.id);
         this.addMember(c.id, me.id);
         this.pushConv(c.id);
@@ -858,7 +933,11 @@ export class Messaging {
         // open or closed: the owner's choice (the Office space is always open)
         const priv = typeof d.private === 'boolean' && !c.everyone ? (d.private ? 1 : 0) : c.private;
         if (priv !== c.private && !this.owns(c, me)) throw new MsgError('Only the owner of this Space or an administrator can open or close it.');
-        this.db.prepare('UPDATE conversations SET name = ?, topic = ?, private = ? WHERE id = ?').run(name, topic, priv, c.id);
+        const given = cleanProject(d.project);
+        if (!given.ok) throw new MsgError('A project number looks like P-12513.');
+        // an app from before the field sends none: a Space that has no number yet takes one typed into its name or description
+        const project = c.everyone ? null : d.project === undefined ? c.project ?? projectFromText(name, topic).project : given.project;
+        this.db.prepare('UPDATE conversations SET name = ?, topic = ?, private = ?, project = ? WHERE id = ?').run(name, topic, priv, project, c.id);
         this.pushConv(c.id);
         if (name !== c.name) this.notice(c.id, me.id, 'renamed', [], name);
         if (topic !== c.topic) this.notice(c.id, me.id, 'described', [], topic ?? undefined);
@@ -919,6 +998,70 @@ export class Messaging {
         if (d.section !== undefined) this.db.prepare('UPDATE conv_members SET section = ? WHERE conv_id = ? AND user_id = ?').run(str(d.section, 40) || null, c.id, me.id);
         this.pushConv(c.id, [me.id]);
         return this.view(c, me.id);
+      }
+
+      case 'conv.delete': {
+        const c = typeof d.convId === 'string' ? this.conv(d.convId) : undefined;
+        const admin = me.role === 'owner' || me.role === 'admin';
+        if (!c || c.deleted_at || (!admin && !this.isMember(c.id, me.id))) throw new MsgError('Conversation not found.');
+        if (c.kind !== 'space' || c.everyone) throw new MsgError('Only Spaces can be deleted.');
+        if (!this.owns(c, me)) throw new MsgError('Only the owner of this Space or an administrator can delete it.');
+        this.notice(c.id, me.id, 'deleted', []);
+        // hidden, not erased: messages, files, pins and the rest stay as they are; the people in it are kept with it and taken out of the live list
+        const rows = this.db.prepare('SELECT * FROM conv_members WHERE conv_id = ? ORDER BY joined_at').all(c.id) as Array<{ user_id: string }>;
+        this.db.exec('BEGIN');
+        try {
+          this.db.prepare('UPDATE conversations SET deleted_at = ?, deleted_by = ?, deleted_members = ? WHERE id = ?').run(Date.now(), me.id, JSON.stringify(rows), c.id);
+          this.db.prepare('DELETE FROM conv_members WHERE conv_id = ?').run(c.id);
+          this.db.exec('COMMIT');
+        } catch (err) { this.db.exec('ROLLBACK'); throw err; }
+        this.deliver(rows.map((r) => r.user_id), 'conv.removed', () => ({ convId: c.id }));
+        this.audit(me.id, 'conv.delete', c.id, { name: c.name, members: rows.length });
+        return { ok: true } satisfies Ops['conv.delete']['res'];
+      }
+
+      case 'conv.restore': {
+        const c = this.deletedConv(d.convId, me);
+        if (!this.mayRestoreDeleted(c, me)) throw new MsgError('Only the owner of this Space or an administrator can restore it.');
+        let rows: Array<Record<string, string | number | null>> = [];
+        try { rows = JSON.parse(c.deleted_members ?? '[]') as typeof rows; } catch { /* nobody to put back */ }
+        const cols = new Set((this.db.prepare('PRAGMA table_info(conv_members)').all() as Array<{ name: string }>).map((x) => x.name));
+        this.db.exec('BEGIN');
+        try {
+          for (const r of rows) {
+            if (!this.db.prepare('SELECT 1 FROM users WHERE id = ?').get(String(r.user_id))) continue;
+            const keys = Object.keys(r).filter((k) => cols.has(k));
+            this.db.prepare(`INSERT OR IGNORE INTO conv_members (${keys.join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`).run(...keys.map((k) => r[k]));
+          }
+          this.db.prepare('UPDATE conversations SET deleted_at = NULL, deleted_by = NULL, deleted_members = NULL WHERE id = ?').run(c.id);
+          this.db.exec('COMMIT');
+        } catch (err) { this.db.exec('ROLLBACK'); throw err; }
+        this.pushConv(c.id);
+        this.notice(c.id, me.id, 'undeleted', []);
+        this.audit(me.id, 'conv.restore', c.id, { name: c.name, members: rows.length });
+        return this.view(this.conv(c.id)!, me.id) satisfies Ops['conv.restore']['res'];
+      }
+
+      case 'conv.deleted.list': {
+        if (me.role === 'guest' || me.role === 'bot') return [] satisfies Ops['conv.deleted.list']['res'];
+        const rows = this.db.prepare('SELECT * FROM conversations WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC').all() as unknown as ConvRow[];
+        return rows.filter((c) => this.mayViewDeleted(c, me)).map((c) => this.deletedView(c, me)) satisfies Ops['conv.deleted.list']['res'];
+      }
+
+      case 'conv.deleted.messages': {
+        const c = this.deletedConv(d.convId, me);
+        const limit = typeof d.limit === 'number' ? Math.max(1, Math.min(200, Math.floor(d.limit))) : 60;
+        const before = typeof d.before === 'string' ? d.before : '~';
+        const parent = typeof d.parentId === 'string' ? d.parentId : null;
+        const rows = (parent
+          ? this.db.prepare('SELECT * FROM messages WHERE conv_id = ? AND parent_id = ? AND id < ? ORDER BY id DESC LIMIT ?').all(c.id, parent, before, limit + 1)
+          : this.db.prepare('SELECT * FROM messages WHERE conv_id = ? AND parent_id IS NULL AND id < ? ORDER BY id DESC LIMIT ?').all(c.id, before, limit + 1)) as unknown as MsgRow[];
+        return { messages: rows.slice(0, limit).reverse().map((r) => this.messageView(r, me.id)), hasMore: rows.length > limit } satisfies Ops['conv.deleted.messages']['res'];
+      }
+
+      case 'conv.deleted.files': {
+        const c = this.deletedConv(d.convId, me);
+        return this.files.inConversation(c.id, '~', 500) satisfies Ops['conv.deleted.files']['res'];
       }
 
       case 'conv.archive': {
@@ -1064,7 +1207,7 @@ export class Messaging {
       case 'people.spaces': {
         if (me.role === 'guest') return { spaces: [] } satisfies Ops['people.spaces']['res'];
         const convs = this.db.prepare(`SELECT c.id, c.name, EXISTS (SELECT 1 FROM conv_members x WHERE x.conv_id = c.id AND x.user_id = ?) AS mine
-          FROM conversations c WHERE c.kind = 'space' AND c.everyone = 0 AND c.archived = 0
+          FROM conversations c WHERE c.kind = 'space' AND c.everyone = 0 AND c.archived = 0 AND c.deleted_at IS NULL
           AND (c.private = 0 OR EXISTS (SELECT 1 FROM conv_members x WHERE x.conv_id = c.id AND x.user_id = ?))
           ORDER BY c.name COLLATE NOCASE LIMIT 400`).all(me.id, me.id) as Array<{ id: string; name: string | null; mine: number }>;
         if (!convs.length) return { spaces: [] } satisfies Ops['people.spaces']['res'];
@@ -1436,6 +1579,7 @@ export class Messaging {
     body = this.guardText(body, c.id);
     const plain = extra.poll || extra.ref ? null : this.plainReason(me, c, body, fileIds.length > 0);
     if (c.everyone && me.role === 'guest') throw new MsgError('Guests cannot post in the Office space.');
+    if (c.deleted_at) throw new MsgError('This Space was deleted.');
     if (c.archived) throw new MsgError('This Space is archived. Restore it to post again.');
     // announcement Spaces: only moderators start new messages (everyone can still reply in side-tracks)
     if (c.post_policy === 'moderators' && typeof rawParent !== 'string' && me.role !== 'bot' && !this.isModerator(c, me)) throw new MsgError('Only moderators post in this Space. You can reply in a side-track.');
@@ -1546,7 +1690,7 @@ export class Messaging {
   /** A guest comes into a Space through an invite: they are added, and the Space is told who invited them. */
   admitGuest(convId: string, guestId: string, inviterId: string): void {
     const c = this.conv(convId);
-    if (!c || c.kind !== 'space' || c.everyone || this.isMember(convId, guestId)) return;
+    if (!c || c.kind !== 'space' || c.everyone || c.deleted_at || this.isMember(convId, guestId)) return;
     this.addMember(convId, guestId);
     this.pushConv(convId);
     this.notice(convId, inviterId, 'added', [guestId]);

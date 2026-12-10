@@ -69,6 +69,32 @@ const req = (op: string, data?: unknown) => p.evaluate(([o, d]: [string, unknown
 const conv = async (id: string) => ((await req('conv.list')) as any[]).find((c) => c.id === id);
 const dialog = p.locator('.group-details');
 const browser = await pw.chromium.launch();
+// a dialog laid out side by side: two columns at 1360 px, one in a narrow window, in light and in dark
+const colsOf = (sel: string) => p.locator(sel).last().evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(' ').length);
+async function layout(name: string, sel: string): Promise<void> {
+  const box = p.locator('.dialog', { has: p.locator(sel) }).last();
+  for (const scheme of ['light', 'dark'] as const) {
+    await p.emulateMedia({ colorScheme: scheme });
+    await p.waitForTimeout(250);
+    assert.equal(await colsOf(sel), 2, `${name}: two columns at 1360 px (${scheme})`);
+    const b = (await box.boundingBox())!;
+    assert.ok(b.width >= 900 && b.height <= 900, `${name}: wide and not taller than the window (${Math.round(b.width)} x ${Math.round(b.height)})`);
+    await p.screenshot({ path: path.join(OUT, `${name}-1360-${scheme}.png`) });
+  }
+  const bg = await box.evaluate((el) => getComputedStyle(el).backgroundColor);
+  const tall = await box.evaluate((el) => el.scrollHeight - el.clientHeight);
+  assert.ok(tall <= 0, `${name}: fits a 1360 x 900 window without scrolling (${tall} px over)`);
+  await p.emulateMedia({ colorScheme: 'light' });
+  await p.setViewportSize({ width: 760, height: 900 });
+  await p.waitForTimeout(250);
+  assert.equal(await colsOf(sel), 1, `${name}: one column in a narrow window`);
+  await p.screenshot({ path: path.join(OUT, `${name}-760-light.png`) });
+  const small = await box.evaluate((el) => [...el.querySelectorAll('*')].filter((x) => x.childElementCount === 0 && (x.textContent ?? '').trim() && parseFloat(getComputedStyle(x).fontSize) < 11).map((x) => `${x.className}:${getComputedStyle(x).fontSize}`).slice(0, 5));
+  const scroll = await box.evaluate((el) => el.scrollHeight - el.clientHeight);
+  await p.setViewportSize({ width: 1360, height: 900 });
+  await p.waitForTimeout(250);
+  step(`layout ${name}: two columns at 1360 px in light and dark (dark dialog ${bg}), one column at 760 px; text under 11 px: ${small.length ? small.join(', ') : 'none'}; scroll at 760 px wide: ${scroll} px`);
+}
 let failed = false;
 
 try {
@@ -90,9 +116,10 @@ try {
   await p.getByRole('button', { name: 'Save details', exact: true }).click();
   await until('the details are saved', async () => (await conv(made.id)).name === 'Pipe rack north');
   const saved = await conv(made.id);
-  assert.equal(saved.topic, 'P-12513 · Rack between units 3 and 4');
+  assert.equal(saved.topic, 'Rack between units 3 and 4', 'the description is only the description');
+  assert.equal(saved.project, 'P-12513', 'the project number is a field of its own');
   await until('it is a project group now', async () => /Project group/.test(await dialog.locator('.group-facts').innerText()));
-  step(`edited: "${saved.name}", "${saved.topic}" -> ${(await dialog.locator('.group-facts').innerText()).replace(/\s+/g, ' ')}`);
+  step(`edited: "${saved.name}", "${saved.topic}", project ${saved.project} -> ${(await dialog.locator('.group-facts').innerText()).replace(/\s+/g, ' ')}`);
 
   // ------------------------------------------------------------ add, make admin, take it back
   await dialog.getByRole('button', { name: 'Add people', exact: true }).click();
@@ -118,10 +145,11 @@ try {
   step('"Owner and admins add people": the hub refuses a member who adds someone');
 
   // ------------------------------------------------------------ invite a client
-  // not allowed yet (the office's policy is off, Priya is not an administrator): the dialog says who can
-  await dialog.getByRole('button', { name: 'Invite a guest', exact: true }).click();
-  const no = p.locator('.dialog', { hasText: 'has not turned on guest invites' }).last();
-  await no.waitFor({ timeout: 8000 });
+  // allowed unless the office turned it off. Turned off (Priya is not an administrator), the dialog says who can
+  assert.equal((await owner.request('policy.get')).spaceGuestInvites, true, 'guest invites from Spaces are on by default');
+  await owner.request('admin.policy.set', { spaceGuestInvites: false });
+  const no = p.locator('.dialog', { hasText: 'has turned off guest invites' }).last();
+  await until('the app knows the office turned guest invites off', async () => { await dialog.getByRole('button', { name: 'Invite a guest', exact: true }).click(); await p.waitForTimeout(300); if (await no.count()) return true; await p.keyboard.press('Escape'); return false; });
   step(`policy off: ${(await no.innerText()).replace(/\s+/g, ' ').slice(0, 330)}`);
   await no.getByRole('button', { name: 'Close', exact: true }).last().click();
   await owner.request('admin.policy.set', { spaceGuestInvites: true });
@@ -129,8 +157,10 @@ try {
   await p.locator('#guest-name').fill('Ana Pereira');
   await p.locator('#guest-company').fill('ClientCo');
   await p.locator('#guest-email').fill('ana@clientco.example');
+  await layout('invite-form', '.guest-form');
   await p.getByRole('button', { name: 'Create invite', exact: true }).click();
   await p.locator('.guest-code .code.big').waitFor({ timeout: 8000 });
+  await layout('invite-made', '.guest-made');
   const code = (await p.locator('.guest-code .code.big').innerText()).trim();
   const link = (await p.locator('.guest-code .guest-link').first().innerText()).trim();
   const mail = await p.locator('a.btn[href^="mailto:"]').getAttribute('href');
@@ -139,9 +169,10 @@ try {
   assert.ok(mail?.startsWith('mailto:ana%40clientco.example?subject='), 'Write an email is addressed to the guest');
   step(`invite made: code ${code.slice(0, 4)}…, link ${link.slice(0, 40)}…, mailto to ana@clientco.example`);
   step(`invitation text:\n${(await p.locator('.guest-invitation').innerText()).split('\n').map((l) => `    ${l.slice(0, 110)}`).join('\n')}`);
-  await p.keyboard.press('Escape');
+  await p.locator('.dialog', { has: p.locator('.guest-made') }).getByRole('button', { name: 'Close', exact: true }).click();
   await until('the open invite is listed', async () => /Ana Pereira[\s\S]*Invited/i.test(await dialog.locator('.guest-roster').innerText()));
   step(`roster: ${(await dialog.locator('.guest-roster').innerText()).replace(/\s+/g, ' ')}`);
+  await layout('group-details', '.group-details');
   await p.screenshot({ path: path.join(OUT, 'groups-details.png') });
 
   // ------------------------------------------------------------ the client, in a browser
@@ -203,12 +234,84 @@ try {
   assert.ok(!((await ravi.request('conv.list')) as any[]).some((c) => c.id === made.id));
   step('Ravi removed: the group is gone from his list');
 
-  // ------------------------------------------------------------ a one-to-one invite, from the Direct list
+  // ------------------------------------------------------------ a one-to-one invite, from the New Direct conversation screen
   await p.keyboard.press('Escape');
-  await owner.request('admin.policy.set', { spaceGuestInvites: true });
-  const direct: any = await req('guests.inviteDirect', { userIds: [(await conv(made.id)).createdBy], name: 'Carl Consultant', days: 7, kind: 'guest' });
-  assert.deepEqual(direct.spaceIds, []);
-  step(`one-to-one invite (hub): for ${direct.guestName}, with ${direct.directWith.length} person, link ${direct.outside?.link ? 'yes' : 'no'}`);
+  await p.locator('.icon-btn.accent[title^="New"]').first().click();
+  const fresh = p.locator('.dialog', { hasText: 'Someone outside the office' }).last();
+  if (!(await fresh.count())) await p.locator('.dialog').last().getByRole('button', { name: 'Direct', exact: true }).click().catch(() => p.locator('.dialog').last().getByRole('radio', { name: 'Direct' }).click());
+  await fresh.getByRole('button', { name: 'Invite a guest', exact: true }).click({ timeout: 8000 });
+  await p.locator('#guest-name').fill('Carl Consultant');
+  const createBtn = p.getByRole('button', { name: 'Create invite', exact: true });
+  step(`one-to-one invite dialog: talks to ${(await p.locator('.guest-with').innerText()).replace(/\s+/g, ' ').slice(0, 120)}`);
+  if (await createBtn.isDisabled()) await p.locator('.guest-with input[type="checkbox"]').first().check();
+  await createBtn.click();
+  await p.locator('.guest-code .code.big').waitFor({ timeout: 8000 });
+  const carlCode = (await p.locator('.guest-code .code.big').innerText()).trim();
+  assert.match(carlCode, /^DEX-[A-Z2-9]{5}-[A-Z2-9]{5}$/);
+  step(`one-to-one invite made from New Direct conversation: code ${carlCode.slice(0, 4)}…`);
+  for (let i = 0; i < 4 && await p.locator('.dialog').count(); i++) await p.keyboard.press('Escape');
+
+  // ------------------------------------------------------------ the guest joins from the desktop app's welcome screen
+  const cApp = await launch('carl', 'Carl Consultant', { width: 1100, height: 760, noJoin: true });
+  try {
+    const cp = cApp.page;
+    await cp.getByRole('button', { name: 'Join as a guest or client, with an invite code' }).click({ timeout: 20000 });
+    await cp.getByLabel('Guest invite code').fill(carlCode);
+    step(`welcome screen, guest path: ${(await cp.locator('.onboard').innerText()).replace(/\s+/g, ' ').slice(0, 400)}`);
+    // the test hub by its address, never a hub found on the network
+    await cp.getByRole('button', { name: 'Enter the hub address yourself' }).click();
+    await cp.locator('.stack-v .field input.input:not(#display-name):not(#invite):not(#office-account)').first().fill(`127.0.0.1:${hub.port}`);
+    await cp.getByRole('button', { name: 'Join as a guest or client', exact: true }).click({ timeout: 20000 });
+    await cp.locator('.frame').waitFor({ timeout: 20000 }).catch(async (e: Error) => { console.log('guest join page:', (await cp.locator('body').innerText()).replace(/\s+/g, ' ').slice(0, 700)); throw e; });
+    const creq = (op: string, data?: unknown) => cp.evaluate(([o, d]: [string, unknown]) => (window as any).dex.request(o, d), [op, data] as [string, unknown]);
+    const cConvs = (await creq('conv.list')) as any[];
+    assert.equal(cConvs.length, 1, 'the one-to-one guest has one conversation');
+    assert.equal(cConvs[0].kind, 'direct');
+    assert.deepEqual((await creq('conv.deleted.list')), [], 'a guest has no deleted groups');
+    step(`desktop welcome screen "Join as a guest or client": Carl is in, with one Direct conversation; page says: ${(await cp.locator('.frame').innerText()).replace(/\s+/g, ' ').slice(0, 160)}`);
+  } finally { await cApp.app.close().catch(() => {}); }
+
+  // ------------------------------------------------------------ delete the group, read it, restore it
+  await p.evaluate((id: string) => window.dispatchEvent(new CustomEvent('dex-open', { detail: id })), made.id);
+  await p.locator('.pane-head .head-more').click({ timeout: 15000 });
+  await p.getByRole('menuitem', { name: 'Group details…' }).click();
+  await dialog.waitFor({ timeout: 8000 });
+  step(`end of Group details: ${(await dialog.locator('.group-end').innerText()).replace(/\s+/g, ' ')}`);
+  await dialog.getByRole('button', { name: 'Delete this group', exact: true }).click();
+  const sure = p.locator('.dialog', { hasText: 'Nothing is erased' }).last();
+  await sure.waitFor({ timeout: 8000 });
+  step(`delete asks: ${(await sure.innerText()).replace(/\s+/g, ' ').slice(0, 420)}`);
+  await layout('group-delete', '.group-delete');
+  await sure.getByRole('button', { name: 'Delete this group', exact: true }).click();
+  await until('the group is gone from the list', async () => !(await conv(made.id)));
+  assert.ok(!/Pipe rack north/.test(await p.locator('.switchboard, .sb').first().innerText().catch(() => '')), 'not in the Switchboard');
+  assert.equal(((await req('search', { q: 'drawings' })) as any).messages.length, 0, 'not in search');
+  // the conversation list may be folded to tiles: open it
+  if (await p.locator('.sb-fold[aria-expanded="false"]').count()) await p.locator('.sb-fold').click();
+  const delLink = p.locator('button.sb-group-title', { hasText: /Deleted groups · 1/i });
+  await delLink.waitFor({ timeout: 8000 }).catch(async (e: Error) => { console.log('deleted list:', JSON.stringify(await req('conv.deleted.list')).slice(0, 300), '| titles:', (await p.locator('.sb-group-title').allInnerTexts()).join(' / '), '| dialogs:', await p.locator('.dialog').count()); throw e; });
+  await delLink.click();
+  const dg = p.locator('.dg');
+  await dg.waitFor({ timeout: 8000 });
+  await dg.getByRole('button', { name: 'Open Pipe rack north' }).waitFor({ timeout: 8000 });
+  step(`Deleted groups: ${(await dg.innerText()).replace(/\s+/g, ' ').slice(0, 420)}`);
+  assert.match(await dg.innerText(), /Pipe rack north[\s\S]*P-12513[\s\S]*Deleted by Priya Raman/);
+  await dg.getByRole('button', { name: 'Open Pipe rack north' }).click();
+  const reader = p.locator('.dg-reader');
+  await reader.waitFor({ timeout: 8000 });
+  await until('the deleted group reads back', async () => /Welcome Ana, drawings follow today/.test(await reader.innerText()));
+  assert.match(await reader.innerText(), /Read-only[\s\S]*Hello from the client side[\s\S]*deleted this group/);
+  assert.equal(await reader.locator('textarea, [contenteditable]').count(), 0, 'nothing to type in');
+  step(`opened read-only: ${(await reader.innerText()).replace(/\s+/g, ' ').slice(0, 300)}`);
+  await layout('deleted-group', '.dg-reader');
+  await p.locator('.dialog', { has: p.locator('.dg-reader') }).getByRole('button', { name: 'Close', exact: true }).click();
+  await dg.getByRole('button', { name: 'Restore Pipe rack north' }).click();
+  await p.getByRole('button', { name: 'Restore this group', exact: true }).click();
+  await until('the group is back', async () => !!(await conv(made.id)));
+  const back = await conv(made.id);
+  assert.equal(back.project, 'P-12513');
+  assert.ok(back.members.length >= 1);
+  step(`restored: "${back.name}" is back in the list with ${back.members.length} ${back.members.length === 1 ? 'person' : 'people'}, project ${back.project}`);
   console.log('PASSED groups');
 } catch (e) {
   failed = true;

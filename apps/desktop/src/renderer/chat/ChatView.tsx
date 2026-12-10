@@ -7,6 +7,7 @@ import { Dialog, Icon, Segmented, Toggle, useToast } from '../ui.tsx';
 import { Pane, PeoplePicker } from './Pane.tsx';
 import { ConvTile, Switchboard } from './Switchboard.tsx';
 import type { Chip } from './Switchboard.tsx';
+import { JOB_ONLY } from '@dex/core';
 import { jobCodeIn, kindLabel } from './spaceKind.ts';
 import { addConversation, useChat } from './store.ts';
 import { CONV_DRAG, closePane, focusPane, openBeside, openInPane, prunePanes, usePanes } from './panes.ts';
@@ -112,13 +113,16 @@ function NewConversation({ kind, users, me, online, onClose, onCreated }: {
   const [topic, setTopic] = useState('');
   const [priv, setPriv] = useState(false);
   const [step, setStep] = useState<'details' | 'people'>('details');
-  const code = jobCodeIn(name, topic);
+  // the project number: typed, or offered from a number in the name until the field is touched
+  const [job, setJob] = useState<string | null>(null);
+  const code = (job ?? jobCodeIn(name) ?? '').trim().toUpperCase();
+  const codeOk = !code || JOB_ONLY.test(code);
 
   const create = async (members: string[]) => {
     try {
       const c = mode === 'direct'
         ? await window.dex.request('conv.create', { kind: 'direct', members })
-        : await window.dex.request('conv.create', { kind: 'space', name, topic: topic || undefined, private: priv, members });
+        : await window.dex.request('conv.create', { kind: 'space', name, topic: topic || undefined, private: priv, members, project: codeOk && code ? code : null });
       onCreated(c);
     } catch (e) { toast((e as Error).message, true); }
   };
@@ -143,15 +147,17 @@ function NewConversation({ kind, users, me, online, onClose, onCreated }: {
         </>
       )}
       {mode === 'space' && step === 'details' && (
-        <form style={{ display: 'grid', gap: 14, width: '100%' }} onSubmit={(e) => { e.preventDefault(); if (name.trim()) setStep('people'); }}>
+        <form style={{ display: 'grid', gap: 14, width: '100%' }} onSubmit={(e) => { e.preventDefault(); if (name.trim() && codeOk) setStep('people'); }}>
           <div className="field"><label htmlFor="sp-name">Name</label>
             <input id="sp-name" className="input" autoFocus maxLength={60} placeholder="e.g. Piping P-12513" aria-describedby="sp-kind-hint" value={name} onChange={(e) => setName(e.target.value)} />
             {/* which kind of Space this will be, from the same rule the Switchboard uses (spaceKind.ts) */}
             <p id="sp-kind-hint" className="faint" style={{ fontSize: 12.5, margin: '4px 0 0' }} aria-live="polite">
-              {code
-                ? `Project group for ${code}: it will appear under Spaces › Project groups and in the Projects tab.`
-                : 'Group: it will appear under Spaces › Groups. Put a job number in the name, such as P-12513, to make it a project group.'}
+              {!codeOk ? 'A project number is one to three letters and two to six digits, such as P-12513 or J4410.'
+                : code ? `Project group for ${code}: it will appear under Spaces › Project groups and in the Projects tab.`
+                  : 'Group: it will appear under Spaces › Groups. Give it a project number to make it a project group.'}
             </p></div>
+          <div className="field"><label htmlFor="sp-job">Project number (optional)</label>
+            <input id="sp-job" className="input mono" maxLength={10} placeholder="e.g. P-12513" aria-invalid={!codeOk} aria-describedby="sp-kind-hint" value={job ?? jobCodeIn(name) ?? ''} onChange={(e) => setJob(e.target.value)} /></div>
           <div className="field"><label htmlFor="sp-topic">What is it for? (optional)</label>
             <input id="sp-topic" className="input" maxLength={240} placeholder="Isometrics, MTOs and site queries" value={topic} onChange={(e) => setTopic(e.target.value)} /></div>
           <div className="setting" style={{ padding: '10px 12px' }}>
@@ -161,7 +167,7 @@ function NewConversation({ kind, users, me, online, onClose, onCreated }: {
           </div>
           <div className="row-actions" style={{ justifyContent: 'flex-end' }}>
             <button type="button" className="btn ghost" onClick={onClose}>Cancel</button>
-            <button className="btn primary" disabled={!name.trim()}>Next: add people</button>
+            <button className="btn primary" disabled={!name.trim() || !codeOk}>Next: add people</button>
           </div>
         </form>
       )}
