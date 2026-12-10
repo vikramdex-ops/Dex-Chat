@@ -93,14 +93,14 @@ test('side-tracks, mentions, reactions, pins, edits and deletes', async () => {
   assert.deepEqual(root.mentions, [me(priya)]);
   assert.equal((await priya.request('conv.list')).find((c) => c.id === space.id)!.mentions, 1);
 
-  // replies live in the side-track and do not add to the top-level unread count
+  // replies live in the side-track and count as unread like any message (thread-unread.test.ts)
   const parentUpdate = nextEvent<Message>(owner, 'msg.updated', (m) => m.id === root.id && m.replyCount === 1);
   const reply = await send(priya, space.id, 'On it', root.id);
   assert.equal(reply.parentId, root.id);
   await parentUpdate;
   const track = await owner.request('msg.list', { convId: space.id, parentId: root.id });
   assert.deepEqual(track.messages.map((m) => m.body), ['On it']);
-  assert.equal((await ravi.request('conv.list')).find((c) => c.id === space.id)!.unread, 1);
+  assert.equal((await ravi.request('conv.list')).find((c) => c.id === space.id)!.unread, 2);
   await assert.rejects(send(priya, space.id, 'nested', reply.id), /cannot be replied/);
 
   const everyone = await send(owner, space.id, '<@all> review at 4');

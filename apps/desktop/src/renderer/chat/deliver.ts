@@ -30,12 +30,20 @@ export async function deliverWithRetry<T>(send: () => Promise<T>, o: { untilSent
   }
 }
 
+/** The newest message of a conversation the hub has told us of: its last message or its newest side-track reply. */
+export function newestId(c: { lastMessage: { id: string } | null; lastReplyId?: string | null }): string | null {
+  const a = c.lastMessage?.id ?? null;
+  const b = c.lastReplyId ?? null;
+  return a && b ? (a > b ? a : b) : a ?? b;
+}
+
 /**
  * Mark read up to one message (from a notification): the counts clear only when nothing newer has
- * come since. Null when it is read that far already.
+ * come since, side-track replies included. Null when it is read that far already.
  */
-export function readUpTo<C extends { unread: number; mentions: number; lastReadId: string | null; lastMessage: { id: string } | null }>(c: C, messageId: string): C | null {
+export function readUpTo<C extends { unread: number; mentions: number; lastReadId: string | null; lastMessage: { id: string } | null; lastReplyId?: string | null }>(c: C, messageId: string): C | null {
   if (c.lastReadId && c.lastReadId >= messageId) return null;
-  const newer = !!c.lastMessage && c.lastMessage.id > messageId;
+  const newest = newestId(c);
+  const newer = !!newest && newest > messageId;
   return { ...c, unread: newer ? c.unread : 0, mentions: newer ? c.mentions : 0, lastReadId: messageId };
 }

@@ -14,7 +14,7 @@ import { useAutoGrow } from '../autogrow.ts';
 import { fitTools, startToolRail } from './toolRail.ts';
 import { SPACE_REF_RE, isEmojiOnly, openSpaces, renderBody, spaceName } from './format.tsx';
 import {
-  addConversation, chatState, discardFailed, loadLatest, loadOlder, markRead, notifyTyping, retrySend, sendMessage,
+  addConversation, chatState, discardFailed, loadLatest, loadOlder, markRead, markTrackRead, notifyTyping, retrySend, sendMessage,
   setDraft, showConversation, tlKey, useChat,
 } from './store.ts';
 import type { AnyMessage, PendingMessage } from './store.ts';
@@ -760,13 +760,14 @@ function Timeline({ ctx, onTrack, activeTrack }: { ctx: Ctx; onTrack: (id: strin
     return () => ro.disconnect();
   }, []);
 
-  // read state follows what is visible at the bottom while the window has focus
+  // read state follows what is visible at the bottom while the window has focus; a new side-track
+  // reply (on its parent's reply count) is read the same way
   useEffect(() => {
     const tryRead = () => { if (stick.current && document.hasFocus()) markRead(convId); };
     tryRead();
     window.addEventListener('focus', tryRead);
     return () => window.removeEventListener('focus', tryRead);
-  }, [convId, messages.length]);
+  }, [convId, messages.length, ctx.conv.lastReplyId]);
 
   const onScroll = () => {
     const el = scroller.current!;
@@ -1925,6 +1926,15 @@ function SideTrack({ ctx, parentId, live, onClose }: { ctx: Ctx; parentId: strin
   useEffect(() => { end.current?.scrollIntoView({ block: 'end' }); }, [tl?.messages.length]);
   const author = parent ? ctx.users.get(parent.authorId) : undefined;
   const n = tl?.messages.length ?? 0;
+  // an open side-track is read as its replies arrive while the window has focus (they count as unread)
+  const lastReply = tl?.messages.filter((m) => !('pending' in m)).at(-1)?.id;
+  useEffect(() => {
+    if (!lastReply) return;
+    const tryRead = () => { if (document.hasFocus()) markTrackRead(convId, lastReply); };
+    tryRead();
+    window.addEventListener('focus', tryRead);
+    return () => window.removeEventListener('focus', tryRead);
+  }, [convId, lastReply]);
   return (
     <aside className="side-panel side-track" aria-label="Side-track">
       <header className="side-head">

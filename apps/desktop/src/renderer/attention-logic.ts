@@ -69,14 +69,27 @@ export function reminderText(items: AttentionItem[], showNames: boolean): { titl
  * while the app is not in front, and ends when the person comes back to the app or reads them all.
  * A batch is reminded about at most once.
  */
-export interface ReminderState { since: number | null; fired: boolean; /** Something for you came while the app was in front: a batch starts if the person leaves with it unread. */ waiting?: boolean }
+export interface ReminderState {
+  since: number | null; fired: boolean;
+  /** Conversations where something for you came while the app was in front: a batch starts if the person leaves with one of them unread. */
+  waiting?: string[];
+}
 export const REMINDER_IDLE: ReminderState = { since: null, fired: false };
-export type ReminderEvent = { type: 'personal'; at: number; focused: boolean } | { type: 'blur'; at: number; pending: number } | { type: 'focus' } | { type: 'cleared' } | { type: 'fired' };
+export type ReminderEvent = { type: 'personal'; at: number; focused: boolean; convId?: string }
+  /** `pendingIn`: the conversations with something for you still unread at that moment. */
+  | { type: 'blur'; at: number; pendingIn: readonly string[] }
+  | { type: 'focus' } | { type: 'cleared' } | { type: 'fired' };
 
 export function nextReminder(s: ReminderState, e: ReminderEvent): ReminderState {
   switch (e.type) {
-    case 'personal': return s.since !== null ? s : e.focused ? { ...s, waiting: true } : { since: e.at, fired: false };
-    case 'blur': return s.since === null && s.waiting && e.pending > 0 ? { since: e.at, fired: false } : s;
+    case 'personal': {
+      if (s.since !== null) return s;
+      if (!e.focused) return { since: e.at, fired: false };
+      const had = s.waiting ?? [];
+      return e.convId === undefined || had.includes(e.convId) ? { ...s, waiting: had } : { ...s, waiting: [...had, e.convId] };
+    }
+    // only what came while the app was in front counts: an older item still unread (already part of an earlier batch) does not start a new one
+    case 'blur': return s.since === null && !!s.waiting?.some((id) => e.pendingIn.includes(id)) ? { since: e.at, fired: false } : s;
     case 'focus': case 'cleared': return REMINDER_IDLE;
     case 'fired': return s.since === null ? s : { ...s, fired: true };
   }
@@ -103,7 +116,7 @@ export type RemindAfter = typeof REMIND_CHOICES[number];
 export const remindMinutes = (v: unknown): RemindAfter => (REMIND_CHOICES as readonly unknown[]).includes(v) ? v as RemindAfter : 5;
 
 // ------------------------------------------------------------------ while you were away
-export interface AwayItem { convId: string; title: string; who: string; short: string; at: number; personal: boolean }
+export interface AwayItem { convId: string; title: string; who: string; short: string; at: number; personal: boolean; /** The message it is (live), to follow its edits; none for a row made from the hub's counts. */ messageId?: string }
 export interface AwayRow extends AwayItem { count: number }
 
 /** Away this long before the list is offered on coming back. */
@@ -114,31 +127,69 @@ export function addAway(list: AwayItem[], item: AwayItem, max = 200): AwayItem[]
   return next.length > max ? next.slice(next.length - max) : next;
 }
 
-/** One row per conversation still unread: its newest item and how many came; things for you first, then the newest. */
-export function awayRows(list: AwayItem[], stillUnread: (convId: string) => boolean): AwayRow[] {
+/**
+ * One row per conversation still unread: its newest item; things for you first, then the newest.
+ * "N new" is the conversation's unread count as the hub gives it (`unread`), so it matches the
+ * Switchboard, includes what arrived while this PC slept and drops what was deleted.
+ */
+export function awayRows(list: AwayItem[], unread: (convId: string) => number): AwayRow[] {
   const by = new Map<string, AwayRow>();
   for (const i of list) {
-    if (!stillUnread(i.convId)) continue;
+    const n = unread(i.convId);
+    if (n <= 0) continue;
     const had = by.get(i.convId);
-    by.set(i.convId, had ? { ...(i.at >= had.at ? i : had), count: had.count + 1, personal: had.personal || i.personal } : { ...i, count: 1 });
+    by.set(i.convId, had ? { ...(i.at >= had.at ? i : had), count: n, personal: had.personal || i.personal } : { ...i, count: n });
   }
   return [...by.values()].sort((a, b) => Number(b.personal) - Number(a.personal) || b.at - a.at);
+}
+
+/** A message was edited or deleted: its row says what it says now, or goes (the conversation's other items stay). */
+export function awayUpdated(list: AwayItem[], u: { messageId: string; deleted: boolean; short: string }): AwayItem[] {
+  if (!list.some((i) => i.messageId === u.messageId)) return list;
+  return u.deleted ? list.filter((i) => i.messageId !== u.messageId) : list.map((i) => (i.messageId === u.messageId ? { ...i, short: u.short } : i));
+}
+
+/** The time a message id was made (ids start with it, in Crockford base32). */
+export function idTime(id: string): number {
+  const A = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+  let t = 0;
+  for (const ch of id.slice(0, 10)) { const v = A.indexOf(ch); if (v < 0) return 0; t = t * 32 + v; }
+  return t;
+}
+
+/** A conversation as the hub counts it, for rows of things that were never announced live (synced after sleep or a reconnect). */
+export interface AwaySource {
+  id: string; title: string; unread: number; mentions: number; muted: boolean; direct: boolean;
+  /** The last message in the conversation itself, as the hub previews it; `who` and `short` already in words. */
+  last: { id: string; at: number; mine: boolean; who: string; short: string } | null;
+  lastReplyId: string | null;
+}
+
+/** Rows for what came since `since` and was not announced here: from the last message, or a side-track reply. */
+export function awayFromHub(list: AwayItem[], convs: Iterable<AwaySource>, since: number): AwayItem[] {
+  const have = new Set(list.map((i) => i.convId));
+  const add: AwayItem[] = [];
+  for (const c of convs) {
+    if (have.has(c.id) || c.unread <= 0 || (c.muted && !c.mentions)) continue;
+    const personal = c.direct || c.mentions > 0;
+    if (c.last && !c.last.mine && c.last.at >= since) add.push({ convId: c.id, title: c.title, who: c.last.who, short: c.last.short, at: c.last.at, personal });
+    else if (c.lastReplyId && idTime(c.lastReplyId) >= since) add.push({ convId: c.id, title: c.title, who: c.title, short: 'new side-track replies', at: idTime(c.lastReplyId), personal });
+  }
+  return add.length ? [...list, ...add] : list;
 }
 
 // ------------------------------------------------------------------ notifications out
 /**
  * Which conversations have a notification out. `fresh`: new messages per conversation since it was
- * read (the count in the title). `seenUnread`: of those, the ones already seen unread (a message is
- * announced before its conversation's unread count arrives, and must not pass for read meanwhile).
- * `loose`: conversations with a side-track reply announced; the hub counts unread only in the
- * conversation itself, so such a notification is never "read" and goes on coming back to the app.
+ * read (the count in the title), side-track replies included: the hub counts them as unread like
+ * any other message. `seenUnread`: of those, the ones already seen unread (a message is announced
+ * before its conversation's unread count arrives, and must not pass for read meanwhile).
  */
-export interface ToastBook { fresh: Map<string, number>; seenUnread: Set<string>; loose: Set<string> }
-export const toastBook = (): ToastBook => ({ fresh: new Map(), seenUnread: new Set(), loose: new Set() });
+export interface ToastBook { fresh: Map<string, number>; seenUnread: Set<string> }
+export const toastBook = (): ToastBook => ({ fresh: new Map(), seenUnread: new Set() });
 
 /** A message was announced; returns how many are new in its conversation, for the title. */
-export function toastShown(b: ToastBook, convId: string, sideTrack: boolean): number {
-  if (sideTrack) { b.loose.add(convId); return 1; }
+export function toastShown(b: ToastBook, convId: string): number {
   const n = (b.fresh.get(convId) ?? 0) + 1;
   b.fresh.set(convId, n);
   return n;
@@ -150,19 +201,17 @@ export function toastsRead(b: ToastBook, unread: (convId: string) => boolean): s
   for (const id of [...b.fresh.keys()]) {
     if (unread(id)) { b.seenUnread.add(id); continue; }
     if (!b.seenUnread.has(id)) continue;
-    b.seenUnread.delete(id); b.fresh.delete(id); b.loose.delete(id);
+    b.seenUnread.delete(id); b.fresh.delete(id);
     out.push(id);
   }
   return out;
 }
 
-/** Back in the app: what is no longer unread goes (a side-track reply, something read elsewhere before its count arrived). */
+/** Back in the app: what is no longer unread goes (read elsewhere before its count arrived). What is still unread stays until it is read. */
 export function toastsOnReturn(b: ToastBook, unread: (convId: string) => boolean): string[] {
-  const out = new Set<string>();
-  for (const id of [...b.fresh.keys()]) if (!unread(id)) { b.fresh.delete(id); b.seenUnread.delete(id); out.add(id); }
-  for (const id of b.loose) if (!b.fresh.has(id)) out.add(id);
-  b.loose.clear();
-  return [...out];
+  const out: string[] = [];
+  for (const id of [...b.fresh.keys()]) if (!unread(id)) { b.fresh.delete(id); b.seenUnread.delete(id); out.push(id); }
+  return out;
 }
 
 /** The reminder's own notification (not a conversation's): taken back when its batch ends. */

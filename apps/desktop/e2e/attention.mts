@@ -96,18 +96,80 @@ try {
   assert.ok(s.clears.includes(dm.id), 'opened from the list, the Direct conversation is read');
   assert.ok(s.clears.includes(sp.id), 'a read conversation takes its notification back');
 
-  // a side-track reply is not in the conversation's unread count: its notification says so, counts nothing, and goes on coming back
+  // a side-track reply counts as unread like any message: the count rises, its notification stays on
+  // coming back while still unread, it is in "While you were away", and it goes once the conversation is read
+  const spCount = () => page.locator('.sb-row', { hasText: 'P-12 Piping' }).locator('.badge, .sb-count').textContent({ timeout: 1000 }).catch(() => '');
+  assert.equal(await spCount(), '', 'P-12 Piping read before the reply');
   await page.evaluate(() => { (document as any).hasFocus = () => false; window.dispatchEvent(new Event('blur')); });
+  const leftAgain = Date.now();
   const before = s.clears.length;
-  await owner.request('msg.send', { convId: sp.id, parentId: mention.id ?? mention.message?.id, body: 'one more point on that', clientId: 'a5' }); await sleep(1500);
+  const notesBefore = s.notes.length;
+  const parentId = mention.id ?? mention.message?.id;
+  await owner.request('msg.send', { convId: sp.id, parentId, body: 'one more point on that', clientId: 'a5' }); await sleep(1500);
   s = await seen(); console.log('side-track', JSON.stringify(s.notes.at(-1)), 'clears', s.clears.length - before);
+  assert.equal(s.notes.length, notesBefore + 1);
   assert.equal(s.notes.at(-1)[0], 'Vikram Shah replied in a side-track in P-12 Piping');
   assert.equal(s.notes.at(-1)[1], 'one more point on that');
+  assert.equal(await spCount(), '1', 'the Switchboard counts the reply as unread');
+  await owner.request('msg.send', { convId: sp.id, parentId, body: 'and the support at node 40', clientId: 'a6' }); await sleep(1500);
+  s = await seen();
+  assert.equal(s.notes.at(-1)[0], 'Vikram Shah replied in a side-track in P-12 Piping · 2 new', 'the title counts replies like any message');
+  assert.equal(await spCount(), '2');
   assert.equal(s.clears.length, before, 'not taken back while away');
+  await sleep(Math.max(0, 61_000 - (Date.now() - leftAgain)));
+  await page.evaluate(() => { delete (document as any).hasFocus; window.dispatchEvent(new Event('focus')); });
+  await list.waitFor({ timeout: 5000 });
+  const awayText = await list.innerText();
+  console.log('away (side-track)', JSON.stringify(awayText));
+  assert.match(await list.locator('.away-row', { hasText: 'P-12 Piping' }).innerText(), /node 40[\s\S]*2 new/, 'the reply is in While you were away, "2 new" as the hub counts');
+  await sleep(800);
+  s = await seen();
+  assert.deepEqual(s.clears.slice(before), [], 'back in the app on another conversation: still unread, so its notification stays');
+  await shot(page, 'attention-02-side-track-away');
+  // read: open the conversation (at its newest message); the replies are read with it
+  await list.locator('.away-row', { hasText: 'P-12 Piping' }).click();
+  await page.locator('.msg', { hasText: 'please look' }).first().waitFor();
+  await sleep(2000);
+  s = await seen(); console.log('after reading: clears', JSON.stringify(s.clears.slice(before)));
+  assert.deepEqual(s.clears.slice(before), [sp.id], 'taken back once read');
+  assert.equal(await spCount(), '');
+  const fromHub = (await owner.request('conv.list')).find((c: any) => c.id === sp.id) as any;
+  assert.ok(fromHub.reads[priya.id] >= fromHub.lastReplyId, 'the hub has her read up to the newest reply');
+
+  // a reply while the app is in front on another conversation (2a): toast, still there after leaving and coming back, gone when read
+  await page.locator('.sb-row', { hasText: 'Office' }).click();
+  await sleep(1000);
+  const before2 = s.clears.length;
+  await owner.request('msg.send', { convId: sp.id, parentId, body: 'last one, promise', clientId: 'a7' }); await sleep(1500);
+  s = await seen();
+  assert.equal(s.notes.at(-1)[0], 'Vikram Shah replied in a side-track in P-12 Piping');
+  assert.equal(await spCount(), '1');
+  await page.evaluate(() => { (document as any).hasFocus = () => false; window.dispatchEvent(new Event('blur')); });
+  await sleep(500);
   await page.evaluate(() => { delete (document as any).hasFocus; window.dispatchEvent(new Event('focus')); });
   await sleep(800);
   s = await seen();
-  assert.deepEqual(s.clears.slice(before), [sp.id], 'taken back on coming back');
+  assert.deepEqual(s.clears.slice(before2), [], 'leave and return: still unread, still there');
+  await page.locator('.sb-row', { hasText: 'P-12 Piping' }).click();
+  await sleep(2000);
+  s = await seen();
+  assert.deepEqual(s.clears.slice(before2), [sp.id], 'read: taken back');
+  assert.equal(await spCount(), '');
+
+  // an open side-track reads its replies as they arrive, even with the conversation scrolled up (window in front)
+  for (let i = 0; i < 40; i++) await owner.request('msg.send', { convId: sp.id, body: `filler ${i} to make the conversation scroll`, clientId: `f${i}` });
+  await sleep(1500);
+  await page.locator('.msg', { hasText: 'please look' }).first().scrollIntoViewIfNeeded();
+  await page.locator('.msg', { hasText: 'please look' }).first().locator('.branch-tag').click();
+  await page.locator('.track-replies').waitFor();
+  await page.locator('.timeline').first().evaluate((el) => { el.scrollTop = 0; el.dispatchEvent(new Event('scroll')); });
+  await sleep(1000);
+  const inTrack = await owner.request('msg.send', { convId: sp.id, parentId, body: 'seen in the open side-track', clientId: 'a9' }) as any;
+  await page.locator('.track-replies', { hasText: 'seen in the open side-track' }).waitFor();
+  await sleep(2000);
+  assert.equal(await spCount(), '', 'read as it arrived in the open side-track');
+  const readNow = (await owner.request('conv.list')).find((c: any) => c.id === sp.id) as any;
+  assert.equal(readNow.reads[priya.id], inTrack.id ?? inTrack.message?.id, 'the hub has her read up to that reply');
 
   // Preferences
   await page.keyboard.press('Control+,');
@@ -119,5 +181,18 @@ try {
   assert.equal(set.remindAfter, 15); assert.equal(set.awayList, false);
   const history = await app.evaluate(async ({ Notification }) => { try { return (await (Notification as any).getHistory?.())?.map((n: any) => [n.id, n.groupId, n.title]) ?? 'no getHistory'; } catch (e) { return String(e); } });
   console.log('Action Center', JSON.stringify(history));
+
+  // signed out (this PC leaves the hub) with something unread: the count, the tray's words and the notification go at once (2b, 2d)
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => { (document as any).hasFocus = () => false; window.dispatchEvent(new Event('blur')); });
+  await owner.request('msg.send', { convId: dm.id, body: 'one before you go', clientId: 'a8' }); await sleep(1500);
+  s = await seen();
+  assert.ok(s.badges.at(-1)[0] >= 1, 'unread before signing out');
+  const before3 = s.clears.length;
+  await page.evaluate(() => window.dex.forgetHub());
+  await sleep(2000);
+  s = await seen(); console.log('signed out: badge', JSON.stringify(s.badges.at(-1)), 'clears', JSON.stringify(s.clears.slice(before3)));
+  assert.deepEqual(s.badges.at(-1).slice(0, 3), [0, '', 'Dexterity Connect'], 'no count, no names left on the taskbar or tray');
+  assert.ok(s.clears.slice(before3).includes(dm.id), 'the signed-out account\'s notification is taken back');
   console.log('ATTENTION E2E PASSED');
 } catch (e) { await shot(page, 'attention-FAIL'); throw e; } finally { await app.close(); owner.disconnect(); await hub.stop(); }

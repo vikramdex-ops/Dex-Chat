@@ -228,15 +228,27 @@ async function picture(fileId: string | undefined): Promise<string | null> {
     return img.isEmpty() ? null : p;
   } catch { return null; }
 }
-/** The newest notification asked for per conversation: one that waited for its picture is dropped if a newer came or the conversation was read meanwhile. */
+/**
+ * Notifications waiting for their picture, per conversation: one is dropped if a newer came or the
+ * conversation was read meanwhile. An entry lives only while its picture is awaited.
+ */
 const latestAsked = new Map<string, number>();
 let askedSeq = 0;
 function notify(title: string, body: string, link?: string, msg?: NotifyMessage, tag?: string): void {
   if (!Notification.isSupported()) return;
-  const seq = ++askedSeq;
-  if (msg) latestAsked.set(msg.convId, seq);
   // a single picture shows in the notification, if it arrives quickly (otherwise the words alone)
-  if (msg?.imageId) { void picture(msg.imageId).then((p) => { if (latestAsked.get(msg.convId) === seq) showNotification(title, body, link, msg, p); }); return; }
+  if (msg?.imageId) {
+    const seq = ++askedSeq;
+    latestAsked.set(msg.convId, seq);
+    void picture(msg.imageId).then((p) => {
+      if (latestAsked.get(msg.convId) !== seq) return;
+      latestAsked.delete(msg.convId);
+      showNotification(title, body, link, msg, p);
+    });
+    return;
+  }
+  // a newer one without a picture: one still waiting for its picture is not shown after it
+  if (msg) latestAsked.delete(msg.convId);
   showNotification(title, body, link, msg, null, tag);
 }
 function showNotification(title: string, body: string, link: string | undefined, msg: NotifyMessage | undefined, pictureAt: string | null, tag?: string): void {

@@ -3,7 +3,7 @@
 // Preferences and the Control room slide in as sheets from the right. Phones get a bottom lens strip.
 import { requestAdminTab } from './views/admin-tab.ts';
 import { setAlertPrefs } from './alerts.ts';
-import { AwayList, startAttention } from './attention.tsx';
+import { AwayList, startAttention, stopAttention } from './attention.tsx';
 import { Pane } from './chat/Pane.tsx';
 import { formatTime, setTimeFormat } from './time.ts';
 import { startPolicy } from './policy.ts';
@@ -27,7 +27,7 @@ import { Home } from './views/Home.tsx';
 import { People } from './views/People.tsx';
 import { SettingsView } from './views/Settings.tsx';
 import { ChatView } from './chat/ChatView.tsx';
-import { addConversation, chatState, loadDrafts, markReadUpTo, replyFromNotification, startChat, useChat } from './chat/store.ts';
+import { addConversation, chatState, loadDrafts, markReadUpTo, replyFromNotification, startChat, stopChat, useChat } from './chat/store.ts';
 import { convTitle } from './chat/Switchboard.tsx';
 import { kindIcon, kindLabel } from './chat/spaceKind.ts';
 import type { Chip } from './chat/Switchboard.tsx';
@@ -203,6 +203,10 @@ export function App() {
   const everReady = !!lastSession.current;
   const due = useConnNotice(state?.phase);
   if (state?.phase === 'ready') rememberConnected();
+  // signed out (this PC left the hub, the device was turned away, or is waiting for approval again):
+  // the last account's conversations, counts, notifications and taskbar count go at once
+  const signedOut = !!state && (state.phase === 'welcome' || state.phase === 'pending' || state.phase === 'rejected' || state.phase === 'mismatch');
+  useEffect(() => { if (signedOut) { stopChat(); stopAttention(); } }, [signedOut]);
 
   if (!state) return null;
   const showShell = state.phase === 'ready' || (everReady && (state.phase === 'offline' || state.phase === 'connecting'));
