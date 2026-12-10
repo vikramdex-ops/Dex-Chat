@@ -66,6 +66,7 @@ try {
   await settle(1200);
   assert.equal(await zoomLabel(), 'Page', 'a drawing sheet opens whole');
   assert.match(await page.locator(".pdfv-meta").innerText(), /A0/);
+  assert.doesNotMatch(await page.locator('.pdfv-meta').innerText(), /slower way/i, 'a file PDFium draws says nothing about engines');
   let st = await canvasStats();
   assert.equal(st.tiles, 0, 'the whole sheet fits one canvas');
   // 100%: real size, a sheet far bigger than the screen: tiles, never a giant canvas
@@ -186,6 +187,8 @@ try {
   await page.getByLabel('Password').fill('site42');
   await page.getByRole('button', { name: 'Open', exact: true }).click();
   await settle(800);
+  // PDFium has no password for it: the whole file is PDF.js's, and the viewer says so in one quiet line
+  await page.waitForFunction(() => /drawn the slower way/i.test(document.querySelector('.pdfv-meta')?.textContent ?? ''), null, { timeout: 10000 });
   await page.keyboard.press('Control+f');
   await page.getByRole('search').getByLabel('Find in this PDF').fill('confidential');
   await page.waitForFunction(() => document.querySelector('.pdfv-count')?.textContent === '1 of 1', null, { timeout: 20000 });
