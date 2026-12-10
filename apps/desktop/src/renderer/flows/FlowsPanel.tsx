@@ -408,11 +408,11 @@ function Workbench({ convId, session, focus }: { convId: string | null; session:
             <div><dt>Last run</dt><dd>{(() => { const f = flows?.find((x) => x.id === editing.id); return f?.lastRun ? `${relativeTime(f.lastRun.at)} · ${OUTCOME[resultOf(f.lastRun)].label}` : 'Never'; })()}</dd></div>
           </dl>
 
-          {!readOnly && issues.length > 0 && (
+          {(readOnly ? blocking.length > 0 : issues.length > 0) && (
             <section aria-label="What is missing">
-              <div className="fl-section-head"><span className="fl-k">{blocking.length ? 'Fix before saving' : 'Worth a look'}</span><span className="faint">{blocking.length ? 'The rule cannot be saved or turned on until these are fixed.' : 'The rule can be saved; these are only warnings.'}</span></div>
+              <div className="fl-section-head"><span className="fl-k">{readOnly ? 'Needs fixing' : blocking.length ? 'Fix before saving' : 'Worth a look'}</span><span className="faint">{readOnly ? 'This rule cannot work as it stands. Ask its owner, a moderator or an administrator to change it.' : blocking.length ? 'The rule cannot be saved or turned on until these are fixed.' : 'The rule can be saved; these are only warnings.'}</span></div>
               <ul className="fl-issues">
-                {issues.map((i, k) => <li key={k} className={i.level}><button type="button" onClick={() => setNode(i.nodeId)}><span className="mono" translate="no">{partName(editing.graph, i.nodeId)}</span><span>{i.message}</span></button></li>)}
+                {(readOnly ? blocking : issues).map((i, k) => <li key={k} className={i.level}><button type="button" onClick={() => setNode(i.nodeId)}><span className="mono" translate="no">{partName(editing.graph, i.nodeId)}</span><span>{i.message}</span></button></li>)}
               </ul>
             </section>
           )}
