@@ -3,8 +3,11 @@
 // projectFromText is that reading, used once by the hub to fill the field for Spaces made earlier
 // (apps/hub/src/messaging.ts) and by apps talking to a hub that has no field yet.
 
-/** A job number inside other text. */
-export const JOB_RE = /\b[A-Z]{1,3}-?\d{2,6}\b/;
+/**
+ * A job number inside other text. Never a piece of a longer code: not after "x-" or "x." (the P-1001 in
+ * line 6-P-1001-A1, the AB-12 in X-AB-12) and not before a decimal (the B31 in B31.3).
+ */
+export const JOB_RE = /(?<![A-Za-z0-9][-.])\b[A-Z]{1,3}-?\d{2,6}\b(?!\.\d)/;
 /** A job number by itself, as someone types it. */
 export const JOB_ONLY = /^[A-Z]{1,3}-?\d{2,6}$/;
 
