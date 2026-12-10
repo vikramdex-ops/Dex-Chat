@@ -14,7 +14,7 @@ import { describeFailure, loadPdfjs, openPdf } from './pdfjs.ts';
 import type { PdfFailure, PdfSource } from './pdfjs.ts';
 import {
   PDF_TO_CSS, ZOOM_MAX, anchorAt, clampZoom, currentPage, fitPageZoom, fitWidthZoom, layoutPages, minZoomFor, pagesInView,
-  paperName, rotatedSize, scrollForAnchor, sizeInMm, stepZoom, visibleInPage,
+  paperName, previewBox, rotatedSize, scrollForAnchor, sizeInMm, stepZoom, textKindOf, visibleInPage,
 } from './tiles.ts';
 import type { Anchor, Rect, Size } from './tiles.ts';
 import { copyText, findMatches, matchBoxes } from './textsearch.ts';
@@ -46,6 +46,8 @@ type Fit = 'width' | 'page' | null;
 type Hit = { page: number; start: number; end: number; boxes: Box[] };
 
 const MAX_HITS = 5000;
+/** Pages read for their text when a file opens; a longer file is called textless only if all of it was read. */
+const TEXT_SCAN_PAGES = 400;
 /** Drawings (landscape, or bigger than A3) open whole; documents open to the width. */
 const opensWhole = (s: Size) => s.w > s.h || s.w * s.h > 842 * 1191 * 1.05;
 const SETTLE_MS = 160;
@@ -159,7 +161,7 @@ export default function PdfViewer({ name, size, load, onDownload, onOpenExternal
         // the text is read once the first sheet is drawn (or soon after, if nothing gets drawn)
         const e = eng;
         let reading = false;
-        const read = () => { if (reading || !alive) return; reading = true; e.onDrawn = null; void e.scanText((n, withText) => { if (alive) setScan({ read: n, withText }); }); };
+        const read = () => { if (reading || !alive) return; reading = true; e.onDrawn = null; void e.scanText((n, withText) => { if (alive) setScan({ read: n, withText }); }, TEXT_SCAN_PAGES); };
         e.onDrawn = read;
         setTimeout(read, 1500);
         void eng.loadAllInfo(() => { if (alive) setSizes(all()); });
@@ -171,10 +173,10 @@ export default function PdfViewer({ name, size, load, onDownload, onOpenExternal
   }, [attempt]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------------------------------------------------------------- what text it has
-  const scanned = Math.min(sizes.length, 400);
-  const textRead = !!scan && scan.read >= scanned;
-  /** 'none': every page read and none holds text (a scan: pictures of pages). */
-  const textKind: 'checking' | 'all' | 'some' | 'none' = !textRead ? 'checking' : scan!.withText === 0 ? 'none' : scan!.withText < scan!.read ? 'some' : 'all';
+  const textKind = textKindOf(sizes.length, scan?.read ?? 0, scan?.withText ?? 0, TEXT_SCAN_PAGES);
+  /** Every page that is going to be read has been: a search need not wait for more typing. */
+  const textRead = !!scan && scan.read >= Math.min(sizes.length, TEXT_SCAN_PAGES);
+  /** Every page read and none holds text (a scan, or text turned into lines): search and selection are off. */
   const noText = textKind === 'none';
 
   // ---------------------------------------------------------------- the view
@@ -256,7 +258,22 @@ export default function PdfViewer({ name, size, load, onDownload, onOpenExternal
     engine.update({ scale: settled * PDF_TO_CSS, dpr: window.devicePixelRatio || 1, rotation, visible, near: mounted.filter((i) => !visible.has(i)) });
   }, [engine, settled, zoom, rotation, mounted, layout, view, fit]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => { engine?.setTextLayers(tool === 'text'); }, [engine, tool]);
+  // the text layer is there for the Select text tool, and stays while text chosen with it is still selected (Copy text copies it)
+  const [selected, setSelected] = useState(false);
+  const chosenText = useRef('');
+  useEffect(() => {
+    const on = () => {
+      const sel = document.getSelection();
+      const here = !!sel && !sel.isCollapsed && !!stage.current?.contains(sel.anchorNode);
+      // the Hand tool makes the text unselectable, and the selection then reads as empty: its words are remembered
+      const words = here ? sel!.toString() : '';
+      if (!here) chosenText.current = ''; else if (words) chosenText.current = words;
+      setSelected(here);
+    };
+    document.addEventListener('selectionchange', on);
+    return () => document.removeEventListener('selectionchange', on);
+  }, []);
+  useEffect(() => { engine?.setTextLayers(tool === 'text' || selected); }, [engine, tool, selected]);
   useEffect(() => { if (noText) setTool('hand'); }, [noText]);
 
   // ---------------------------------------------------------------- gestures
@@ -394,7 +411,7 @@ export default function PdfViewer({ name, size, load, onDownload, onOpenExternal
     setBusy('copy');
     try {
       const sel = window.getSelection();
-      const chosen = sel && stage.current?.contains(sel.anchorNode) ? sel.toString().trim() : '';
+      const chosen = sel && !sel.isCollapsed && stage.current?.contains(sel.anchorNode) ? (sel.toString().trim() || chosenText.current.trim()) : '';
       const text = chosen || copyText(await engine.text(cur));
       if (!text) { toast(`Page ${cur + 1} has no text to copy. It may be a scan.`, true); return; }
       await writeClipboard(text);
@@ -461,7 +478,7 @@ export default function PdfViewer({ name, size, load, onDownload, onOpenExternal
         <span className="pdfv-title">
           <span className="sb-name" translate="no" title={name}>{name}</span>
           <span className="pdfv-meta mono">{meta.map((m, k) => <span key={k}>{k ? ' · ' : ''}<span translate={k === 1 && status.kind === 'ready' ? undefined : 'no'}>{m}</span></span>)}
-            {ready && textKind !== 'checking' && (noText
+            {ready && textKind !== 'checking' && textKind !== 'unknown' && (noText
               ? <span className="pdfv-kind scan" title="Its pages hold no text: it is a scan, or a drawing whose text was turned into lines. It can be read, but not searched or copied from here."><Glyph name="scan" size={11} /><span>No text to search</span></span>
               : <button className="pdfv-kind" title="Find in this PDF (Ctrl+F)" onClick={openFind}><Icon name="search" size={11} /><span>{textKind === 'all' ? 'Searchable text' : `Searchable text on ${scan!.withText} of ${scan!.read} pages`}</span></button>)}
           </span>
@@ -621,21 +638,21 @@ function Thumb({ i, engine, on, rotation, hits, onPick, root }: { i: number; eng
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const io = new IntersectionObserver((e) => { if (e.some((x) => x.isIntersecting)) { setSeen(true); io.disconnect(); } }, { root: root.current, rootMargin: '200px' });
+    const io = new IntersectionObserver((e) => setSeen(e[e.length - 1].isIntersecting), { root: root.current, rootMargin: '200px' });
     io.observe(el);
     return () => io.disconnect();
   }, [root]);
+  // the picture is held only while the thumbnail is in the strip's view, so a long file keeps few
   useEffect(() => {
     if (!seen) return;
     let alive = true;
     void engine.thumbnail(i).then((u) => { if (alive) setSrc(u); }).catch(() => {});
-    return () => { alive = false; };
+    return () => { alive = false; engine.releaseThumbnail(i); setSrc(null); };
   }, [seen, engine, i]);
   const info = engine.info(i);
   const s = info ? rotatedSize(info.size, rotation) : { w: 3, h: 4 };
   // the picture is the page unturned: it is turned here, in its box, to follow the reader's rotation
-  const side = rotation % 180 !== 0;
-  const turned: CSSProperties = side ? { width: `${(100 * s.h) / s.w}%`, height: `${(100 * s.w) / s.h}%`, transformOrigin: '0 0', transform: RAW_TRANSFORM[rotation] } : { transform: RAW_TRANSFORM[rotation] === 'none' ? undefined : RAW_TRANSFORM[rotation], transformOrigin: '0 0' };
+  const turned: CSSProperties = { ...previewBox(info ? info.size.w / info.size.h : 0.75, rotation), transformOrigin: '0 0' };
   return (
     <button ref={ref} className={`pdfv-thumb${on ? ' on' : ''}`} data-thumb={i} aria-current={on ? 'page' : undefined} aria-label={`Page ${i + 1}`} onClick={() => onPick(i)}>
       <span className="pdfv-thumb-img" style={{ aspectRatio: `${s.w} / ${s.h}` }}>{src && <img src={src} alt="" draggable={false} style={turned} />}</span>

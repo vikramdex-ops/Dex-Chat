@@ -7,6 +7,7 @@ import {
   BASE_MAX_PX, PDF_TO_CSS, PIXEL_BUDGET, SINGLE_MAX_PX, SINGLE_MAX_SIDE, TILE_PX, ZOOM_MAX, ZOOM_MIN,
   anchorAt, clampZoom, currentPage, evict, fitPageZoom, fitWidthZoom, layoutPages, minZoomFor, pagesInView, paperName, planPage,
   rotatedSize, scrollForAnchor, stepZoom, tilesFor, visibleInPage,
+  evictLru, nextJob, previewBox, textKindOf, tilesAt,
 } from '../src/renderer/pdf/tiles.ts';
 import { copyText, findMatches, matchBoxes, matchSegments, pageText, queryPattern } from '../src/renderer/pdf/textsearch.ts';
 
@@ -172,4 +173,66 @@ test('PDF text search: case, spaces and line breaks, Hindi, and boxes on the rig
   const w = pageText([{ str: 'IIWW', transform: [10, 0, 0, 10, 0, 100], width: 80, height: 10 }]);
   const [ww] = matchBoxes(w, findMatches(w, 'WW', 0)[0], view, ruler);
   assert.ok(Math.abs(ww.left * 612 - 20) < 0.01 && Math.abs(ww.width * 612 - 60) < 0.01);
+});
+
+// ---------------------------------------------------------------- the engine's rules
+
+test("a page's picture turned a quarter fills the turned box: the sides it has to fill swap", () => {
+  const a2 = 1684 / 1191; // a landscape sheet
+  assert.deepEqual(previewBox(a2, 0), { width: '100%', height: '100%', transform: 'none' });
+  assert.equal(previewBox(a2, 180).width, '100%');
+  for (const rot of [90, 270]) {
+    const b = previewBox(a2, rot);
+    // the turned box is 1191 wide and 1684 high; the unturned picture must be 1684 by 1191 inside it
+    assert.ok(Math.abs((parseFloat(b.width) / 100) * 1191 - 1684) < 0.01, `width at ${rot}`);
+    assert.ok(Math.abs((parseFloat(b.height) / 100) * 1684 - 1191) < 0.01, `height at ${rot}`);
+    assert.ok(b.transform.startsWith(`rotate(${rot}deg)`));
+  }
+  assert.equal(previewBox(a2, 450).transform, previewBox(a2, 90).transform);
+  assert.equal(previewBox(0, 90).width, '100%', 'a page of unknown shape is not stretched');
+});
+
+test('pictures are let go least recently used first, and never one that is on screen', () => {
+  const order = ['0', '1', '2', '3', '4']; // oldest first
+  assert.deepEqual(evictLru(order, () => false, 3), ['0', '1']);
+  assert.deepEqual(evictLru(order, (k) => k === '0' || k === '1', 3), ['2', '3'], 'what is shown stays');
+  assert.deepEqual(evictLru(order, () => true, 3), [], 'everything on screen: the cap gives way');
+  assert.deepEqual(evictLru(order, () => false, 9), []);
+});
+
+test('thumbnails are drawn only when nothing for the view waits, nearest the view first', () => {
+  const view = { page: 3, prio: 1 };
+  const ahead = { page: 4, prio: 10 };
+  const t0 = { page: 0, prio: 50, keep: true };
+  const t5 = { page: 5, prio: 50, keep: true };
+  assert.equal(nextJob([t0, ahead, view, t5], 0, [3]), view);
+  assert.equal(nextJob([t0, ahead, t5], 0, [3]), ahead, 'a page drawn ahead goes before any thumbnail');
+  assert.equal(nextJob([t0, t5], 1, [3]), null, 'a thumbnail does not start beside another drawing');
+  assert.equal(nextJob([t0, t5], 0, [3]), t5, 'the thumbnail nearest the view');
+  assert.equal(nextJob([t0, { ...view, cancelled: true }], 0, [3]), t0, 'a cancelled drawing holds nothing up');
+  assert.equal(nextJob([], 0, []), null);
+});
+
+test('a file is called textless only when every page was read', () => {
+  assert.equal(textKindOf(6, 0, 0, 400), 'checking');
+  assert.equal(textKindOf(6, 3, 3, 400), 'checking');
+  assert.equal(textKindOf(6, 6, 6, 400), 'all');
+  assert.equal(textKindOf(6, 6, 4, 400), 'some');
+  assert.equal(textKindOf(6, 6, 0, 400), 'none');
+  // 900 pages, the first 400 read: scans at the front say nothing about the rest
+  assert.equal(textKindOf(900, 400, 0, 400), 'unknown');
+  assert.equal(textKindOf(900, 400, 12, 400), 'some');
+  assert.equal(textKindOf(900, 200, 0, 400), 'checking');
+});
+
+test('tiles of a page just outside the view are kept: those of this zoom and rotation, no others', () => {
+  const drawn = ['2|b|0@2.66667', '2|t|0@2.66667|0,0', '2|t|0@2.66667|1,0', '2|t|90@2.66667|0,0', '2|t|0@1.33333|0,0', '12|t|0@2.66667|0,0', '3|t|0@2.66667|0,0'];
+  assert.deepEqual(tilesAt(drawn, 2, '0@2.66667'), ['2|t|0@2.66667|0,0', '2|t|0@2.66667|1,0']);
+  assert.deepEqual(tilesAt(drawn, 1, '0@2.66667'), []);
+});
+
+test('whole-page canvases kept for pages out of view fit their own, smaller budget', () => {
+  const kept = [1, 2, 3, 4].map((n) => ({ key: `${n}|s|0@1`, pixels: 4_000_000, needed: false, lastUsed: n }));
+  assert.deepEqual(evict(kept, 12_000_000), ['1|s|0@1'], 'the page left longest ago goes first');
+  assert.deepEqual(evict(kept.slice(1), 12_000_000), []);
 });

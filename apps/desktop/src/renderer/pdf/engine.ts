@@ -10,7 +10,7 @@
 // put straight back.
 import type { PDFDocumentProxy, PDFPageProxy, RenderTask, TextLayer } from 'pdfjs-dist';
 import type { PdfLib } from './pdfjs.ts';
-import { PIXEL_BUDGET, evict, planPage, rotatedSize, tilesFor } from './tiles.ts';
+import { PIXEL_BUDGET, evict, evictLru, nextJob, planPage, previewBox, rotatedSize, tilesAt, tilesFor } from './tiles.ts';
 import type { Rect, Size } from './tiles.ts';
 import { pageText } from './textsearch.ts';
 import type { PageText, TextRun } from './textsearch.ts';
@@ -31,7 +31,7 @@ export interface DrawView { scale: number; dpr: number; rotation: number; visibl
 type TextContent = Awaited<ReturnType<PDFPageProxy['getTextContent']>>;
 
 interface Drawn { key: string; canvas: HTMLCanvasElement; pixels: number; needed: boolean; lastUsed: number; page: number; whole: boolean }
-interface Job { key: string; page: number; prio: number; keep?: boolean; cancelled?: boolean; task?: RenderTask | null; run: (job: Job) => Promise<void> }
+interface Job { key: string; page: number; prio: number; keep?: boolean; cancelled?: boolean; preempted?: boolean; task?: RenderTask | null; run: (job: Job) => Promise<void> }
 interface Slot { layer: HTMLElement; text: HTMLElement; textLayer?: TextLayer; textGen: number; preview?: HTMLImageElement; previewRot?: number }
 
 const CONCURRENCY = 2;
@@ -43,8 +43,6 @@ const KEPT_OUT_OF_VIEW = 12_000_000;
 const TEXTS_KEPT = 60;
 /** Longer side of a page's small picture, in pixels: sharp in the page strip, a soft stand-in on the sheet. */
 const PREVIEW_PX = 1000;
-/** How a picture drawn the page's own way up is turned to follow the reader's rotation. */
-const TURN: Record<number, string> = { 0: 'none', 90: 'rotate(90deg) translateY(-100%)', 180: 'rotate(180deg) translate(-100%, -100%)', 270: 'rotate(270deg) translateX(-100%)' };
 export class PdfEngine {
   readonly doc: PDFDocumentProxy;
   readonly count: number;
@@ -63,6 +61,8 @@ export class PdfEngine {
   private readonly capturing = new Map<string, Promise<void>>();
   /** Pictures handed in from outside (the message's own first page): not this engine's to free. */
   private readonly lent = new Set<string>();
+  /** Pages whose picture the page strip is showing right now. */
+  private readonly held = new Map<number, number>();
   /** The rotation each page's drawing operations were boxed at (PDF.js records them once a page). */
   private readonly boxRot = new Map<number, number>();
   private textOn = false;
@@ -113,6 +113,7 @@ export class PdfEngine {
     if (prev) this.detach(i);
     const slot: Slot = { layer, text, textGen: 0 };
     this.slots.set(i, slot);
+    this.touch(String(i));
     this.showPreview(i, slot);
     // what was drawn of this page the last time it was in view
     for (const d of this.drawn.values()) if (d.page === i) layer.appendChild(d.canvas);
@@ -135,6 +136,7 @@ export class PdfEngine {
     this.queue = this.queue.filter((j) => !j.cancelled);
     for (const j of this.running.values()) if (j.page === i && !j.keep) { j.cancelled = true; j.task?.cancel(); }
     this.budget();
+    this.release(i);
   }
 
   /** The text layer is built only while text is being selected: thousands of spans a page that would otherwise be laid out again at every zoom step. */
@@ -158,7 +160,7 @@ export class PdfEngine {
   /** Put the page's small picture under whatever is drawn, turned the reader's way, so the sheet is never blank. */
   private showPreview(i: number, slot: Slot): void {
     const url = this.thumbUrls.get(String(i));
-    if (!url) return;
+    if (!url) { if (slot.preview) { slot.preview.remove(); slot.preview = undefined; } return; }
     const rot = (((this.last?.rotation ?? 0) % 360) + 360) % 360;
     if (slot.preview?.src === url && slot.previewRot === rot) return;
     const img = slot.preview ?? document.createElement('img');
@@ -172,11 +174,8 @@ export class PdfEngine {
       slot.layer.prepend(img);
     } else if (img.src !== url) img.src = url;
     slot.previewRot = rot;
-    const side = rot % 180 !== 0;
     const info = this.infos[i];
-    const r = info ? info.size.w / info.size.h : 1;
-    // the picture is the page unturned; a quarter turn swaps the box it has to fill
-    Object.assign(img.style, { width: side ? `${100 / r}%` : '100%', height: side ? `${100 * r}%` : '100%', transformOrigin: '0 0', transform: TURN[rot] ?? 'none' });
+    Object.assign(img.style, { ...previewBox(info ? info.size.w / info.size.h : 1, rot), transformOrigin: '0 0' });
   }
 
   /** Keep a small picture of a page from a canvas that has just been drawn (no second drawing of the page), the page's own way up. */
@@ -208,15 +207,23 @@ export class PdfEngine {
 
   private storePreview(key: string, url: string): void {
     this.thumbUrls.set(key, url);
-    if (this.thumbUrls.size > THUMBS_KEPT) {
-      const [old, oldUrl] = this.thumbUrls.entries().next().value!;
-      if (!this.lent.delete(old)) URL.revokeObjectURL(oldUrl);
+    // the least recently shown go first, and never one that is on screen (a sheet near the view, or in the page strip)
+    const inUse = (k: string) => k === key || this.slots.has(Number(k)) || (this.held.get(Number(k)) ?? 0) > 0;
+    for (const old of evictLru([...this.thumbUrls.keys()], inUse, THUMBS_KEPT)) {
+      if (!this.lent.delete(old)) URL.revokeObjectURL(this.thumbUrls.get(old)!);
       this.thumbUrls.delete(old);
       this.thumbs.delete(old);
     }
     this.thumbWait.get(key)?.(url);
     const slot = this.slots.get(Number(key));
     if (slot) this.showPreview(Number(key), slot);
+  }
+
+  /** A picture that is being shown again counts as just used. */
+  private touch(key: string): string | undefined {
+    const url = this.thumbUrls.get(key);
+    if (url) { this.thumbUrls.delete(key); this.thumbUrls.set(key, url); }
+    return url;
   }
 
   /** Says on the page's layer whether everything this view needs of it is drawn (the viewer's tests time it). */
@@ -266,8 +273,10 @@ export class PdfEngine {
       const plan = planPage(disp.w * view.scale, disp.h * view.scale, view.dpr);
       const whole = plan.mode === 'single' ? 1 : plan.base;
       const key = this.need(`${i}|${plan.mode === 'single' ? 's' : 'b'}|${rot}@${(plan.devW / disp.w).toFixed(5)}`, i, 10, (job) => this.drawWhole(job, i, (plan.devW / disp.w) * whole, rot, slot, plan.mode !== 'single', view.rotation));
-      this.wanted.set(i, new Set([key]));
-      needed.add(key);
+      // tiles already drawn stay while the page is just outside the view: scrolling back and forth draws nothing again
+      const keys = new Set([key, ...(plan.mode === 'tiled' ? tilesAt(this.drawn.keys(), i, `${rot}@${(plan.devW / disp.w).toFixed(5)}`) : [])]);
+      this.wanted.set(i, keys);
+      for (const k of keys) needed.add(k);
     }
     for (const [i, frac] of view.visible) {
       const slot = this.slots.get(i);
@@ -301,7 +310,21 @@ export class PdfEngine {
     for (const j of this.running.values()) if (!j.keep && !needed.has(j.key)) { j.cancelled = true; j.task?.cancel(); }
     for (const i of this.slots.keys()) { this.sweep(i); this.mark(i); }
     this.budget();
+    // a thumbnail being drawn gives way to the view: one document's drawings run one after another, and a heavy page takes seconds
+    if (this.queue.some((j) => !j.keep)) for (const j of this.running.values()) if (j.keep && !j.preempted) { j.preempted = true; j.task?.cancel(); }
     this.pump();
+  }
+
+  /**
+   * Let go of what PDF.js keeps for a page that is neither near the view nor being drawn: its
+   * decoded images and operator list. Without this every page ever drawn or read stays in memory
+   * (gigabytes on a long file of scanned sheets).
+   */
+  private release(i: number): void {
+    if (this.dead || this.slots.has(i)) return;
+    for (const j of this.running.values()) if (j.page === i) return;
+    this.boxRot.delete(i);
+    void this.proxies.get(i)?.then((p) => { if (!this.slots.has(i)) p.cleanup(); }).catch(() => {});
   }
 
   private need(key: string, page: number, prio: number, run: (job: Job) => Promise<void>): string {
@@ -315,20 +338,13 @@ export class PdfEngine {
 
   private pump(): void {
     while (!this.dead && this.running.size < CONCURRENCY && this.queue.length) {
-      // A page's small picture comes free with its own drawing, and one document's drawings run
-      // one after another whatever is asked, so thumbnails go only when nothing for the view is
-      // waiting, one at a time, nearest the view first.
-      const busy = [...this.running.values()];
-      const idle = !busy.length && !this.queue.some((j) => !j.keep && !j.cancelled);
-      const at = this.last?.visible.size ? [...this.last.visible.keys()] : [0];
-      const prio = (j: Job) => (j.keep ? 50 + Math.min(...at.map((v) => Math.abs(v - j.page))) : j.prio);
-      const ready = this.queue.filter((j) => !j.cancelled && (!j.keep || idle)).sort((a, b) => prio(a) - prio(b));
-      const job = ready[0];
+      const job = nextJob(this.queue, this.running.size, this.last ? [...this.last.visible.keys()] : []);
       if (!job) break;
       this.queue = this.queue.filter((j) => j !== job && !j.cancelled);
       this.running.set(job.key, job);
       void job.run(job).catch(() => { /* cancelled, or the page could not be drawn */ }).finally(() => {
         this.running.delete(job.key);
+        this.release(job.page);
         this.pump();
       });
     }
@@ -435,7 +451,8 @@ export class PdfEngine {
   /** A small picture of a page the page's own way up (an object URL): taken from the page's own drawing when there is one, drawn after everything in view when there is not. */
   thumbnail(i: number): Promise<string> {
     const key = String(i);
-    const have = this.thumbUrls.get(key);
+    this.held.set(i, (this.held.get(i) ?? 0) + 1);
+    const have = this.touch(key);
     if (have) return Promise.resolve(have);
     let p = this.thumbs.get(key);
     if (p) return p;
@@ -447,6 +464,7 @@ export class PdfEngine {
           try {
             await this.capturing.get(key);
             if (this.thumbUrls.has(key)) return;
+            if (!this.held.get(i)) throw new Error('No longer in the page strip');
             const page = await this.page(i);
             const info = await this.loadInfo(i);
             const vp = page.getViewport({ scale: PREVIEW_PX / Math.max(info.size.w, info.size.h), rotation: info.rotate });
@@ -454,19 +472,30 @@ export class PdfEngine {
             canvas.width = Math.max(1, Math.round(vp.width));
             canvas.height = Math.max(1, Math.round(vp.height));
             job.task = page.render({ canvas, viewport: vp, background: '#ffffff', recordOperations: this.boxing(i, page, info.rotate) });
+            if (job.preempted) job.task.cancel();
             await job.task.promise;
             const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/jpeg', 0.85));
             canvas.width = 0;
             canvas.height = 0;
             if (!blob || this.dead) throw new Error('No thumbnail');
             if (!this.thumbUrls.has(key)) this.storePreview(key, URL.createObjectURL(blob));
-          } catch (e) { this.thumbs.delete(key); this.thumbWait.delete(key); reject(e); }
+          } catch (e) {
+            // it gave way to the view: it goes again when the view is drawn
+            if (job.preempted && !this.dead) { job.preempted = false; job.task = undefined; this.queue.push(job); return; }
+            this.thumbs.delete(key); this.thumbWait.delete(key); reject(e);
+          }
         },
       });
       this.pump();
     });
     this.thumbs.set(key, p);
     return p;
+  }
+
+  /** The page strip no longer shows this page's picture (it scrolled out of the strip). */
+  releaseThumbnail(i: number): void {
+    const n = (this.held.get(i) ?? 0) - 1;
+    if (n > 0) this.held.set(i, n); else this.held.delete(i);
   }
 
   /**
@@ -478,7 +507,10 @@ export class PdfEngine {
     let withText = 0;
     const n = Math.min(this.count, limit);
     for (let i = 0; i < n && !this.dead; i++) {
+      // the view goes first: reading a page's text takes the same worker its drawing needs
+      while (!this.dead && (this.queue.some((j) => !j.keep) || [...this.running.values()].some((j) => !j.keep))) await new Promise((r) => setTimeout(r, 60));
       try { if (/\S/.test((await this.text(i)).text)) withText++; } catch { /* a page that cannot be read has no text */ }
+      this.release(i);
       if (i >= TEXTS_KEPT && !this.slots.has(i)) this.texts.delete(i);
       if (!this.dead) onPage(i + 1, withText);
     }
