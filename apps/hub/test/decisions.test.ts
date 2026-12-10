@@ -176,7 +176,7 @@ test('reaching an end confirms a response for Automations, with the choice and t
   assert.equal(runs.length, 1);
   assert.equal(runs[0].event, 'Ravi reached “Approved” in a Decision in Approvals');
   // the Decision's message shows what the rule did
-  assert.deepEqual((await priya.request('msg.get', { messageId: msg.id })).auto?.runs.map((r) => [r.name, r.outcome, r.did]), [['Approved', 'ok', 'Reminder set for Ravi']]);
+  assert.deepEqual((await priya.request('msg.get', { messageId: msg.id })).auto?.runs.map((r) => [r.name, r.outcome, r.did]), [['Approved', 'ok', 'Reminder set']]);
   const rem = await ravi.request('remind.list');
   assert.equal(rem.length, 1);
   assert.equal(rem[0].text, 'Send to site (Approved)');

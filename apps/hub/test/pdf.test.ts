@@ -68,7 +68,7 @@ test('a scanned PDF has no text layer; labels drawn twice read once', () => {
 
 test('words that only look like labels do not count', () => {
   const t = titleBlock(['Reviewed by: Priya', 'REVISION HISTORY', 'Project title: Jamnagar', 'Revisions are listed below']);
-  assert.deepEqual(t, { title: null, revision: null, number: null });
+  assert.deepEqual(t, { title: null, revision: null, number: null, line: null });
 });
 
 test('files that are not PDFs, encrypted PDFs and broken PDFs are refused without crashing', () => {
@@ -93,7 +93,7 @@ test('files that are not PDFs, encrypted PDFs and broken PDFs are refused withou
 // ------------------------------------------------------------------ title blocks read by position
 // Each test draws the same facts in a different layout: nothing in the reader knows a template.
 const cell = (x: number, y: number, text: string, size = 9, dir: [number, number] = [1, 0]): Fragment => ({ x, y, size, text, seq: 0, dx: dir[0], dy: dir[1] });
-const read = (cells: Fragment[]) => titleBlock([], [cells]);
+const read = (cells: Fragment[]) => { const { line, ...rest } = titleBlock([], [cells]); return line === null ? rest : { ...rest, line }; };
 
 test('by position: a row of headings with each value in the cell under it, whatever its alignment', () => {
   // the ADNOC isometric sheet: "LINE ID" over the number, "REV" over the revision, values centred
@@ -103,9 +103,12 @@ test('by position: a row of headings with each value in the cell under it, whate
     cell(1137, 114, "DOCUMENT CLASS' NO:", 8.8), cell(1289, 113, '62', 9.9), cell(1433, 113, 'MM5162-868-OD', 9.9), cell(1553, 113, '1', 9.9), cell(1565, 115, 'OF', 8), cell(1580, 113, '3', 9.9), cell(1626, 114, 'E1', 9.9),
     cell(1136, 82, 'COMPANY ISO DWG NO:', 8.8), cell(1137, 32, 'LINE NUMBER:', 8.8), cell(1235, 32, 'MM5162-868-OD-2"-11312003-N', 8.8),
   ];
-  assert.deepEqual(read(sheet), { title: null, revision: 'E1', number: 'MM5162-868-OD' });
-  // the same sheet at three times the size, and with the values left-aligned under their headings
-  assert.deepEqual(read(sheet.map((f) => ({ ...f, x: f.x * 3, y: f.y * 3, size: f.size * 3 }))), { title: null, revision: 'E1', number: 'MM5162-868-OD' });
+  // the sheet labels a line, not a drawing number ("COMPANY ISO DWG NO:" is blank): it is reported as the line
+  const found = { title: null, revision: 'E1', number: null, line: 'MM5162-868-OD-2"-11312003-N' };
+  assert.deepEqual(read(sheet), found);
+  assert.deepEqual(read(sheet.filter((f) => !/^LINE NUMBER|11312003/.test(f.text))), { ...found, line: 'MM5162-868-OD' }, 'the cell under LINE ID');
+  // the same sheet at three times the size
+  assert.deepEqual(read(sheet.map((f) => ({ ...f, x: f.x * 3, y: f.y * 3, size: f.size * 3 }))), found);
   assert.deepEqual(read([cell(100, 50, 'DWG NO', 8), cell(300, 50, 'SHEET', 8), cell(400, 50, 'REV', 8), cell(100, 36, 'P12513-12-01-15-2110', 8), cell(300, 36, '1 OF 2', 8), cell(400, 36, 'B', 8)]),
     { title: null, revision: 'B', number: 'P12513-12-01-15-2110' });
   // a blank cell stays blank: the value of the heading beside it is not borrowed
@@ -147,9 +150,14 @@ test('by position: what is not a title block is left alone', () => {
   assert.deepEqual(read([cell(60, 50, 'Document Title', 9), cell(160, 50, 'Supersedes N.:', 9)]), { title: null, revision: null, number: null });
   // two headings of equal standing that disagree: neither is taken
   assert.equal(read([cell(60, 50, 'REV:', 9), cell(90, 50, 'B', 9), cell(300, 50, 'REV:', 9), cell(330, 50, 'C', 9)]).revision, null);
-  // a line number stands in only when the sheet has no number of its own
-  assert.equal(read([cell(60, 50, 'LINE NUMBER:', 9), cell(140, 50, '6"-P-1001-A1A', 9)]).number, '6"-P-1001-A1A');
-  assert.equal(read([cell(60, 50, 'LINE NUMBER:', 9), cell(140, 50, '6"-P-1001-A1A', 9), cell(60, 30, 'DWG NO:', 9), cell(140, 30, 'ISO-1001', 9)]).number, 'ISO-1001');
+  // a pipe's line is never the drawing number: each is reported under its own label, or not at all
+  assert.deepEqual(read([cell(60, 50, 'LINE NUMBER:', 9), cell(140, 50, '6"-P-1001-A1A', 9)]), { title: null, revision: null, number: null, line: '6"-P-1001-A1A' });
+  assert.deepEqual(read([cell(60, 50, 'LINE NUMBER:', 9), cell(140, 50, '6"-P-1001-A1A', 9), cell(60, 30, 'DWG NO:', 9), cell(140, 30, 'ISO-1001', 9)]), { title: null, revision: null, number: 'ISO-1001', line: '6"-P-1001-A1A' });
+  // a title's second line is taken only when it is set like the first; anything else under it is not part of the title
+  const title = [cell(40, 90, 'DRAWING TITLE', 7), cell(40, 78, 'GENERAL ARRANGEMENT', 10)];
+  assert.equal(read([...title, cell(40, 66, 'PUMP HOUSE P-12', 10)]).title, 'GENERAL ARRANGEMENT PUMP HOUSE P-12');
+  assert.equal(read([...title, cell(40, 66, 'ADNOC ONSHORE', 6)]).title, 'GENERAL ARRANGEMENT', 'smaller text under the title is something else');
+  assert.equal(read([...title, cell(75, 66, 'FOR CONSTRUCTION', 10)]).title, 'GENERAL ARRANGEMENT', 'text that does not line up with the title is something else');
 });
 
 test('by position, from a real page: cells set apart in one text operator, on a turned page', () => {

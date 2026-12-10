@@ -4,8 +4,8 @@
 // words by a small model on this PC; a draft runs only after someone approves it.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import type { ActionKind, ConditionKind, Conversation, Department, Flow, FlowDryRun, FlowGraph, FlowIssue, FlowRun, FlowSample, Message, Session } from '@dex/core';
-import { FlowError, freshNodeId, lintGraph, validateGraph } from '@dex/core';
+import type { ActionKind, ConditionKind, Conversation, Department, Flow, FlowDryRun, FlowGraph, FlowIssue, FlowResult, FlowRun, FlowSample, Message, Session } from '@dex/core';
+import { FlowError, freshNodeId, lintGraph, resultOf, validateGraph } from '@dex/core';
 import { draftFlow } from '@dex/core/flow-describe';
 import type { DraftFlow } from '@dex/core/flow-describe';
 import { Icon, Popover, relativeTime, useToast } from '../ui.tsx';
@@ -39,9 +39,24 @@ const STARTER: FlowGraph = {
 };
 const snapshot = (e: Editing | null) => (e ? JSON.stringify([e.name, e.convId, e.graph]) : '');
 const sheetNo = (i: number) => `A-${String(i + 1).padStart(2, '0')}`;
-const OUTCOME: Record<FlowRun['outcome'], { cls: string; label: string }> = { ok: { cls: 'ok', label: 'Ran' }, failed: { cls: 'bad', label: 'Failed' }, limited: { cls: 'warn', label: 'Held back' }, partial: { cls: 'warn', label: 'Ran, nothing found' }, skipped: { cls: '', label: 'Skipped' } };
+const OUTCOME: Record<FlowResult, { cls: string; label: string }> = { ok: { cls: 'ok', label: 'Ran' }, failed: { cls: 'bad', label: 'Failed' }, limited: { cls: 'warn', label: 'Held back' }, partial: { cls: 'warn', label: 'Ran, not everything' }, skipped: { cls: '', label: 'Skipped' } };
 
 /** Everything wrong with the rule as it stands: fields not filled in (errors), and what could not work or is worth a look. */
+/**
+ * Why a saved rule cannot be saved again or turned on as it stands (a rule from before these checks,
+ * or one of two that share a name), in words that say what to do. Empty when nothing is wrong.
+ */
+function needsFixing(f: Flow, all: Flow[]): string {
+  const twin = all.some((o) => o.id !== f.id && o.convId === f.convId && o.name.trim().toLowerCase() === f.name.trim().toLowerCase());
+  const bad = issuesOf(f.graph).filter((i) => i.level === 'error');
+  if (!twin && !bad.length) return '';
+  return [
+    twin ? `Another rule here is also called “${f.name}”. Open one of them and give it a name that says what it does.` : '',
+    bad.length ? `${bad.length === 1 ? 'One part' : `${bad.length} parts`} of this rule cannot work: ${bad[0].message}` : '',
+    f.enabled ? 'It keeps running as it is until you change it; it cannot be saved or turned on again until this is fixed.' : 'It cannot be turned on until this is fixed.',
+  ].filter(Boolean).join(' ');
+}
+
 function issuesOf(g: FlowGraph): FlowIssue[] {
   const shape: FlowIssue[] = Object.entries(nodeErrors(g)).map(([nodeId, message]) => ({ nodeId, field: '', level: 'error', message }));
   let lint: FlowIssue[] = [];
@@ -318,6 +333,7 @@ function Workbench({ convId, session, focus }: { convId: string | null; session:
             <span className="fl-tab-name" translate="no">{f.name}</span>
             {office && <span className="fl-tab-scope" translate="no">{f.convId ? f.convName ?? 'Conversation' : 'Every Space'}</span>}
             <span className={`fl-dot${f.enabled ? ' on' : ''}${f.lastRun?.outcome === 'failed' ? ' bad' : ''}`} role="img" aria-label={f.enabled ? 'On' : 'Off'} />
+            {needsFixing(f, flows ?? []) && <span className="fl-tab-fix" title={needsFixing(f, flows ?? [])}>Needs fixing</span>}
           </button>
         ))}
         {current === 'new' && <button type="button" role="tab" aria-selected className="fl-tab"><span className="fl-tab-no">{editing?.draft ? 'Draft' : 'New'}</span><span className="fl-tab-name" translate="no">{editing?.name}</span></button>}
@@ -389,7 +405,7 @@ function Workbench({ convId, session, focus }: { convId: string | null; session:
             <div><dt>Rev</dt><dd>{editing.version ? `${editing.version}${dirty ? ' + changes' : ''}` : editing.draft ? 'Draft' : 'New'}</dd></div>
             <div><dt>State</dt><dd>{editing.id ? (editing.enabled ? 'On' : 'Off') : 'Not saved'}</dd></div>
             <div><dt>Owner</dt><dd translate="no">{owner}</dd></div>
-            <div><dt>Last run</dt><dd>{(() => { const f = flows?.find((x) => x.id === editing.id); return f?.lastRun ? `${relativeTime(f.lastRun.at)} · ${OUTCOME[f.lastRun.outcome].label}` : 'Never'; })()}</dd></div>
+            <div><dt>Last run</dt><dd>{(() => { const f = flows?.find((x) => x.id === editing.id); return f?.lastRun ? `${relativeTime(f.lastRun.at)} · ${OUTCOME[resultOf(f.lastRun)].label}` : 'Never'; })()}</dd></div>
           </dl>
 
           {!readOnly && issues.length > 0 && (
@@ -533,7 +549,7 @@ function TestRun({ editing, convId, users }: { editing: Editing; convId: string 
                 <li key={s.nodeId}>
                   <span className="mono fl-step-id">{s.nodeId.toUpperCase()}</span>
                   <span className="fl-step-kind">{ACTION_LABEL[s.kind]}</span>
-                  <span className={`chip ${s.status === 'failed' ? 'bad' : s.status === 'empty' ? 'warn' : s.status === 'skipped' ? '' : 'accent'}`}>{s.status === 'would' ? 'Would do' : s.status === 'empty' ? 'Would find nothing' : s.status === 'failed' ? 'Would fail' : 'Would be skipped'}</span>
+                  <span className={`chip ${s.status === 'failed' ? 'bad' : s.status === 'empty' ? 'warn' : s.status === 'skipped' ? '' : 'accent'}`}>{s.status === 'would' ? 'Would do' : s.status === 'empty' ? (s.kind === 'extract' ? 'Would find nothing' : 'Would not run') : s.status === 'failed' ? 'Would fail' : 'Would be skipped'}</span>
                   <span className="fl-step-note" translate="no">{s.note}</span>
                 </li>
               ))}
@@ -563,11 +579,11 @@ function RunLog({ runs }: { runs: FlowRun[] }) {
             {runs.map((r) => (
               <tr key={r.id}>
                 <td className="mono" title={new Date(r.at).toLocaleString()}>{relativeTime(r.at)}</td>
-                <td><span className={`chip ${OUTCOME[r.outcome].cls}`}>{OUTCOME[r.outcome].label}</span></td>
+                <td><span className={`chip ${OUTCOME[resultOf(r)].cls}`}>{OUTCOME[resultOf(r)].label}</span></td>
                 <td>
                   <div translate="no">{r.event}</div>
-                  {r.error && <div className={r.outcome === 'failed' ? 'fl-log-err' : 'fl-log-why faint'} translate="no">{r.outcome === 'skipped' ? `A condition did not hold: ${r.error}` : r.error}</div>}
-                  {r.steps.length > 0 && <div className="fl-log-steps faint" translate="no">{r.steps.map((s) => `${s.nodeId.toUpperCase()} ${s.status === 'done' ? '✓' : s.status === 'failed' ? '✗' : s.status === 'empty' ? '○ nothing found:' : '–'} ${s.note}`).join(' · ')}</div>}
+                  {r.error && <div className={r.outcome === 'failed' ? 'fl-log-err' : 'fl-log-why faint'} translate="no">{resultOf(r) === 'skipped' ? `A condition did not hold: ${r.error}` : r.error}</div>}
+                  {r.steps.length > 0 && <div className="fl-log-steps faint" translate="no">{r.steps.map((s) => `${s.nodeId.toUpperCase()} ${s.status === 'done' ? '✓' : s.status === 'failed' ? '✗' : s.status === 'empty' ? '○' : '–'} ${s.note}`).join(' · ')}</div>}
                 </td>
               </tr>
             ))}

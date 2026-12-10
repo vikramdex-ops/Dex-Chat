@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import https from 'node:https';
 import type { AddressInfo } from 'node:net';
-import type { Conversation, FileInfo, Flow, FlowGraph, FlowRun, Message } from '@dex/core';
+import type { Conversation, FileInfo, Flow, FlowGraph, FlowResult, FlowRun, Message } from '@dex/core';
+import { lintGraph, resultOf } from '@dex/core';
 import type { HubClient } from '@dex/core/client';
 import type { Hub } from '../src/hub.ts';
 import { office, me, send, nextEvent, nextClientId } from './office.ts';
@@ -27,7 +28,8 @@ async function sendFile(hub: Hub, c: HubClient, convId: string, name: string, da
   return c.request('msg.send', { convId, body, files: [f.id], clientId: nextClientId() });
 }
 
-const runsOf = async (c: HubClient, id: string): Promise<FlowRun[]> => c.request('flow.runs', { id });
+type Run = Omit<FlowRun, 'outcome'> & { outcome: FlowResult; wire: FlowRun['outcome'] };
+const runsOf = async (c: HubClient, id: string): Promise<Run[]> => (await c.request('flow.runs', { id })).map((r) => ({ ...r, outcome: resultOf(r), wire: r.outcome }));
 const dmText = async (c: HubClient, fromId: string): Promise<string[]> => {
   const convs = await c.request('conv.list');
   const dm = convs.find((x: Conversation) => x.kind === 'direct' && x.members.includes(fromId));
@@ -464,7 +466,7 @@ test('PDF → read title block → tag: the message shows the tag and the rule t
   assert.equal(seen.id, msg.id);
   assert.deepEqual(seen.auto?.tags, ['review']);
   assert.deepEqual(seen.auto?.runs.map((r) => [r.flowId, r.sheet, r.name, r.outcome]), [[flow.id, 'A-02', 'Review PDFs', 'ok']]);
-  assert.match(seen.auto!.runs[0].note, /title “GENERAL ARRANGEMENT”, revision C, number DDS-GA-101\. Tagged #review\./);
+  assert.match((await runsOf(priya, flow.id))[0].steps.map((s) => s.note).join(' '), /title “GENERAL ARRANGEMENT”, revision C, number DDS-GA-101\. Tagged #review\./);
   assert.equal(seen.auto!.runs[0].did, 'Title block read · Tagged #review');
   // two rules in one conversation never share a name
   await assert.rejects(priya.request('flow.save', { convId: sp.id, name: 'review pdfs', graph: reviewRule }), /Another rule here is already called “review pdfs”/);
@@ -486,7 +488,7 @@ test('a scanned PDF, and a PDF with no labelled title block, run as "nothing fou
   const seen = await shown;
   assert.deepEqual(seen.auto?.tags, ['review'], 'the tag step still ran');
   assert.equal(seen.auto?.runs[0].outcome, 'partial');
-  assert.match(seen.auto!.runs[0].note, /Could not read P12513-scan\.pdf: it has no text layer/);
+  assert.match((await runsOf(priya, flow.id))[0].steps[0].note, /Could not read P12513-scan\.pdf: it has no text layer/);
   assert.equal(seen.auto!.runs[0].did, 'No text layer, title block not read · Tagged #review');
   // text, but nothing under a title-block label: the plotted file's name in the metadata is not a title
   const bare = buildPdf({ pages: [{ content: 'BT /F1 9 Tf 1 0 0 1 50 500 Tm (HAIL AND GHASHA DEVELOPMENT PROJECT) Tj ET' }], info: { Title: 'MM5162-868-PA.sha' } });
@@ -512,8 +514,7 @@ test('a failed run shows on the message and tells the owner why; a held conditio
   await sendFile(hub, priya, sp.id, 'MTO.xlsx', Buffer.from('a sheet'));
   const seen = await shown;
   assert.deepEqual(seen.auto?.tags, [], 'the step after the failure did not run');
-  assert.deepEqual(seen.auto?.runs.map((r) => [r.outcome, r.note]), [['failed', 'That file is not a PDF.']]);
-  assert.equal(seen.auto!.runs[0].did, 'Read the PDF title block failed: That file is not a PDF.');
+  assert.deepEqual(seen.auto?.runs.map((r) => [r.outcome, r.did]), [['failed', 'Read the PDF title block failed']]);
   await hub.flows.idle();
   const run = (await runsOf(priya, flow.id))[0];
   assert.deepEqual([run.outcome, run.error, run.steps.map((s) => s.status).join()], ['failed', 'That file is not a PDF.', 'failed,skipped']);
@@ -525,11 +526,11 @@ test('a failed run shows on the message and tells the owner why; a held conditio
   const here = await send(priya, sp.id, 'urgent: weld map');
   await hub.flows.idle();
   const runs = await runsOf(owner, wide.id);
-  assert.deepEqual(runs.map((r) => [r.outcome, r.messageId]).sort(), [['ok', here.id], ['skipped', away.id]].sort());
-  assert.match(runs.find((r) => r.outcome === 'skipped')!.error!, /It happened in Site, which the rule does not watch/);
+  assert.deepEqual(runs.map((r) => [r.outcome, r.messageId]), [['ok', here.id]], 'what happens in a Space the rule does not watch is not logged');
   const msgs = async (convId: string) => { const l = await priya.request('msg.list', { convId }) as { messages: Message[] } | Message[]; return Array.isArray(l) ? l : l.messages; };
   assert.equal((await msgs(other.id)).find((m) => m.id === away.id)?.auto ?? null, null);
-  assert.deepEqual((await msgs(sp.id)).find((m) => m.id === here.id)?.auto?.runs.map((r) => [r.sheet, r.outcome]), [[null, 'ok']]);
+  assert.deepEqual((await msgs(sp.id)).find((m) => m.id === here.id)?.auto?.runs.map((r) => [r.sheet, r.outcome, r.name]), [[null, 'ok', null]], 'an office-wide rule\'s name is not shown to people who are not administrators');
+  assert.equal((await owner.request('msg.get', { messageId: here.id })).auto?.runs[0].name, 'Urgent');
 });
 
 test('a rule that could not work is not saved or turned on', async () => {
@@ -630,7 +631,7 @@ test('every kind of step says what it did on the message, in order', async () =>
     await hub.flows.idle();
     const a = await autoOf(ravi, msg.id);
     assert.equal(a?.runs[0].outcome, 'ok');
-    assert.equal(a?.runs[0].did, 'Title block read · Notified Ravi, Priya · Posted in Log · Posted in Steps · Reminder set for Ravi · Kept as a To do · Tagged #review · Webhook sent');
+    assert.equal(a?.runs[0].did, 'Title block read · People notified · Posted in another Space · Posted here · Reminder set · Kept as a To do · Tagged #review · Webhook sent');
     // and each of them really happened
     assert.ok((await dmText(ravi, systemId(hub))).some((b) => b.startsWith('PLOT PLAN rev B')));
     const inLog = await priya.request('msg.list', { convId: log.id }) as { messages: Message[] } | Message[];
@@ -708,11 +709,122 @@ test('edge cases for files: several PDFs, an encrypted PDF, an empty file, and t
   const empty1 = await sendFile(hub, priya, sp.id, 'empty-1.pdf', Buffer.from(''));
   const empty2 = await sendFile(hub, priya, sp.id, 'empty-2.pdf', Buffer.from(''));
   await hub.flows.idle();
-  assert.match((await autoOf(ravi, both.id))!.runs[0].note, /Read GA-5\.pdf: title “SECTION”, revision A, number GA-5\. Tagged #review\./);
-  assert.deepEqual([(await autoOf(ravi, locked.id))!.runs[0].outcome, (await autoOf(ravi, locked.id))!.runs[0].did, (await autoOf(ravi, locked.id))!.tags], ['failed', 'Read the PDF title block failed: The PDF is encrypted, so its text cannot be read.', []]);
-  for (const m of [empty1, empty2]) assert.equal((await autoOf(ravi, m.id))!.runs[0].did, 'Read the PDF title block failed: That file is not a PDF.');
+  assert.match((await runsOf(priya, flow.id)).at(-1)!.steps.map((s) => s.note).join(' '), /Read GA-5\.pdf: title “SECTION”, revision A, number GA-5\. Tagged #review\./);
+  assert.deepEqual([(await autoOf(ravi, locked.id))!.runs[0].outcome, (await autoOf(ravi, locked.id))!.runs[0].did, (await autoOf(ravi, locked.id))!.tags], ['failed', 'Read the PDF title block failed', []]);
+  for (const m of [empty1, empty2]) assert.equal((await autoOf(ravi, m.id))!.runs[0].did, 'Read the PDF title block failed');
   assert.deepEqual((await runsOf(priya, flow.id)).map((r) => r.outcome), ['failed', 'failed', 'failed', 'ok']);
   // the owner hears about each different trouble once, not once per file
   const told = (await dmText(priya, systemId(hub))).filter((b) => b.includes('Automation “Review PDFs” failed'));
   assert.deepEqual(told.map((b) => (/encrypted/.test(b) ? 'encrypted' : 'not a PDF')).sort(), ['encrypted', 'not a PDF']);
+});
+
+// ------------------------------------------------------------------ review of the first round: one test for each thing put right
+test('a message keeps its mark however many times the rule runs afterwards (the mark is not read from the trimmed log)', async () => {
+  const { hub, owner, priya } = await office();
+  const sp = await owner.request('conv.create', { kind: 'space', name: 'Marks', members: [me(priya)] });
+  const flow = await owner.request('flow.save', { convId: sp.id, name: 'Weld', graph: { trigger: { id: 't1', kind: 'message.matched', mode: 'keywords', pattern: 'weld' }, conditions: [], actions: tagStep('weld') } });
+  const first = await send(priya, sp.id, 'weld map issued');
+  await hub.flows.idle();
+  // what trimming the log to its last runs does to an older message's run
+  hub.store.db.prepare('DELETE FROM flow_runs WHERE flow_id = ?').run(flow.id);
+  assert.equal((await runsOf(owner, flow.id)).length, 0);
+  assert.deepEqual((await autoOf(priya, first.id))?.runs.map((r) => [r.name, r.outcome, r.did]), [['Weld', 'ok', 'Tagged #weld']]);
+});
+
+test('apps from before "partial" and "skipped" are sent an outcome they know; the real one rides beside it', async () => {
+  const { hub, owner, priya, ravi } = await office();
+  const sp = await owner.request('conv.create', { kind: 'space', name: 'Old apps', members: [me(priya), me(ravi)] });
+  const flow = await owner.request('flow.save', { convId: sp.id, name: 'Review PDFs', graph: { ...reviewRule, conditions: [{ id: 'c1', kind: 'author', people: [{ kind: 'user', id: me(priya) }], exclude: false }] } });
+  const ran = nextEvent<{ flowId: string; run: FlowRun }>(owner, 'flow.ran', (d) => d.flowId === flow.id);
+  await sendFile(hub, priya, sp.id, 'scan.pdf', buildPdf({ pages: [{ content: 'q 500 0 0 700 0 0 cm /Im0 Do Q' }] }));
+  assert.deepEqual([(await ran).run.outcome, (await ran).run.result], ['ok', 'partial']);
+  await sendFile(hub, ravi, sp.id, 'other.pdf', pdfFile(['X'], 'A', 'X-1'));
+  await hub.flows.idle();
+  const known = ['ok', 'failed', 'limited'];
+  const raw = await owner.request('flow.runs', { id: flow.id });
+  assert.deepEqual(raw.map((r) => [r.outcome, r.result]), [['limited', 'skipped'], ['ok', 'partial']]);
+  assert.ok(raw.every((r) => known.includes(r.outcome)));
+  const listed = (await owner.request('flow.list', { convId: sp.id })).find((f) => f.id === flow.id)!;
+  assert.ok(known.includes(listed.lastRun!.outcome));
+});
+
+test('runs a condition stood back from are few, and never push real runs out of the log', async () => {
+  const { hub, owner, priya, ravi } = await office();
+  const sp = await owner.request('conv.create', { kind: 'space', name: 'Skips', members: [me(priya), me(ravi)] });
+  const flow = await owner.request('flow.save', { convId: sp.id, name: 'From Priya', graph: { trigger: { id: 't1', kind: 'message.matched', mode: 'keywords', pattern: 'weld' }, conditions: [{ id: 'c1', kind: 'author', people: [{ kind: 'user', id: me(priya) }], exclude: false }], actions: tagStep('weld') } });
+  await send(priya, sp.id, 'weld one');
+  let seen = 0;
+  const count = (name: string, d: unknown) => { if (name === 'flow.ran' && (d as { run: FlowRun }).run.result === 'skipped') seen++; };
+  owner.on('event', count);
+  for (let i = 0; i < 12; i++) await send(ravi, sp.id, `weld from ravi ${i}`);
+  await hub.flows.idle();
+  owner.off('event', count);
+  const runs = await runsOf(owner, flow.id);
+  assert.equal(runs.filter((r) => r.outcome === 'skipped').length, 5, 'at most five a minute are logged');
+  assert.equal(seen, 5, 'and only those are sent to the people watching the rule');
+  assert.equal(runs.filter((r) => r.outcome === 'ok').length, 1, 'the real run is still there');
+  // however many pile up over time, only the last ten are kept, apart from the runs that did something
+  const row = hub.store.db.prepare('SELECT * FROM flow_runs WHERE flow_id = ? AND outcome = ?').get(flow.id, 'skipped') as Record<string, string | number | null>;
+  for (let i = 0; i < 60; i++) hub.store.db.prepare('INSERT INTO flow_runs (id, flow_id, at, outcome, error, event, message_id, conv_id, steps) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(`OLD${String(i).padStart(23, '0')}`, flow.id, 1000 + i, 'skipped', row.error, row.event, row.message_id, row.conv_id, '[]');
+  await send(priya, sp.id, 'weld two');
+  await hub.flows.idle();
+  const all = hub.store.db.prepare('SELECT outcome, COUNT(*) AS n FROM flow_runs WHERE flow_id = ? GROUP BY outcome ORDER BY outcome').all(flow.id) as Array<{ outcome: string; n: number }>;
+  assert.deepEqual(all.map((r) => [r.outcome, r.n]), [['ok', 2], ['skipped', 65]], 'a real run does not trim the skipped ones, nor they it');
+  hub.flows.onEvent({ kind: 'message.new', messageId: (await send(ravi, sp.id, 'quiet')).id, convId: sp.id, authorId: me(ravi) });
+});
+
+test('a value that may be empty: the rule saves with a warning, and the step that would post a blank is not run', async () => {
+  const { hub, owner, priya } = await office();
+  const sp = await owner.request('conv.create', { kind: 'space', name: 'Blanks', members: [me(priya)] });
+  // the engine knows a message's file whatever started the rule, so {{file.name}} in a reaction rule works and saves
+  const tick = await owner.request('flow.save', { convId: sp.id, name: 'Tick', graph: { trigger: { id: 't1', kind: 'reaction.added', emoji: '✅' }, conditions: [], actions: [{ id: 'a1', kind: 'post', convId: null, text: 'Approved: {{file.name}}' }, { id: 'a2', kind: 'tag', tag: 'approved' }] } });
+  assert.deepEqual(lintGraph(tick.graph).map((i) => [i.level, i.nodeId]), [['warning', 'a1']]);
+  const withFile = await sendFile(hub, priya, sp.id, 'GA-1.pdf', pdfFile(['PLAN'], 'A', 'GA-1'));
+  const posted = nextEvent<Message>(priya, 'msg.new', (m) => m.authorId === hub.flows.botId);
+  await owner.request('msg.react', { messageId: withFile.id, emoji: '✅', on: true });
+  assert.equal((await posted).body, 'Approved: GA-1.pdf');
+  const bare = await send(priya, sp.id, 'ready');
+  await owner.request('msg.react', { messageId: bare.id, emoji: '✅', on: true });
+  await hub.flows.idle();
+  const run = (await runsOf(owner, tick.id))[0];
+  assert.deepEqual([run.outcome, run.steps.map((s) => [s.status, s.note])], ['partial', [['empty', 'Not run: {{file.name}} is empty (the message has no file).'], ['done', 'Tagged #approved.']]]);
+  assert.equal((await autoOf(priya, bare.id))?.runs[0].did, 'Post a message not run · Tagged #approved');
+
+  // a scan gives no title: nothing is posted with blanks in it, and the owner is told why
+  const issue = await owner.request('flow.save', { convId: sp.id, name: 'Issued', graph: { trigger: { id: 't1', kind: 'file.added', types: ['pdf'], namePattern: 'scan*' }, conditions: [], actions: [
+    { id: 'a1', kind: 'extract' }, { id: 'a2', kind: 'post', convId: null, text: 'Drawing {{file.title}} rev {{file.revision}} issued' }, { id: 'a3', kind: 'notify', to: [{ kind: 'role', id: 'owner' }], text: '{{file.name}} is in' }] } });
+  let blanks = 0;
+  const watch = (name: string, d: unknown) => { if (name === 'msg.new' && (d as Message).authorId === hub.flows.botId && /Drawing/.test((d as Message).body)) blanks++; };
+  priya.on('event', watch);
+  await sendFile(hub, priya, sp.id, 'scan-1.pdf', buildPdf({ pages: [{ content: 'q 500 0 0 700 0 0 cm /Im0 Do Q' }] }));
+  await hub.flows.idle();
+  priya.off('event', watch);
+  const scan = (await runsOf(owner, issue.id))[0];
+  assert.deepEqual([scan.outcome, scan.steps.map((s) => s.status), scan.steps[1].note], ['partial', ['empty', 'empty', 'done'], 'Not run: {{file.title}} is empty (the title block gave no title).']);
+  assert.equal(blanks, 0, 'nothing was posted with blanks in it');
+});
+
+test('twenty scans are one message to the owner, not twenty', async () => {
+  const { hub, owner, priya } = await office();
+  const sp = await priya.request('conv.create', { kind: 'space', name: 'Scans', members: [me(owner)] });
+  await priya.request('flow.save', { convId: sp.id, name: 'Review PDFs', graph: reviewRule });
+  for (let i = 0; i < 6; i++) await sendFile(hub, priya, sp.id, `scan-${i}.pdf`, buildPdf({ pages: [{ content: 'q 500 0 0 700 0 0 cm /Im0 Do Q' }] }));
+  await hub.flows.idle();
+  assert.equal((await dmText(priya, systemId(hub))).filter((b) => b.includes('Automation “Review PDFs” ran, but found nothing to read')).length, 1);
+});
+
+test('rule names cannot be probed from outside; renaming or removing a rule corrects the marks on messages', async () => {
+  const { hub, owner, priya, ravi } = await office();
+  const sp = await owner.request('conv.create', { kind: 'space', name: 'Closed', members: [me(priya)], visibility: 'private' } as never);
+  const flow = await owner.request('flow.save', { convId: sp.id, name: 'Secret weld rule', graph: { trigger: { id: 't1', kind: 'message.matched', mode: 'keywords', pattern: 'weld' }, conditions: [], actions: tagStep('weld') } });
+  // someone outside the conversation learns nothing from the answer, whichever name they try
+  for (const name of ['Secret weld rule', 'Any other name']) await assert.rejects(ravi.request('flow.save', { convId: sp.id, name, graph: flow.graph }), /^FlowError: Conversation not found\.$|Conversation not found\./);
+  const m = await send(priya, sp.id, 'weld map');
+  await hub.flows.idle();
+  const renamedSeen = nextEvent<Message>(priya, 'msg.updated', (x) => x.id === m.id && x.auto?.runs[0]?.name === 'Weld maps');
+  const renamed = await owner.request('flow.save', { id: flow.id, convId: sp.id, name: 'Weld maps', version: flow.version, graph: flow.graph });
+  assert.equal((await renamedSeen).auto?.runs[0].name, 'Weld maps');
+  const gone = nextEvent<Message>(priya, 'msg.updated', (x) => x.id === m.id && !x.auto?.runs.length);
+  await owner.request('flow.delete', { id: renamed.id });
+  assert.deepEqual((await gone).auto?.tags, ['weld'], 'the mark went with the rule; the tag it added stays');
 });

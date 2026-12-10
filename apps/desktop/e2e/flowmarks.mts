@@ -31,17 +31,20 @@ try {
   const good = await post('DDS-JR-GA-101.pdf', buildPdf({ pages: [{ content: drawingSheet({ title: ['GENERAL ARRANGEMENT'], rev: 'C', number: 'DDS-JR-GA-101' }), compress: true }], info: { Title: 'GA-101.dwg' } }));
   assert.equal(await good.locator('.auto-tag').innerText(), '#review');
   assert.equal((await good.locator('.auto-run').textContent())!.trim(), 'Title block read · Tagged #review');
-  assert.match((await good.locator('.auto-run').getAttribute('title'))!, /title “GENERAL ARRANGEMENT”, revision C, number DDS-JR-GA-101/);
+  // the mark names the rule; what each step found is in the run log, for people who may open the rule
+  const logOf = async (file: string) => page.evaluate(async ({ id, file }) => { const w = (window as any).dex; const [f] = await w.request('flow.list', { convId: id }); return (await w.request('flow.runs', { id: f.id })).find((r: any) => r.event.includes(file)).steps.map((s: any) => s.note).join(' '); }, { id: conv.id, file });
+  assert.match((await good.locator('.auto-run').getAttribute('title'))!, /^Automation “.+” \(A-01\)\nOpen its run log/);
+  assert.match(await logOf('DDS-JR-GA-101.pdf'), /title “GENERAL ARRANGEMENT”, revision C, number DDS-JR-GA-101/);
   // a scan: tagged, and marked as having found nothing
   const scan = await post('P12513-scan.pdf', buildPdf({ pages: [{ content: 'q 500 0 0 700 0 0 cm /Im0 Do Q' }] }));
   assert.equal(await scan.locator('.auto-tag').innerText(), '#review');
   assert.equal((await scan.locator('.auto-run.partial').textContent())!.trim(), 'No text layer, title block not read · Tagged #review');
-  assert.match((await scan.locator('.auto-run').getAttribute('title'))!, /it has no text layer/);
+  assert.match(await logOf('P12513-scan.pdf'), /it has no text layer/);
   // a real CAD export from this PC, when there is one (DEX_E2E_PDF): whatever it finds, never a file name
   const real = process.env.DEX_E2E_PDF;
   if (real && fs.existsSync(real)) {
     const m = await post(path.basename(real), fs.readFileSync(real));
-    const title = (await m.locator('.auto-run').getAttribute('title'))!;
+    const title = await logOf(path.basename(real));
     console.log(`${path.basename(real)}: ${(await m.locator('.auto-run').textContent())!.trim()} | ${title.split('\n')[0]}`);
     assert.doesNotMatch(title, /title “[^”]*\.(sha|dwg|dgn|i\d\d)”/i);
     // an isometric sheet names itself in a table: the number is the cell under "LINE ID", the revision the one under "REV"
@@ -61,8 +64,8 @@ try {
   // the mark opens that rule's run log
   await scan.locator('.auto-run').click();
   const sheet = page.getByRole('dialog', { name: 'Automations' });
-  await sheet.locator('.fl-log-table .chip', { hasText: 'Ran, nothing found' }).first().waitFor({ timeout: 10000 });
-  assert.match(await sheet.locator('.fl-log-table').innerText(), /○ nothing found: Could not read P12513-scan\.pdf/);
+  await sheet.locator('.fl-log-table .chip', { hasText: 'Ran, not everything' }).first().waitFor({ timeout: 10000 });
+  assert.match(await sheet.locator('.fl-log-table').innerText(), /○ Could not read P12513-scan\.pdf/);
   assert.equal(await sheet.locator('.fl-says').innerText(), 'When a .pdf file is attached here, read its PDF title block, then tag the message #review.');
   // a test run on the scan says what each step would do
   await sheet.getByLabel('Try it on').selectOption({ label: 'Priya Raman: P12513-scan.pdf' });
@@ -105,7 +108,7 @@ try {
   const lotId = await page.evaluate(async (id) => { const l = await (window as any).dex.request('msg.list', { convId: id }); return (Array.isArray(l) ? l : l.messages).find((m: any) => m.body === 'Lot 12 ready for issue').id; }, conv.id);
   await page.evaluate((id) => (window as any).dex.request('msg.react', { messageId: id, emoji: '✅', on: true }), lotId);
   await lot.locator('.auto-run').waitFor({ timeout: 20000 });
-  assert.match((await lot.locator('.auto-run').textContent())!, /^Notified .+ · Posted in P12513-Iso extraction · Reminder set for Priya Raman · Kept as a To do · Tagged #approved$/);
+  assert.match((await lot.locator('.auto-run').textContent())!, /^People notified · Posted here · Reminder set · Kept as a To do · Tagged #approved$/);
   assert.equal(await lot.locator('.auto-tag').innerText(), '#approved');
   await page.locator('.msg', { hasText: 'Approved by Priya Raman' }).waitFor({ timeout: 10000 });
   await lot.scrollIntoViewIfNeeded();

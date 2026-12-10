@@ -569,6 +569,7 @@ button.sb-kind-title[aria-expanded='false'] .sb-kind-chev { transform: rotate(-9
   background: var(--layer-solid); color: var(--text-2); font: 600 9.5px/1 var(--font-mono); letter-spacing: .1em; text-transform: uppercase; white-space: nowrap;
 }
 .flag.auto-tag { color: var(--accent-ink); border-color: color-mix(in srgb, var(--accent) 45%, transparent); background: var(--accent-soft); text-transform: none; letter-spacing: 0; }
+span.flag.auto-run { text-transform: none; letter-spacing: 0; }
 button.flag.auto-run { text-transform: none; letter-spacing: 0; text-align: left; cursor: pointer; background: none; display: inline-flex; align-items: center; gap: 4px; }
 button.flag.auto-run:hover { background: var(--subtle); }
 .flag.auto-run.partial { color: var(--amber-ink); border-color: var(--amber); }

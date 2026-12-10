@@ -91,10 +91,17 @@ export interface FlowRun {
   at: number;
   /** limited: more than the rule may run in a minute; the event was let go. */
   /**
-   * ok: every step did its work. partial: it ran, but a step found nothing. skipped: the trigger
-   * matched and a condition did not hold (error says which). failed: a step failed (error says why).
+   * The outcome as every version of the app knows it. Apps from before "partial" and "skipped"
+   * existed look this up in a fixed table, so those two are sent here as "ok" and "limited";
+   * `result` says which it really was.
    */
-  outcome: 'ok' | 'partial' | 'skipped' | 'failed' | 'limited';
+  outcome: 'ok' | 'failed' | 'limited';
+  /**
+   * ok: every step did its work. partial: it ran, but a step found nothing or could not run.
+   * skipped: the trigger matched and a condition did not hold (error says which). failed: a step
+   * failed (error says why). limited: over the rule's runs a minute.
+   */
+  result?: FlowResult;
   error: string | null;
   /** What happened, in a few words ("Priya shared GA-101.pdf in Design"). */
   event: string;
@@ -128,12 +135,20 @@ export type FlowEvent =
   | { kind: 'reaction.added'; messageId: string; convId: string; userId: string; emoji: string }
   | { kind: 'response.confirmed'; messageId: string; convId: string; userId: string; source: 'poll' | 'form' | 'decision'; choice: string; answers?: Record<string, string | string[]> };
 
-/** What Automations did to a message, shown on it to everyone in the conversation. */
+export type FlowResult = 'ok' | 'partial' | 'skipped' | 'failed' | 'limited';
+/** What a run really came to, whichever version of the hub sent it. */
+export const resultOf = (r: Pick<FlowRun, 'outcome' | 'result'>): FlowResult => r.result ?? r.outcome;
+
+/**
+ * What Automations did to a message, shown on it to everyone in the conversation, guests included:
+ * so it says only what they can see there anyway. Who was notified, where else a rule posted and
+ * why a step failed are in the rule's run log, for the people who may open the rule.
+ */
 export interface MessageAuto {
   /** #tags rules added (the text's own #tags are in the text). */
   tags: string[];
   /** The latest run of each rule on this message, oldest rule first. */
-  runs: Array<{ flowId: string; /** Its sheet number in the conversation's Automations ("A-01"); null for an office-wide rule. */ sheet: string | null; name: string; outcome: 'ok' | 'partial' | 'failed'; /** What it did, in a few words: "Title block read · Tagged #review". */ did: string; note: string; at: number }>;
+  runs: Array<{ flowId: string; /** Its sheet number in the conversation's Automations ("A-01"); null for an office-wide rule. */ sheet: string | null; /** The rule's name; null for an office-wide rule when the viewer is not an administrator. */ name: string | null; outcome: 'ok' | 'partial' | 'failed'; /** What it did, in a few words: "Title block read · Tagged #review". */ did: string; at: number }>;
 }
 
 /** Something that stops a rule being saved (error) or is worth a look (warning), and where. */
@@ -178,6 +193,9 @@ export const FLOW_LIMITS = {
   name: 80,
   webhookBody: 16 * 1024,
   runsKept: 50,
+  /** Runs a condition stood back from: kept apart from the runs that did something, and fewer. */
+  skippedKept: 10,
+  skippedPerMinute: 5,
   runsPerMinute: 30,
   rulesPerConversation: 50,
   rulesOffice: 100,
@@ -299,11 +317,11 @@ export const TRIGGER_VARIABLES: Record<TriggerKind, string[]> = {
   'message.mentioned': ['mention.names'],
 };
 export const ACTION_VARIABLES: Partial<Record<ActionKind, string[]>> = {
-  extract: ['file.title', 'file.revision', 'file.number', 'file.pages'],
+  extract: ['file.title', 'file.revision', 'file.number', 'file.line', 'file.pages'],
   webhook: ['webhook.status', 'webhook.reply'],
 };
 
-const TEMPLATE_FIELDS = (a: FlowAction): Array<[string, string]> =>
+export const TEMPLATE_FIELDS = (a: FlowAction): Array<[string, string]> =>
   a.kind === 'notify' || a.kind === 'post' || a.kind === 'task' ? [['text', a.text ?? '']] : a.kind === 'webhook' ? [['body', a.body ?? '']] : [];
 
 /**
@@ -327,6 +345,8 @@ export function lintGraph(graph: FlowGraph): FlowIssue[] {
     for (const [field, value] of TEMPLATE_FIELDS(a)) {
       for (const name of templateNames(String(value))) {
         if (known.has(name) || (t.kind === 'message.matched' && t.mode === 'regex' && /^match\.[1-9]$/.test(name))) continue;
+        // the engine fills these for any message that has a file, whatever started the rule
+        if (FILE_VARIABLES.includes(name)) { add(a.id, field, 'warning', `{{${name}}} is empty when the message has no file; this step is then not run. Add “A file is attached” or a file condition to be sure there is one.`); continue; }
         const later = actions.findIndex((x, j) => j > i && (ACTION_VARIABLES[x.kind] ?? []).includes(name));
         add(a.id, field, 'error', later >= 0
           ? `{{${name}}} comes from step ${later + 1}, which runs after this one. Move that step before this one.`
@@ -346,6 +366,11 @@ export function lintGraph(graph: FlowGraph): FlowIssue[] {
   });
   return out;
 }
+
+/** What the engine knows of a message's first file, for any trigger. */
+export const FILE_VARIABLES = ['file.name', 'file.type', 'file.size'];
+/** Values that may be empty when a rule runs; a step that uses one that is empty is not run. */
+export const MAYBE_EMPTY = [...FILE_VARIABLES, 'file.title', 'file.revision', 'file.number', 'file.line'];
 
 /** The variables an action can use: the event's, and those of the actions before it. */
 export function variablesAt(graph: FlowGraph, actionIndex: number): string[] {

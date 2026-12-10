@@ -12,6 +12,8 @@ export interface PdfTitleBlock {
   revision: string | null;
   /** Drawing or document number. */
   number: string | null;
+  /** What the sheet labels "Line ID" or "Line No.": a pipe's line, which is not the sheet's own number. */
+  line: string | null;
   pages: number;
   /** /Title from the document information (or XMP), when it looks like a real title. */
   infoTitle: string | null;
@@ -585,7 +587,7 @@ const NOT_A_REV = /^(?:x|no|by|of|to|in|on|id|or|is|at|as)$/i;
 const TABLE_HEAD = /^(desc(ription)?|date|by|chk|checked|appd|approved|details?|issue|status|remarks?|change)\b/i;
 const DATE_ISH = /\b(\d{1,4}[./-]\d{1,2}[./-]\d{1,4}|\d{1,2}\s+[a-z]{3,9}\s+\d{2,4}|[a-z]{3,9}\s+\d{1,2},?\s+\d{4})\b/i;
 
-type Kind = 'title' | 'rev' | 'num';
+type Kind = 'title' | 'rev' | 'num' | 'line';
 const kindOf = (label: string): Kind => {
   const l = label.toLowerCase().replace(/\s+/g, ' ');
   if (/title/.test(l)) return 'title';
@@ -609,13 +611,12 @@ interface Found { value: string; score: number }
 
 interface Cell { x: number; end: number; y: number; size: number; text: string; spaced?: boolean }
 
+/** A pipe's line, as the sheet labels it. Reported as the line, never as the drawing number. */
 const LINE_LABEL = /^line\s*(?:id|no\.?|number|#)\s*:?$/i;
-/** A pipe's line number is not the sheet's own number: it stands in only when nothing better is found. */
-const LINE_NUMBER = /^line\s*(?:no\.?|number|#)/i;
 
 /** What a cell is a heading for, when the whole cell is a heading. */
 function headingOf(text: string): Kind | null {
-  if (LINE_LABEL.test(text)) return 'num';
+  if (LINE_LABEL.test(text)) return 'line';
   LABELS.lastIndex = 0;
   const m = LABELS.exec(text);
   return m && m.index === 0 && m[0].trim().length === text.length ? kindOf(m[1]) : null;
@@ -666,7 +667,6 @@ function readGrid(frags: Fragment[]): Array<{ kind: Kind; value: string; score: 
       const kind = headingOf(h.text);
       if (!kind) continue;
       const colon = /:$/.test(h.text);
-      const less = LINE_NUMBER.test(h.text) ? 1.5 : 0;
       // the heading's column: half-way to its neighbours on the row, so values may sit left, centred or right
       const inColumn = (j: number) => {
         const of = row[j];
@@ -732,14 +732,18 @@ function readGrid(frags: Fragment[]): Array<{ kind: Kind; value: string; score: 
       // a heading with a colon speaks for what follows it; a heading in a row of headings for what is under it
       const headRow = row.some((c) => c !== h && !/\d/.test(c.text));
       const take = beside && under ? (colon || !headRow ? 'beside' : 'under') : beside ? 'beside' : under ? 'under' : null;
-      if (take === 'beside') out.push({ kind, value: kind === 'rev' ? beside!.text.split(/\s+/)[0] : beside!.text, score: (colon ? 3 : 2.2) - less });
+      if (take === 'beside') out.push({ kind, value: kind === 'rev' ? beside!.text.split(/\s+/)[0] : beside!.text, score: (colon ? 3 : 2.2) });
       if (take === 'under') {
         let value = under!.map((c) => c.text).join(' ');
         if (kind === 'title') for (const more of below.slice(1, 3)) {
-          if (more.some((c) => labelish(c.text) || REV_CODE.test(c.text) || DATE_ISH.test(c.text))) break;
+          // a second line of the same title is set like the first: one cell, the same size, starting or centred where it does
+          const first = under![0];
+          const same = more.length === 1 && under!.length === 1 && Math.abs(more[0].size - first.size) <= first.size * 0.1
+            && (Math.abs(more[0].x - first.x) <= first.size * 0.6 || Math.abs(more[0].x + more[0].end - first.x - first.end) <= first.size * 1.2);
+          if (!same || more.some((c) => labelish(c.text) || REV_CODE.test(c.text) || DATE_ISH.test(c.text))) break;
           value += ' ' + more.map((c) => c.text).join(' ');
         }
-        out.push({ kind, value, score: 2.5 - less });
+        out.push({ kind, value, score: 2.5 });
       }
     }
   }
@@ -753,7 +757,7 @@ function byPosition(page: Fragment[], offer: (k: Kind, value: string, score: num
   for (const group of upright(frags)) {
     const got = readGrid(group);
     let any = false;
-    for (const kind of ['title', 'rev', 'num'] as const) {
+    for (const kind of ['title', 'rev', 'num', 'line'] as const) {
       const mine = got.filter((g) => g.kind === kind).sort((a, b) => b.score - a.score);
       const top = mine.filter((g) => g.score === mine[0].score);
       // two headings of equal standing that disagree: neither is taken
@@ -765,8 +769,8 @@ function byPosition(page: Fragment[], offer: (k: Kind, value: string, score: num
   return false;
 }
 
-export function titleBlock(lines: string[], pages: Fragment[][] = []): { title: string | null; revision: string | null; number: string | null } {
-  const best: Record<Kind, Found | null> = { title: null, rev: null, num: null };
+export function titleBlock(lines: string[], pages: Fragment[][] = []): { title: string | null; revision: string | null; number: string | null; line: string | null } {
+  const best: Record<Kind, Found | null> = { title: null, rev: null, num: null, line: null };
   const offer = (k: Kind, value: string, score: number) => {
     let v = value.replace(/\s{2,}/g, ' ').replace(/^[\s:.\-–]+|[\s:;,]+$/g, '').trim();
     // a sheet or page count after a number is not part of it: "30.99.08.0601 SHT. 5/5"
@@ -777,7 +781,7 @@ export function titleBlock(lines: string[], pages: Fragment[][] = []): { title: 
     // two letters under a heading are as likely a checker's initials as a revision: taken only when written "Rev: AB"
     if (k === 'rev' && /^[A-Z]{2}$/i.test(v) && score < 3) return false;
     if (k === 'title' && (/\b(?:no|n|nos)\.$/i.test(v) || /^\(/.test(v) || v.length < 3 || v.length > 160 || TABLE_HEAD.test(v) || REV_CODE.test(v) && v.length < 4)) return false;
-    if (k === 'num' && (v.length < 2 || v.length > 60 || !/\d/.test(v))) return false;
+    if ((k === 'num' || k === 'line') && (v.length < 2 || v.length > 60 || !/\d/.test(v))) return false;
     if (!best[k] || best[k]!.score < score) best[k] = { value: k === 'rev' ? v.toUpperCase() : v, score };
     return true;
   };
@@ -833,7 +837,7 @@ export function titleBlock(lines: string[], pages: Fragment[][] = []): { title: 
   }
   // then by where the text sits on the page; the first sheet that has a title block speaks for the file
   for (const page of pages) if (byPosition(page, offer)) break;
-  return { title: best.title?.value ?? null, revision: best.rev?.value ?? null, number: best.num?.value ?? null };
+  return { title: best.title?.value ?? null, revision: best.rev?.value ?? null, number: best.num?.value ?? null, line: best.line?.value ?? null };
 }
 
 /** Rows of a revision table under (or above) its header: the latest is the last row below, or the top row above. */

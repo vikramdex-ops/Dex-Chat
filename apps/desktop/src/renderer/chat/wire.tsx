@@ -36,12 +36,19 @@ export function AutoMarks({ m }: { m: Message }) {
   return (
     <div className="msg-flags auto-marks">
       {a.tags.map((t) => <span key={t} className="flag auto-tag" translate="no" title={`Tagged by an automation. Search #${t} to find every message with this tag.`}>#{t}</span>)}
-      {a.runs.map((r) => (
-        <button key={r.flowId} type="button" className={`flag auto-run ${r.outcome}`} title={`Automation “${r.name}”${r.sheet ? ` (${r.sheet})` : ''}: ${r.note}\nOpen its run log`}
-          onClick={() => window.dispatchEvent(new CustomEvent('dex-automations', { detail: { convId: m.convId, flowId: r.flowId } }))}>
-          <Icon name="repeat" size={10} />{r.did}
-        </button>
-      ))}
+      {a.runs.map((r) => (r.sheet
+        ? (
+          <button key={r.flowId} type="button" className={`flag auto-run ${r.outcome}`} title={`Automation “${r.name}” (${r.sheet})\nOpen its run log for the detail`}
+            onClick={() => window.dispatchEvent(new CustomEvent('dex-automations', { detail: { convId: m.convId, flowId: r.flowId } }))}>
+            <Icon name="repeat" size={10} />{r.did}
+          </button>
+        )
+        // an office-wide rule is not one of this conversation's: its log is in the Control room, for administrators
+        : (
+          <span key={r.flowId} className={`flag auto-run ${r.outcome}`} title={`${r.name ? `Office-wide automation “${r.name}”` : 'An office-wide automation'}\nAdministrators see its run log in the Control room, under Automations`}>
+            <Icon name="repeat" size={10} />{r.did}
+          </span>
+        )))}
     </div>
   );
 }

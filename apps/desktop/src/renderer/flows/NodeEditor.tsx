@@ -212,7 +212,7 @@ export function NodeEditor({ graph, nodeId, onChange, lists, readOnly, onRemove,
       </select>
     );
     if (a.kind === 'extract') body = (
-      <p className="fl-explain">Reads the attached PDF on the hub and finds its title block, whatever its layout: the drawing title, the revision (“Rev”, “Revision”, “REV. A”, or the latest row of a revision schedule) and the drawing number (“Dwg No.”, “Document No.”, “Line ID”), beside the heading or in the cell under it. What it cannot be sure of it reports as not found. Later steps can use <span className="mono" translate="no">{'{{file.title}}'}</span>, <span className="mono" translate="no">{'{{file.revision}}'}</span>, <span className="mono" translate="no">{'{{file.number}}'}</span> and <span className="mono" translate="no">{'{{file.pages}}'}</span>.</p>
+      <p className="fl-explain">Reads the attached PDF on the hub and finds its title block, whatever its layout: the drawing title, the revision (“Rev”, “Revision”, “REV. A”, or the latest row of a revision schedule) the drawing number (“Dwg No.”, “Document No.”) and a pipe’s line (“Line ID”, “Line No.”, as {'{{file.line}}'}), beside the heading or in the cell under it. What it cannot be sure of it reports as not found. Later steps can use <span className="mono" translate="no">{'{{file.title}}'}</span>, <span className="mono" translate="no">{'{{file.revision}}'}</span>, <span className="mono" translate="no">{'{{file.number}}'}</span> and <span className="mono" translate="no">{'{{file.pages}}'}</span>.</p>
     );
     if (a.kind === 'notify') body = (<>
       <PeoplePicker label="Tell" value={a.to} onChange={(to) => setAction({ ...a, to })} lists={lists} roles={['author', 'actor', 'owner']} />

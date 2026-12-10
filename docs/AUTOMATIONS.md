@@ -93,7 +93,7 @@ step can use.
 | `{{response.choice}}`, `{{response.source}}` | The choice, and `poll` or `form` |
 | `{{match.text}}`, `{{match.1}}` … | The matched words, and a pattern’s groups |
 | `{{mention.names}}` | The people mentioned that the rule watches for |
-| `{{file.title}}`, `{{file.revision}}`, `{{file.number}}`, `{{file.pages}}` | From **Read the PDF title block** |
+| `{{file.title}}`, `{{file.revision}}`, `{{file.number}}`, `{{file.line}}`, `{{file.pages}}` | From **Read the PDF title block** |
 | `{{webhook.status}}`, `{{webhook.reply}}` | From **Call a webhook**: the reply’s status and its first 1,000 characters |
 | `{{rule.name}}`, `{{now.date}}`, `{{now.time}}` | The rule, and the hub’s date and time |
 
@@ -107,8 +107,10 @@ maps. It recognises:
   (on the same line, in the next cell, or on up to three lines below);
 - revisions after **Rev**, **Rev.**, **Revision**, **Rev No.** (`REV. A`, `Revision: 3`, `Rev B2`,
   `P2`, `C01`), or the latest row of a revision schedule;
-- numbers after **Drawing No.**, **Dwg No.**, **Drg. No.**, **Document No.**, **Doc No.**, or
-  **Line ID**; a pipe’s **Line No.** stands in only when the sheet has no number of its own.
+- numbers after **Drawing No.**, **Dwg No.**, **Drg. No.**, **Document No.**, **Doc No.**;
+- a pipe’s line after **Line ID** or **Line No.**, as `{{file.line}}`. It is reported as the line
+  and never as the drawing number: an isometric whose drawing-number cell is blank gives a line and
+  no number.
 
 Title blocks differ from project to project, so the reader knows no template. It finds a heading by
 its words, wherever it is on the sheet, and takes the cell that the sheet’s geometry gives it:
@@ -136,10 +138,12 @@ It prefers “not found” to a guess:
 Only the title block’s own text counts. The file’s metadata and its name are never used: a CAD
 export’s metadata title is the name of the file it was plotted from (`MM5162-868-PA.sha`), not the
 drawing’s title. A sheet whose title has no heading of its own (many isometrics have only a
-project title) gives a number and a revision and no title. A scan that carries a text layer from
+project title) gives a revision and a line and no title. A title’s second and third lines are taken
+only when they are set like the first: one cell, the same text size, starting or centred where it does. A scan that carries a text layer from
 OCR is read as well as that OCR allows. A scan (or text drawn as
 lines, as some CAD fonts are) has no text layer: the step says “no text layer, could not read”, the
-run is logged as **Ran, nothing found**, and the steps after it still run. There is no OCR on the
+run is logged as **Ran, not everything**, and the steps after it still run, except a step that would
+use a value the title block did not give: that step is not run (see below). There is no OCR on the
 hub. Encrypted PDFs and files over 64 MB fail the step.
 
 ## What a run leaves behind
@@ -148,9 +152,20 @@ Every run shows on the message it was about, to everyone in the conversation:
 
 - a tag a rule added is a chip under the message (`#review`), and `#review` search finds it;
 - a mark says what the rule did in a few words (**Title block read · Tagged #review**, **No text
-  layer, title block not read · Tagged #review**, **… failed: …**), amber when something was not
-  found and red when a step failed; hover for the rule’s name and the detail, click to open that
-  rule’s run log.
+  layer, title block not read · Tagged #review**, **Read the PDF title block failed**), amber when
+  something was not found or not run and red when a step failed; click to open that rule’s run log.
+
+The mark is seen by everyone in the conversation, guests included, so it names only what they can
+see there anyway: **People notified** (not who), **Posted in another Space** (not which), **Webhook
+sent** (not where), and no reason for a failure. Those are in the run log, for people who may open
+the rule. An office-wide rule’s mark shows the rule’s name only to administrators, and its log is
+in the Control room. The mark is kept with the message: it stays however many times the rule runs
+afterwards, follows a rename, and goes when the rule is removed (a tag the rule added stays).
+
+A step that would use a value that turned out empty is **not run**: “Drawing {{file.title}} rev
+{{file.revision}} issued” is not posted for a scan, and a reaction rule that says `{{file.name}}`
+does not post when the message has no file. The run log says which value was empty and why, the run
+counts as **Ran, not everything**, and the other steps still run.
 
 Two rules in one conversation (or two office-wide rules) cannot have the same name: the name is how
 people tell them apart, so name a rule by what it does.
@@ -158,13 +173,17 @@ people tell them apart, so name a rule by what it does.
 | Outcome in the run log | Means |
 | --- | --- |
 | Ran | Every step did its work |
-| Ran, nothing found | It ran, but a step found nothing (a scanned PDF, a title block with no labels it knows); the reason is given |
-| Skipped | The trigger matched and a condition did not hold; the log says which. Nothing was done |
+| Ran, not everything | It ran, but a step found nothing (a scanned PDF, a title block with no labels it knows) or was not run because a value it uses was empty; the reason is given |
+| Skipped | The trigger matched and a condition did not hold; the log says which. Nothing was done. At most five a minute are logged, the last ten are kept (apart from the 50 runs that did something), and what happens in a conversation the rule does not watch is not logged at all |
 | Failed | A step failed; the reason is given and the steps after it did not run |
 | Held back | Over 30 runs in a minute |
 
 When a run fails or finds nothing, the rule’s owner gets a Direct message from the system bot with
-the step, the reason and a link to the message (the same trouble at most once in ten minutes).
+the step, the reason and a link to the message. Each kind of trouble (the step and what went wrong,
+whatever the file) is told once in ten minutes: twenty scans in a row are one message.
+
+Apps from before these outcomes existed are sent **Ran** for “Ran, not everything” and **Held back**
+for “Skipped”, which they know; the real outcome rides beside it for apps that do.
 
 ## What cannot be saved
 

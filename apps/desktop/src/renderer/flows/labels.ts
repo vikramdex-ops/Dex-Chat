@@ -75,7 +75,7 @@ export function conditionSummary(c: ConditionNode, n: Names): string {
 
 export function actionSummary(a: ActionNode, n: Names): string {
   switch (a.kind) {
-    case 'extract': return 'gives {{file.title}}, {{file.revision}}, {{file.number}}';
+    case 'extract': return 'gives {{file.title}}, {{file.revision}}, {{file.number}}, {{file.line}}';
     case 'notify': return `to ${peopleText(a.to, n)}`;
     case 'post': return `in ${a.convId ? n.conv(a.convId) : 'the conversation where it happened'}`;
     case 'task': {
