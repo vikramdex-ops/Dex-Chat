@@ -313,6 +313,46 @@ try {
   assert.equal(back.project, 'P-12513');
   assert.ok(back.members.length >= 1);
   step(`restored: "${back.name}" is back in the list with ${back.members.length} ${back.members.length === 1 ? 'person' : 'people'}, project ${back.project}`);
+  // ------------------------------------------------------------ a guest's access is per group: A, ended, then B: only B
+  for (let i = 0; i < 4 && await p.locator('.dialog').count(); i++) await p.keyboard.press('Escape');
+  const spaceA: any = await req('conv.create', { kind: 'space', name: 'Walk A', private: true, members: [] });
+  const spaceB: any = await req('conv.create', { kind: 'space', name: 'Walk B', private: true, members: [] });
+  const dana = (code: string) => {
+    const c = new HubClient({ identity: createIdentity(), account: { username: 'dana', domain: 'CLIENTCO', displayName: 'Dana Client', hostname: 'DANA-LAPTOP' } });
+    c.setInvite(code);
+    c.connect({ host: '127.0.0.1', port: hub.port, fp: hub.fingerprint }); // the walk's own hub, by address: never a discovered one
+    return c;
+  };
+  const state = (c: HubClient, kind: string) => until(`Dana's app is ${kind}`, async () => c.state.kind === kind);
+  const d1 = dana(((await req('guests.inviteToSpace', { convId: spaceA.id, name: 'Dana Client', days: 7 })) as any).code);
+  await state(d1, 'ready');
+  const danaId = d1.session!.me.id;
+  assert.deepEqual(((await d1.request('conv.list')) as any[]).map((c) => c.name), ['Walk A']);
+  await req('guests.end', { userId: danaId, convId: spaceA.id });
+  await state(d1, 'rejected');
+  assert.ok(!(await conv(spaceA.id)).members.includes(danaId), 'an ended guest is out of the group');
+  const d2 = dana(((await req('guests.inviteToSpace', { convId: spaceB.id, name: 'Dana Client', days: 7 })) as any).code);
+  await state(d2, 'ready');
+  assert.equal(d2.session!.me.id, danaId, 'the same guest');
+  const danaSees = ((await d2.request('conv.list')) as any[]).map((c) => c.name);
+  assert.deepEqual(danaSees, ['Walk B'], 'only the group the new invite names');
+  await assert.rejects(d2.request('msg.list', { convId: spaceA.id }));
+  step(`guest invited to Walk A, access ended, invited to Walk B: she sees ${danaSees.join(', ')} and cannot read Walk A`);
+  d1.disconnect(); d2.disconnect();
+
+  // ------------------------------------------------------------ a plain member of someone else's group is offered no invite
+  const theirs: any = await ravi.request('conv.create', { kind: 'space', name: 'Ravi runs this', private: true, members: [made.createdBy] });
+  await until('the group reaches Priya', async () => !!(await conv(theirs.id)));
+  await p.evaluate((id: string) => window.dispatchEvent(new CustomEvent('dex-open', { detail: id })), theirs.id);
+  await until('the group is open', async () => /Ravi runs this/.test(await p.locator('.pane-head').last().innerText()));
+  await p.locator('.pane-head .head-more').last().click({ timeout: 15000 });
+  const plain = (await p.locator('.head-menu [role="menuitem"]').allInnerTexts()).map((t) => t.trim());
+  assert.ok(plain.includes('Group details…'));
+  assert.ok(!plain.includes('Invite a guest…'), 'a plain member is not offered Invite a guest');
+  await assert.rejects(req('guests.inviteToSpace', { convId: theirs.id, name: 'Nobody', days: 7 }), /Guests are invited by/);
+  await p.keyboard.press('Escape');
+  step(`plain member's "..." menu in a group she does not run: ${plain.join(' | ')} (no Invite a guest; the hub refuses it too)`);
+
   console.log('PASSED groups');
 } catch (e) {
   failed = true;
