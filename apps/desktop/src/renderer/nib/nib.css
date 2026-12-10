@@ -129,7 +129,7 @@ button.nib-item-row:hover { background: var(--subtle); }
 .nib-one.o-unassigned, .nib-one.o-changed, .nib-one.o-refused { color: var(--amber-ink); border-color: var(--amber); }
 .nib-one-box { display: grid; gap: 4px; margin: 4px 0 8px; }
 .nib-one-list { margin: 0; padding-left: 18px; font-size: 12.5px; }
-.nib-one-ask { border-left: 2px solid var(--amber); padding: 2px 0 2px 10px; font-size: 13px; }
+.nib-one-ask { border: 1px solid var(--amber); border-radius: 6px; padding: 8px 10px; font-size: 13px; }
 .nib-one-ask p { margin: 0 0 6px; }
 .nib-one-form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .nib-one-form .input { flex: 1 1 140px; min-width: 0; }
