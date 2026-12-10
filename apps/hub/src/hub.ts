@@ -1615,8 +1615,8 @@ export class Hub {
       // The account name is only what this computer says it is. A device the hub has never seen proves nothing
       // about being the guest who already has that name, so it never joins their account: it is a guest of its
       // own, with what this invite names and nothing of theirs. (Their own device comes back above, by its key.)
-      // The one exception: a one-time invite sent to the address that guest was invited at before.
-      if (user && !this.guests.sentTo(user.id, invite.invite)) { namesake = user.id; user = null; userKey = `${key}#${frame.deviceId.slice(0, 12)}`; }
+      // No invite is an exception: an email typed on an invite is not checked by anyone, so it proves nothing either.
+      if (user) { namesake = user.id; user = null; userKey = `${key}#${frame.deviceId.slice(0, 12)}`; }
     }
     if (!user) user = this.store.createUser(userKey, account.displayName, first ? 'owner' : invite ? 'guest' : 'member');
     const device = this.store.createDevice(frame.deviceId, user.id, frame.publicKey, account.hostname, first || invite ? 'approved' : 'pending');

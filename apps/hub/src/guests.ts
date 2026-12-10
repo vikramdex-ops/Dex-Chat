@@ -491,21 +491,13 @@ export class Guests {
   }
   /** It did. */
   cameBack(deviceId: string): void { this.db.prepare('DELETE FROM guest_signed_out WHERE device_id = ?').run(deviceId); }
-  /**
-   * Was this invite made for this very guest? Only then may a device the hub has not seen join their account
-   * with it: a one-time invite, sent to the address an earlier invite of theirs was sent to.
-   */
-  sentTo(userId: string, invite: GuestInvite): boolean {
-    if (invite.maxUses !== 1 || !invite.email) return false;
-    return !!this.db.prepare(`SELECT 1 FROM guest_invites i WHERE lower(i.email) = lower(?) AND i.id != ?
-      AND (i.id IN (SELECT invite_id FROM guest_grants WHERE user_id = ?) OR i.id = (SELECT invite_id FROM guest_access WHERE user_id = ?))`).get(invite.email, invite.id, userId, userId);
-  }
   /** An administrator removed this device: whatever signed it out before, it does not come back. */
   deviceRemoved(deviceId: string): void { this.db.prepare('DELETE FROM guest_signed_out WHERE device_id = ?').run(deviceId); }
-  /** A guest who still has access, with a device an administrator removed (not one signed out because access ended). */
+  /** A guest who still has access, with a device an administrator removed (not one signed out because access ended, nor one they removed themselves). */
   adminRemoved(userId: string): boolean {
     if (this.store.userById(userId)?.role !== 'guest' || !this.live(userId).length) return false;
-    return this.store.devices().some((d) => d.userId === userId && d.status === 'revoked' && !this.db.prepare('SELECT 1 FROM guest_signed_out WHERE device_id = ?').get(d.id));
+    return !!this.db.prepare(`SELECT 1 FROM devices WHERE user_id = ? AND status = 'revoked' AND decided_by IS NOT NULL AND decided_by != user_id
+      AND id NOT IN (SELECT device_id FROM guest_signed_out)`).get(userId);
   }
 
   /**

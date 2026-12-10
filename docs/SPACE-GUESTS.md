@@ -135,11 +135,13 @@ conversation an invite covers. Each grant has its own end date and its own invit
   (`ensureMember`), which holds the rule.
 - **A new device is never taken for an existing guest.** The account name a computer gives proves
   nothing. A device the hub has not seen, registering with an invite under a guest's name, becomes a
-  guest of its own with what that invite names. It joins the existing guest's account only on a
-  one-time invite sent to the email address that guest was invited at before. A guest's own device
-  comes back by its key.
+  guest of its own with what that invite names, whatever name or email address the invite carries
+  (nobody checks an address typed on an invite, so it proves nothing). A guest's own device comes
+  back by its key. A guest invite never attaches a device to a staff account either: that is an
+  ordinary new device, waiting for an administrator.
 - **A device an administrator removed** does not come back on any invite, and while that guest still
-  has access no fresh device under their name is let in on a code that is still open.
+  has access no fresh device under their name is let in on a code that is still open. A device the guest
+  removed themselves does not count.
 - **An ending is written whole or not at all** (grants, memberships, devices); if it fails the access
   stays due and the hub's timer tries again.
 - **The date in the Control room holds everywhere:** a guest in no conversation is signed out when it
@@ -150,8 +152,9 @@ Known limits:
 - An open code with several uses lets in anyone who holds it, as a new guest. Ending one guest does
   not withdraw it: withdraw the invite as well. (A device giving the ended guest's account name is
   refused, or kept out of what they were ended from, but a name is easily changed.)
-- A returning guest on a new computer, with an invite that is not a one-time invite to their earlier
-  email address, is a new guest: same name, none of the earlier conversations.
+- A guest on a new computer is always a new guest: same name, none of the earlier conversations.
+  Add the new guest to the conversations they need. (Not built: putting a new device on an existing
+  guest's account, waiting for an administrator's approval.)
 - A guest who is signed in cannot use a second invite code from the same device: the app signs in
   with the device it has, and the code is never sent. Add them to the other group instead.
 - An app from before this shows the access-ended note as "X removed Ana".

@@ -64,17 +64,17 @@ test('ending a guest takes them out of what that access covered; a later invite 
   assert.deepEqual([told.kind, told.why, told.users, told.name], ['removed', 'guestEnded', [anaId], 'Ana Client']);
   assert.equal((hub.store.db.prepare('SELECT COUNT(*) AS n FROM conv_members WHERE user_id = ?').get(anaId) as { n: number }).n, 0);
 
-  // the same person, a new invite, to Space B: on a new device
+  // the same person, a new invite, to Space B, on a new device: a guest of its own (nothing says it is her)
   const again = guest(o, (await ravi.request('guests.inviteToSpace', { convId: b.id, name: 'Ana Client', email: 'ana@clientco.example', days: 7 })).code);
   await until(again, (s) => s.kind === 'ready');
-  assert.equal(me(again), anaId, 'the same guest account');
+  assert.notEqual(me(again), anaId);
   assert.deepEqual(await names(again), ['Space B'], 'only what this invite names: nothing from before');
   assert.deepEqual(again.session!.users.map((u) => u.displayName).sort(), ['Ana Client', 'Ravi']);
   await assert.rejects(again.request('msg.list', { convId: a.id }), /not found/);
   await assert.rejects(again.request('msg.list', { convId: dm.id }), /not found/);
 
   // and the device she had before: signed out when her access ended, it comes back only with an invite, to that invite's Space
-  await ravi.request('guests.end', { userId: anaId, convId: b.id });
+  await ravi.request('guests.end', { userId: me(again), convId: b.id });
   await until(again, (s) => s.kind === 'rejected');
   const stale = guest(o, 'DEX-AAAAA-AAAAA', first);
   await until(stale, (s) => s.kind === 'rejected');
@@ -96,12 +96,11 @@ test('each access keeps its own end date and inviter; one running out leaves the
   assert.equal(before.invitedBy, me(priya));
   assert.ok(Math.abs(before.until! - (Date.now() + 90 * DAY)) < 60_000);
 
-  // Ravi (who runs a group of his own) invites her to a one-to-one for 7 days; she takes it up on a second device
+  // Ravi (who runs a group of his own) starts a one-to-one with her; that access is his, and here it runs 7 days
   await ravi.request('conv.create', { kind: 'space', name: 'Ravi runs this', private: true });
-  const phone = guest(o, (await ravi.request('guests.inviteDirect', { userIds: [me(ravi)], name: 'Ana Client', email: 'ana@clientco.example', days: 7 })).code);
-  await until(phone, (s) => s.kind === 'ready');
-  assert.equal(me(phone), anaId);
-  assert.deepEqual(await names(phone), ['Space A', 'direct']);
+  const one = await ravi.request('conv.create', { kind: 'direct', members: [anaId] });
+  hub.store.db.prepare('UPDATE guest_grants SET until = ? WHERE user_id = ? AND conv_id = ?').run(Date.now() + 7 * DAY, anaId, one.id);
+  assert.deepEqual(await names(ana), ['Space A', 'direct']);
 
   // the 90 days in Space A are not shortened, and ending it is still Priya's: Ravi has only his one-to-one
   const inA = (await priya.request('guests.forConv', { convId: a.id })).guests[0];
@@ -116,7 +115,6 @@ test('each access keeps its own end date and inviter; one running out leaves the
   hub.guests.tick(Date.now() + 8 * DAY);
   assert.deepEqual(await names(ana), ['Space A']);
   assert.equal(ana.state.kind, 'ready', 'still signed in: her access to Space A runs on');
-  assert.equal(phone.state.kind, 'ready');
   assert.deepEqual((await ravi.request('guests.mine')).guests, []);
   const dm = (await ravi.request('conv.list')).find((c) => c.kind === 'direct')!;
   assert.deepEqual(dm.members, [me(ravi)]);
@@ -127,7 +125,6 @@ test('each access keeps its own end date and inviter; one running out leaves the
   // ninety-one days on: the last of it runs out, and she is out and signed out
   hub.guests.tick(Date.now() + 91 * DAY);
   await until(ana, (s) => s.kind === 'rejected');
-  await until(phone, (s) => s.kind === 'rejected');
   assert.ok(!(await priya.request('conv.list')).find((c) => c.id === a.id)!.members.includes(anaId));
 });
 
@@ -517,16 +514,43 @@ test('an invite never puts a new device on the account of another guest: the nam
   assert.deepEqual(await names(mallory), ['Tender']);
   await assert.rejects(mallory.request('msg.list', { convId: hers.id }));
   assert.equal(o.hub.store.devices().filter((d) => d.userId === anaId).length, 1, 'no device was added to her account');
-  // a one-time invite for someone else's address does not do it either
-  const forBob = person(o, 'ana', (await priya.request('guests.inviteToSpace', { convId: other.id, name: 'Bob', email: 'bob@clientco.example', days: 7 })).code);
-  await until(forBob, (s) => s.kind === 'ready');
-  assert.notEqual(me(forBob), anaId);
+  // Nor does a one-time invite made out to her own email address: nobody checks an address typed on an invite, so
+  // someone in the office who may invite could make one, keep the code and sign in as her. They get a guest of
+  // their own; and so, for the same reason, does she on a new laptop.
+  const kept = person(o, 'ana', (await priya.request('guests.inviteToSpace', { convId: other.id, name: 'Ana', email: 'Ana@ClientCo.example', days: 7 })).code);
+  await until(kept, (s) => s.kind === 'ready');
+  assert.notEqual(me(kept), anaId);
+  assert.deepEqual(await names(kept), ['Tender']);
+  await assert.rejects(kept.request('msg.list', { convId: hers.id }));
+  assert.equal(o.hub.store.devices().filter((d) => d.userId === anaId).length, 1);
+  assert.deepEqual(await names(ana), ['Ana only'], 'and she was given nothing she was not invited to');
 
-  // her own new laptop: a one-time invite sent to the address she was invited at
-  const laptop = person(o, 'ana', (await priya.request('guests.inviteToSpace', { convId: other.id, name: 'Ana', email: 'Ana@ClientCo.example', days: 7 })).code);
-  await until(laptop, (s) => s.kind === 'ready');
-  assert.equal(me(laptop), anaId);
-  assert.deepEqual(await names(laptop), ['Ana only', 'Tender']);
+  // a guest invite never puts a device on a staff account either: under a colleague's name it is an ordinary new
+  // device, waiting for an administrator, and the invite is not used
+  const one = await owner.request('admin.guests.invite', { spaceIds: [other.id], accessDays: 30, validDays: 7, uses: 1 });
+  const asPriya = createIdentity();
+  const fake = new HubClient({ identity: asPriya, account: { username: 'priya', domain: 'DEX', displayName: 'Priya', hostname: 'somewhere' } });
+  cleanups.push(() => fake.disconnect());
+  fake.setInvite(one.code);
+  fake.connect({ host: '127.0.0.1', port: o.hub.port, fp: o.hub.fingerprint });
+  await until(fake, (s) => s.kind === 'pending');
+  const dev = o.hub.store.device(asPriya.deviceId)!;
+  assert.deepEqual([dev.userId, dev.status], [me(priya), 'pending']);
+  assert.equal((o.hub.store.db.prepare('SELECT uses FROM guest_invites WHERE id = ?').get(one.id) as { uses: number }).uses, 0);
+
+  // a second device of her own that she removed herself is not "an administrator removed a device": the open code still works for a newcomer under her name
+  const second = createIdentity();
+  const spare = new HubClient({ identity: second, account: { username: 'ana', domain: 'CLIENTCO', displayName: 'Ana Client', hostname: 'ana-SPARE' } });
+  cleanups.push(() => spare.disconnect());
+  spare.connect({ host: '127.0.0.1', port: o.hub.port, fp: o.hub.fingerprint });
+  await until(spare, (s) => s.kind === 'pending');
+  assert.equal(o.hub.store.device(second.deviceId)!.userId, anaId);
+  await owner.request('admin.decide', { deviceId: second.deviceId, approve: true });
+  await until(spare, (s) => s.kind === 'ready');
+  await ana.request('me.devices.remove', { deviceId: second.deviceId });
+  const newcomer = person(o, 'ana', open.code);
+  await until(newcomer, (s) => s.kind === 'ready');
+  assert.notEqual(me(newcomer), anaId);
 });
 
 test('meetings are no side door: a guest joins a meeting thread or a meeting Space only as Add people would let them, and with an end', async () => {
