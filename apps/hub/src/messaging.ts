@@ -588,11 +588,13 @@ export class Messaging {
     const view = this.messageView(msg);
     const members = this.members(msg.conv_id);
     // polls, forms and Decisions carry each person's own answers; references what each person may open
-    this.deliver(members, name, view.poll || view.form || view.decision || view.ref ? (uid) => this.messageView(msg, uid) : () => view);
+    // and what an office-wide automation did carries its name for administrators only
+    const own = (v: Message) => !!(v.poll || v.form || v.decision || v.ref || v.auto?.runs.some((r) => r.sheet === null));
+    this.deliver(members, name, own(view) ? (uid) => this.messageView(msg, uid) : () => view);
     // a reply also changes the parent's reply count
     if (msg.parent_id) {
       const parent = this.message(msg.parent_id);
-      if (parent) { const pv = this.messageView(parent); this.deliver(members, 'msg.updated', () => pv); }
+      if (parent) { const pv = this.messageView(parent); this.deliver(members, 'msg.updated', own(pv) ? (uid) => this.messageView(parent, uid) : () => pv); }
     }
   }
 
