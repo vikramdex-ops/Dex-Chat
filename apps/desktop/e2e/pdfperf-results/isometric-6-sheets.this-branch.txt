@@ -1,4 +1,4 @@
-{"name":"source","file":"real file: MM5162-868-PA.pdf","build":"this branch"}
+{"name":"source","file":"real file: Isometric, 6 pages","build":"this branch"}
 {"name":"card","picture":true,"sizeMB":0}
 {"name":"memory: before opening","appMB":602}
 {"name":"open: click to first page","cardPictureShownMs":1,"toolbarMs":50,"documentPageSharpMs":284,"worstFrameMs":133}
@@ -32,9 +32,9 @@
 {"name":"rotate back (3 more turns)","firstPaintMs":45,"sharpMs":94,"blankMs":28,"worstFrameMs":17,"longFrames":0,"frames":48}
 {"name":"select text: tool on to text selectable","firstPaintMs":47,"sharpMs":0,"doneMs":47,"blankMs":0,"worstFrameMs":133,"longFrames":1,"frames":34}
 {"name":"select text: next page","firstPaintMs":30,"sharpMs":0,"doneMs":30,"blankMs":0,"worstFrameMs":83,"longFrames":2,"frames":35}
-{"name":"select text: behaviour","selected":"EXTRACTION DATE:","keptInHandTool":true}
+{"name":"select text: behaviour","selected":"(a run of text on the sheet)","keptInHandTool":true}
 {"name":"find: open the bar","firstPaintMs":14,"sharpMs":0,"doneMs":14,"blankMs":0,"worstFrameMs":17,"longFrames":0,"frames":44}
-{"name":"find: type \"MM5162\" to matches shown","firstPaintMs":13,"sharpMs":0,"doneMs":13,"blankMs":0,"worstFrameMs":17,"longFrames":0,"frames":43}
+{"name":"find: type \"(query)\" to matches shown","firstPaintMs":13,"sharpMs":0,"doneMs":13,"blankMs":0,"worstFrameMs":17,"longFrames":0,"frames":43}
 {"name":"find result","text":"1 of 53"}
 {"name":"find: next match","firstPaintMs":9,"sharpMs":0,"doneMs":9,"blankMs":0,"worstFrameMs":17,"longFrames":0,"frames":43}
 {"name":"memory: open, after every measure","appMB":963}

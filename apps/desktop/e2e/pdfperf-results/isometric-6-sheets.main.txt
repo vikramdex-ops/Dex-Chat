@@ -1,4 +1,4 @@
-{"name":"source","file":"real file: MM5162-868-PA.pdf","build":"other build (DEX_DESKTOP)"}
+{"name":"source","file":"real file: Isometric, 6 pages","build":"other build (DEX_DESKTOP)"}
 {"name":"memory: before opening","appMB":588}
 {"name":"open: click to the pixels of page 1","pixelsMs":475,"sharpMs":-1,"blankCaptures":6,"captures":205,"endInk":0.1073}
 {"name":"hard: thumbnail jump to an unseen page (5)","pixelsMs":15139,"sharpMs":-1,"blankCaptures":3,"captures":94,"endInk":0.1013}

@@ -1,4 +1,4 @@
-{"name":"source","file":"real file: MM5162-868-PA.pdf","build":"this branch"}
+{"name":"source","file":"real file: Isometric, 6 pages","build":"this branch"}
 {"name":"card","picture":true,"sizeMB":0}
 {"name":"memory: before opening","appMB":584}
 {"name":"memory: open, all sheets seen","appMB":768}

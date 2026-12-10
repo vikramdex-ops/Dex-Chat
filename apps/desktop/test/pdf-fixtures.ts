@@ -194,8 +194,8 @@ export function a2Isometrics(n = 6, texts = 1400): Uint8Array {
     // bill of material, notes and the title block
     for (let r = 0; r < 60; r++) { ops += `${W - 440} ${H - 60 - r * 9} m ${W - 30} ${H - 60 - r * 9} l S\n` + text(W - 436, H - 58 - r * 9, 4, `${r + 1}  PIPE SMLS BE ASME B36.10 API 5L GR.B  ${6 + (r % 5) * 2}"  ${(rnd() * 12).toFixed(1)} M`); }
     for (let r = 0; r < 40; r++) ops += text(40, 280 - r * 6, 3.2, `${r + 1}. ALL DIMENSIONS ARE IN MM UNLESS NOTED; FIELD WELDS TO BE VERIFIED AT SITE BEFORE FABRICATION OF SPOOL ${k}-${r}.`);
-    ops += `1 w ${W - 440} 30 410 250 re S\n` + text(W - 420, 240, 12, 'DEXTERITY DESIGN SERVICES') + text(W - 420, 200, 8, `ISOMETRIC MM5162-868-PA  SHEET ${k} OF ${n}`) + text(W - 420, 170, 6, 'REV H   AS-BUILT');
+    ops += `1 w ${W - 440} 30 410 250 re S\n` + text(W - 420, 240, 12, 'DEXTERITY DESIGN SERVICES') + text(W - 420, 200, 8, `ISOMETRIC DEMO-ISO-0001  SHEET ${k} OF ${n}`) + text(W - 420, 170, 6, 'REV H   AS-BUILT');
     pages.push({ w: W, h: H, ops });
   }
-  return makePdf(pages, { title: 'MM5162-868-PA' });
+  return makePdf(pages, { title: 'DEMO-ISO-0001' });
 }

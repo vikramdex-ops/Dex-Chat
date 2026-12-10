@@ -1,4 +1,4 @@
-{"name":"source","file":"real file: ME-301_PIPING_GAD_4422-FY-VD-PD2506572ME301001_REV-E1.pdf","build":"other build (DEX_DESKTOP)"}
+{"name":"source","file":"real file: Piping GAD, 61 pages, 62 MB","build":"other build (DEX_DESKTOP)"}
 {"name":"card","picture":false,"sizeMB":62}
 {"name":"memory: before opening","appMB":507}
 {"name":"open: click to the pixels of page 1","firstCaptureMs":1575,"anyInkMs":1575,"pixelsMs":1575,"sharpMs":-1,"blankCaptures":6,"captures":98,"endInk":0.0573}

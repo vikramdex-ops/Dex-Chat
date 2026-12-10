@@ -1,6 +1,7 @@
 // Speed of the PDF viewer on a 6-sheet A2 drawing: opening, paging, zooming, scrolling, rotating,
 // selecting text and searching. One JSON line a measure. The file is the one named by PDFPERF_FILE,
 // or a GENERATED test sheet (its first line of output says which: the two are never to be mixed up).
+// A real file's name and path are never printed: this repository is public. Name it with PDFPERF_LABEL.
 //   shown   a canvas with pixels, or a decoded picture in the page's own proportions, covers the
 //           middle of the view (frame by frame, inside the window)
 //   pixels  the same asked of the screen: the window is captured over and over and the ink on the
@@ -19,7 +20,7 @@ const { app, page } = await launch('priya', 'Priya Raman', { width: 1920, height
 // frames must keep coming while the window is behind others, or nothing here can be timed
 await app.evaluate(({ BrowserWindow }: any) => { for (const w of BrowserWindow.getAllWindows()) { w.show(); w.focus(); w.webContents.setBackgroundThrottling(false); } });
 const file = process.env.PDFPERF_FILE ?? path.join(OUT, 'Generated test sheet A2.pdf');
-console.log(JSON.stringify({ name: 'source', file: process.env.PDFPERF_FILE ? `real file: ${path.basename(file)}` : 'GENERATED test sheet (not a real drawing)', build: process.env.DEX_DESKTOP ? 'other build (DEX_DESKTOP)' : 'this branch' }));
+console.log(JSON.stringify({ name: 'source', file: process.env.PDFPERF_FILE ? `real file: ${process.env.PDFPERF_LABEL ?? `(unnamed, ${Math.round(fs.statSync(file).size / 1e6)} MB)`}` : 'GENERATED test sheet (not a real drawing)', build: process.env.DEX_DESKTOP ? 'other build (DEX_DESKTOP)' : 'this branch' }));
 if (!process.env.PDFPERF_FILE) fs.writeFileSync(file, a2Isometrics(6, Number(process.env.PDFPERF_TEXTS ?? 1400)));
 const errors: string[] = [];
 page.on('pageerror', (e: Error) => errors.push(e.message));
@@ -268,10 +269,10 @@ try {
   await page.evaluate(() => getSelection()?.removeAllRanges());
   await sleep(400);
   assert.equal(await page.locator('.pdfv .textLayer span').count(), 0, 'no text layer is kept once nothing is selected');
-  console.log(JSON.stringify({ name: 'select text: behaviour', selected: picked.slice(0, 40), keptInHandTool: true }));
-  const q = process.env.PDFPERF_QUERY ?? 'MM5162';
+  console.log(JSON.stringify({ name: 'select text: behaviour', selectedChars: picked.length, keptInHandTool: true }));
+  const q = process.env.PDFPERF_QUERY ?? 'DEMO';
   await measure('find: open the bar', click('Find in this PDF'), `document.activeElement?.getAttribute('aria-label') === 'Find in this PDF'`);
-  await measure(`find: type "${q}" to matches shown`, `const i = document.querySelector('.pdfv-find input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, ${JSON.stringify(q)}); i.dispatchEvent(new Event('input', { bubbles: true }));`, `/of [0-9]|No matches/.test(document.querySelector('.pdfv-count')?.textContent ?? '')`);
+  await measure(`find: typed to matches shown`, `const i = document.querySelector('.pdfv-find input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, ${JSON.stringify(q)}); i.dispatchEvent(new Event('input', { bubbles: true }));`, `/of [0-9]|No matches/.test(document.querySelector('.pdfv-count')?.textContent ?? '')`);
   console.log(JSON.stringify({ name: 'find result', text: await page.locator('.pdfv-count').innerText().catch(() => '') }));
   await measure('find: next match', click('Next match'), `!!document.querySelector('.pdfv-hit.on')`);
   await memory('open, after every measure');

@@ -1,4 +1,4 @@
-{"name":"source","file":"real file: 4422-FY-VD-BD2506572ME301001_Rev-06 (28-10-2026).pdf","build":"this branch"}
+{"name":"source","file":"real file: P&ID, 30 pages, 20 MB","build":"this branch"}
 {"name":"card","picture":true,"sizeMB":20}
 {"name":"memory: before opening","appMB":730}
 {"name":"open: click to the pixels of page 1","firstCaptureMs":534,"anyInkMs":534,"pixelsMs":534,"sharpMs":1286,"blankCaptures":0,"captures":24,"endInk":0.2103}
