@@ -43,7 +43,7 @@ import { BUILT_INS, loadBotCommands, runSlash } from './commands.ts';
 import type { CommandInfo } from './commands.ts';
 import { Dialog } from '../ui.tsx';
 import { formatTime, timeOpts, useTimeFormat } from '../time.ts';
-import { KeepMenu, MsgFlags, PIN_FOR, StartSpaceDialog, StickerSheet, namedPeople, openWithQuote, pinEnd, runAction, useActions } from './wire.tsx';
+import { AutoMarks, KeepMenu, MsgFlags, PIN_FOR, StartSpaceDialog, StickerSheet, namedPeople, openWithQuote, pinEnd, runAction, useActions } from './wire.tsx';
 import { useMsgLayout } from './prefs.ts';
 import { GuestBadge, offersGuestInvite } from './SpaceGuests.tsx';
 import { GroupDetailsDialog, RoleChip } from './GroupDetails.tsx';
@@ -1221,6 +1221,7 @@ function MessageItemView({ ctx, m, onTrack, activeTrack, inTrack }: ItemProps) {
       {m.actionPoint && !pending && <ApStrip ap={m.actionPoint} users={ctx.users} meId={ctx.meId} />}
       {!pending && !editing && <LinkCards m={m as Message} meId={ctx.meId} inTrack={inTrack} />}
       {!pending && <MsgFlags m={m as Message} />}
+      {!pending && <AutoMarks m={m as Message} />}
       {!pending && !editing && <NibOffer m={m as Message} conv={ctx.conv} meId={ctx.meId} users={ctx.users} />}
 
       {Object.keys(m.reactions).length > 0 && (

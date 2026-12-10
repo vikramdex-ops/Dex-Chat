@@ -75,7 +75,7 @@ export function conditionSummary(c: ConditionNode, n: Names): string {
 
 export function actionSummary(a: ActionNode, n: Names): string {
   switch (a.kind) {
-    case 'extract': return 'gives {{file.title}}, {{file.revision}}, {{file.number}}';
+    case 'extract': return 'gives {{file.title}}, {{file.revision}}, {{file.number}}, {{file.line}}';
     case 'notify': return `to ${peopleText(a.to, n)}`;
     case 'post': return `in ${a.convId ? n.conv(a.convId) : 'the conversation where it happened'}`;
     case 'task': {
@@ -86,6 +86,29 @@ export function actionSummary(a: ActionNode, n: Names): string {
     case 'tag': return a.tag ? `#${a.tag}` : 'tag not chosen yet';
     case 'webhook': return a.url ? (() => { try { const u = new URL(a.url); return `${u.host}${u.pathname === '/' ? '' : u.pathname}`; } catch { return a.url; } })() : 'address not set';
   }
+}
+
+/** The whole rule as one sentence: "When a .pdf file is attached here, read its title block, then tag the message #review." */
+export function ruleSentence(g: FlowGraph, n: Names, where: string): string {
+  const t = g.trigger;
+  const ext = (x?: string[]) => (x?.length ? `a ${x.map((e) => `.${e}`).join(' or ')} file` : 'a file');
+  const when = t.kind === 'file.added' ? `${ext(t.types)}${t.namePattern ? ` named like ${t.namePattern}` : ''} is attached`
+    : t.kind === 'reaction.added' ? `someone reacts ${t.emoji || '(no reaction chosen)'}${t.by?.length ? ` to a message by ${peopleText(t.by, n)}` : ''}`
+      : t.kind === 'response.confirmed' ? `someone gives ${triggerSummary(t, n)}`
+        : t.kind === 'message.matched' ? `a message ${t.pattern ? (t.mode === 'regex' ? `matches /${clip(t.pattern, 40)}/` : `says “${clip(t.pattern, 50)}”`) : 'says (no words chosen)'}`
+          : `a message mentions ${peopleText(t.targets, n)}`;
+  const only = g.conditions.map((c) => (c.kind === 'conversation' ? `in ${conditionSummary(c, n)}` : c.kind === 'author' ? `it is ${conditionSummary(c, n)}` : c.kind === 'time' ? `it is ${conditionSummary(c, n)}` : `the file is ${conditionSummary(c, n)}`));
+  const then = g.actions.map((a) => {
+    switch (a.kind) {
+      case 'extract': return 'read its PDF title block';
+      case 'notify': return `notify ${peopleText(a.to, n)}`;
+      case 'post': return `post a message in ${a.convId ? n.conv(a.convId) : 'the same conversation'}`;
+      case 'task': return a.mode === 'todo' ? `keep the message as a To do for ${peopleText(a.to, n)}` : `remind ${peopleText(a.to, n)}${a.dueInMinutes ? ` in ${dueText(a.dueInMinutes)}` : ''}`;
+      case 'tag': return `tag the message ${a.tag ? `#${a.tag.replace(/^#/, '')}` : '(no tag chosen)'}`;
+      case 'webhook': return `call ${actionSummary(a, n)}`;
+    }
+  });
+  return `When ${when} ${where}${only.length ? `, only if ${only.join(' and ')}` : ''}, ${then.length ? then.join(', then ') : 'do nothing yet'}.`;
 }
 
 export function dueText(m: number): string {

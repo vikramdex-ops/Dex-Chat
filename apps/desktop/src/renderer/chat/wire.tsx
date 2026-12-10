@@ -29,6 +29,30 @@ export function pinEnd(until: number): string {
 }
 
 /** The small mono flags under a message: a pin that ends, and what it is kept as on your Desk. */
+/** What Automations did to a message: the tags a rule added, and each rule that ran on it (opens its run log). */
+export function AutoMarks({ m }: { m: Message }) {
+  const a = m.auto;
+  if (!a || (!a.tags.length && !a.runs.length)) return null;
+  return (
+    <div className="msg-flags auto-marks">
+      {a.tags.map((t) => <span key={t} className="flag auto-tag" translate="no" title={`Tagged by an automation. Search #${t} to find every message with this tag.`}>#{t}</span>)}
+      {a.runs.map((r) => (r.sheet
+        ? (
+          <button key={r.flowId} type="button" className={`flag auto-run ${r.outcome}`} title={`Automation “${r.name}” (${r.sheet})\nOpen its run log for the detail`}
+            onClick={() => window.dispatchEvent(new CustomEvent('dex-automations', { detail: { convId: m.convId, flowId: r.flowId } }))}>
+            <Icon name="repeat" size={10} />{r.did}
+          </button>
+        )
+        // an office-wide rule is not one of this conversation's: its log is in the Control room, for administrators
+        : (
+          <span key={r.flowId} className={`flag auto-run ${r.outcome}`} title={`${r.name ? `Office-wide automation “${r.name}”` : 'An office-wide automation'}\nAdministrators see its run log in the Control room, under Automations`}>
+            <Icon name="repeat" size={10} />{r.did}
+          </span>
+        )))}
+    </div>
+  );
+}
+
 export function MsgFlags({ m }: { m: Message }) {
   const kind = useDesk((s) => s.saved.get(m.id)?.kind);
   const ends = m.pinned && m.pinnedUntil ? m.pinnedUntil : null;

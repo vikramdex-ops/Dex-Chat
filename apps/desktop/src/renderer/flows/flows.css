@@ -151,6 +151,14 @@ select.fl-tb-input { cursor: pointer; }
 .fl-test-row select.input { max-width: 420px; }
 .fl-result { display: grid; gap: 8px; padding: 12px 14px; border: 1px solid var(--stroke-strong); border-radius: 3px; background: var(--layer-solid); }
 .fl-result-head { display: flex; gap: 10px; align-items: center; font-size: 13px; }
+.fl-says { margin: 0; padding: 10px 14px; border-left: 3px solid var(--accent); background: var(--accent-soft); border-radius: 0 var(--radius-s) var(--radius-s) 0; font-size: 14px; }
+.fl-issues { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.fl-issues button { all: unset; cursor: pointer; display: flex; gap: 8px; align-items: baseline; font-size: 13px; padding: 4px 8px; border-left: 3px solid var(--amber); border-radius: 0 var(--radius-s) var(--radius-s) 0; }
+.fl-issues button:hover, .fl-issues button:focus-visible { background: var(--subtle); }
+.fl-issues .error button { border-left-color: var(--danger); color: var(--danger); }
+.fl-issues .mono { font-size: 11px; flex: none; }
+.fl-tab-fix { font-size: 11px; color: var(--amber-ink); white-space: nowrap; }
+.fl-why { font-size: 12px; color: var(--danger); }
 .fl-reason { margin: 0; font-size: 13px; color: var(--text-2); }
 .fl-steps { list-style: none; margin: 0; padding: 0; display: grid; }
 .fl-steps li { display: grid; grid-template-columns: 34px auto 1fr; gap: 10px; align-items: baseline; padding: 7px 0; border-top: 1px solid var(--stroke); font-size: 13px; }

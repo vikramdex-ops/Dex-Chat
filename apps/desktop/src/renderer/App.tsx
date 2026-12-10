@@ -3,13 +3,15 @@
 // Preferences and the Control room slide in as sheets from the right. Phones get a bottom lens strip.
 import { requestAdminTab } from './views/admin-tab.ts';
 import { setAlertPrefs } from './alerts.ts';
+import { AwayList, startAttention } from './attention.tsx';
 import { Pane } from './chat/Pane.tsx';
 import { formatTime, setTimeFormat } from './time.ts';
 import { startPolicy } from './policy.ts';
 import { startEmoji } from './emoji.tsx';
 import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { Session } from '@dex/core';
+import type { PublicUser, Session } from '@dex/core';
 import type { AppState, MessageSound } from '../shared/bridge.ts';
+import { isPhonePlatform } from '../shared/bridge.ts';
 import { followFocus, type Held } from '../shared/winfocus.ts';
 import logo from './app-icon.svg';
 import { Avatar, Dialog, Icon, ToastHost, menuKeys, presenceFor, setPresenceSource, trapTab, useDialogFocus, useToast } from './ui.tsx';
@@ -467,6 +469,9 @@ function Shell({ state, session }: { state: AppState; session: Session }) {
     if (state.phase !== 'ready') return;
     // (each start loads its lists once; the Desk's, large and not on the first screen, after it is drawn)
     void startChat(session.me.id, () => usersRef.current);
+    // the taskbar count, the tray, the reminder and "While you were away" (attention.tsx)
+    let byId: { of: PublicUser[]; map: Map<string, PublicUser> } | null = null;
+    if (!isPhonePlatform(state.platform)) startAttention(session.me.id, () => (byId?.of === usersRef.current ? byId.map : (byId = { of: usersRef.current, map: new Map(usersRef.current.map((u) => [u.id, u] as const)) }).map));
     const desk = afterFirstPaint(() => {
       void startDesk(session.me.id, () => usersRef.current);
       // the Meet lens's code, read while nothing else is going on, so its first opening is quick
@@ -850,6 +855,7 @@ function Shell({ state, session }: { state: AppState; session: Session }) {
 
       <LensStrip lens={lens} setLens={(l) => { if (l === 'direct') setLensRaw(chip === 'spaces' || chip === 'projects' ? 'spaces' : 'direct'); else setLens(l); setSheet(null); }}
         onTalkAgain={() => { setSheet(null); if (panesNow().ids.length) closePane(panesNow().focus); }} />
+      <AwayList open={(id) => jump(id)} />
 
       {sheet && (
         <div className="sheet-scrim" onMouseDown={(e) => { if (e.target === e.currentTarget) setSheet(null); }}>
@@ -998,11 +1004,14 @@ export function PopoutApp({ convId }: { convId: string }) {
 
 /** A conversation's header menu opens its Automations (in the main window and in pop-outs). */
 function AutomationsHost({ session }: { session: Session }) {
-  const [convId, setConvId] = useState<string | null>(null);
+  const [at, setAt] = useState<{ convId: string; flowId?: string } | null>(null);
+  const convId = at?.convId ?? null;
+  const setConvId = (_: null) => setAt(null);
   useEffect(() => {
-    const on = (e: Event) => setConvId(String((e as CustomEvent).detail));
+    // a conversation's menu sends its id; a message's "Automation ran" mark also says which rule
+    const on = (e: Event) => { const d = (e as CustomEvent).detail as string | { convId: string; flowId?: string }; setAt(typeof d === 'string' ? { convId: d } : d); };
     window.addEventListener('dex-automations', on);
     return () => window.removeEventListener('dex-automations', on);
   }, []);
-  return convId ? <Suspense fallback={null}><AutomationsSheet convId={convId} session={session} onClose={() => setConvId(null)} /></Suspense> : null;
+  return convId ? <Suspense fallback={null}><AutomationsSheet key={at?.flowId ?? convId} convId={convId} flowId={at?.flowId} session={session} onClose={() => setConvId(null)} /></Suspense> : null;
 }
