@@ -1261,7 +1261,8 @@ export interface NibOps extends HolidayOps {
   'nib.ack': { req: { date: string; userId?: string }; res: LeadCardView };
   'nib.sheet': { req: { userId: string; date: string }; res: NibSheetView };
   'nib.leave.plan': { req: { from: string; to: string }; res: NibLeavePlan };
-  /** With Dexterity One connected the leave is asked for there (`leave` null, `done` ['one-asked']); the note is made when One approves it. */
+  /** With Dexterity One connected the leave is asked for there (`leave` null, `done` ['one-asked']); the note is made when One approves it.
+   *  `done` ['one-sent']: One did not answer in time, the hub is confirming what became of the request. */
   'nib.leave': { req: NibLeaveInput; res: { leave: NibLeave | null; done: string[] } };
   'nib.leave.cancel': { req: { id: string }; res: NibMe };
   /** Take an item of the person you cover onto your own sheet. */

@@ -35,10 +35,11 @@ async function fakeOne() {
   const known = new Set(Object.values(EMAIL));
   const links = new Set<number>();
   const gone = new Set<number>();
+  const refs = new Map<string, number>();
   const written: Array<{ by: 'uid' | 'email'; who: number | string }> = [];
   const people: Record<string, Record<string, unknown>> = {};
   // `old`: a One from before the bridge. `office`: a broken office answer. `id`: One's own name for itself
-  const state = { status: 200, calls: [] as string[], bodies: [] as Array<{ path: string; body: Record<string, unknown> }>, old: false, id: 'a1b2c3d4e5f60718', punched: true,
+  const state = { status: 200, calls: [] as string[], bodies: [] as Array<{ path: string; body: Record<string, unknown> }>, old: false, id: 'a1b2c3d4e5f60718', punched: true, swallow: false, applyNo: '',
     office: null as null | 'noleaves' | 'wrongday' | 'badrow' | 'empty' | 'nopeople' | 'badgone' | 'otherone' | 'nogone' };
   let next = 100;
   const lead = (email: string) => email === EMAIL.ravi;
@@ -115,10 +116,15 @@ async function fakeOne() {
           leaves: leaves.filter((l) => l.email === email), permissions: perms.filter((x) => x.email === email), approvals: wait });
       }
       if (p === 'leave/apply') {
+        const ref = String(body.ref ?? '');
+        if (ref && refs.has(ref)) return send(200, { id: refs.get(ref) });
+        if (state.applyNo) return send(400, { error: state.applyNo });
         if (body.type === 'Sick' && !body.reason) return send(400, { error: 'a reason is required for sick leave' });
         if (leaves.some((l) => l.email === email && l.status !== 'Rejected' && l.from_date <= String(body.to_date) && l.to_date >= String(body.from_date))) return send(400, { error: 'you already have leave on some of these dates' });
         const l: Leave = { id: next++, email, type: String(body.type), from_date: String(body.from_date), to_date: String(body.to_date), half: String(body.half ?? ''), status: 'Pending', reason: String(body.reason ?? '') };
         leaves.push(l);
+        if (ref) refs.set(ref, l.id);
+        if (state.swallow) return;   // made, and the answer never comes
         return send(200, { id: l.id });
       }
       if (p === 'permission/apply') {
@@ -159,7 +165,7 @@ async function fakeOne() {
   const add = (l: Partial<Leave> & { email: string }) => { const x: Leave = { id: next++, type: 'Casual', from_date: today, to_date: today, half: '', status: 'Approved', reason: '', ...l }; leaves.push(x); return x; };
   /** Cancelled in One itself: the row is deleted, and One keeps the record that it was. */
   const cancel = (l: Leave) => { leaves.splice(leaves.indexOf(l), 1); gone.add(l.id); };
-  return { leaves, perms, people, known, staff, links, gone, written, state, settings, close, add, cancel, nextId: () => next++ };
+  return { leaves, perms, people, known, staff, links, gone, refs, written, state, settings, close, add, cancel, nextId: () => next++ };
 }
 
 /** `seed`: the first read of One is already behind us (it tells nobody; a test about that read passes false). */
@@ -1047,5 +1053,99 @@ test('the day sheet starts from One’s tasks: what was finished or worked on to
     one.people[EMAIL.priya] = { tasks: [t(14, 'After the sheet went', { minutes: 10 })] };
     await hub.nib.oneSync(true);
     assert.deepEqual((await priya.request('nib.me')).items.map((x) => x.activity).sort(), ['Check ISO-1001', 'Site visit, rack 3'], 'a sent sheet is not changed');
+  } finally { one.close(); }
+});
+
+test('One takes a leave request but answers too late: said to be sent (never "Connect only"), asked again under the same name, never two leaves in One', async () => {
+  const { hub, priya, one, live, lines } = await setup();
+  const asks = () => (hub.store.db.prepare('SELECT one_id, leave_id FROM one_leave_asks').all() as Array<{ one_id: number | null; leave_id: string | null }>).map((r) => ({ ...r }));
+  try {
+    one.state.swallow = true;
+    const r = await priya.request('nib.leave', { viaOne: true, kind: 'annual', from: plus(3), to: plus(3) });
+    assert.deepEqual([r.leave, r.done], [null, ['one-sent']]);
+    assert.equal(one.leaves.length, 1, 'One did make the request');
+    assert.equal(live(me(priya)).length, 0, 'nothing is noted in Connect');
+    assert.equal(asks().length, 1);
+    await assert.rejects(priya.request('nib.leave', { viaOne: true, kind: 'annual', from: plus(3), to: plus(3) }), /still being confirmed with Dexterity One/);
+    one.state.swallow = false;
+    await hub.nib.oneSync(true);
+    assert.equal(one.leaves.length, 1, 'asked again under the same name: still one leave in One');
+    assert.deepEqual(asks(), []);
+    assert.ok(lines(me(priya)).some((x) => x.startsWith('one-ask:')), 'she is told One has it');
+    assert.equal(live(me(priya)).length, 0);
+    one.leaves[0].status = 'Approved';
+    await hub.nib.oneSync(true);
+    assert.equal(live(me(priya)).length, 1, 'approved in One: noted as any leave asked from here');
+  } finally { one.close(); }
+});
+
+test('One silent for ten minutes after a late answer: noted in Connect meanwhile, and that note comes off when One shows the request rejected', async () => {
+  const { hub, priya, one, live, lines } = await setup();
+  const asks = () => (hub.store.db.prepare('SELECT one_id, leave_id FROM one_leave_asks').all() as Array<{ one_id: number | null; leave_id: string | null }>).map((r) => ({ ...r }));
+  try {
+    one.state.swallow = true;
+    assert.deepEqual((await priya.request('nib.leave', { viaOne: true, kind: 'annual', from: plus(4), to: plus(4) })).done, ['one-sent']);
+    one.state.swallow = false; one.state.status = 503;
+    await hub.nib.oneSync(true);
+    assert.equal(live(me(priya)).length, 0, 'inside the ten minutes: nothing concluded');
+    hub.nib.setClock(Date.now() + 11 * 60_000);
+    await hub.nib.oneSync(true);
+    assert.equal(live(me(priya)).length, 1, 'still no word: she is noted away here');
+    assert.ok(lines(me(priya)).some((x) => x.startsWith('one-ask-here:')));
+    assert.equal(asks()[0].one_id, null);
+    one.state.status = 200;
+    hub.nib.setClock(Date.now() + 14 * 60_000);
+    await hub.nib.oneSync(true);
+    assert.equal(one.leaves.length, 1, 'One is back: the same request, not a second one');
+    assert.equal(asks()[0].one_id, one.leaves[0].id);
+    assert.equal(live(me(priya)).length, 1, 'waiting in One: the note stays');
+    one.leaves[0].status = 'Rejected';
+    hub.nib.setClock(Date.now() + 17 * 60_000);
+    await hub.nib.oneSync(true);
+    assert.equal(live(me(priya)).length, 0, 'rejected in One: the Connect note is taken off');
+    assert.deepEqual(asks(), []);
+    assert.ok(lines(me(priya)).some((x) => x.startsWith('one-ask-off:')));
+  } finally { hub.nib.setClock(null); one.close(); }
+});
+
+test('a late answer, and One never made the request: asked again, One refuses by its rule, she is told in its words and nothing is noted', async () => {
+  const { hub, priya, one, live, lines } = await setup();
+  try {
+    one.state.swallow = true;
+    assert.deepEqual((await priya.request('nib.leave', { viaOne: true, kind: 'annual', from: plus(5), to: plus(5) })).done, ['one-sent']);
+    one.state.swallow = false; one.leaves.length = 0; one.refs.clear();
+    one.state.applyNo = 'leave is closed for this month';
+    await hub.nib.oneSync(true);
+    assert.equal(one.leaves.length, 0);
+    assert.equal(live(me(priya)).length, 0);
+    assert.equal((hub.store.db.prepare('SELECT count(*) AS n FROM one_leave_asks').get() as { n: number }).n, 0);
+    const said = hub.store.db.prepare(`SELECT m.body FROM nib_posts p JOIN messages m ON m.id = p.message_id WHERE p.kind = 'line' AND p.ref LIKE 'one-ask-no:%'`).get() as { body: string } | undefined;
+    assert.ok(lines(me(priya)).some((x) => x.startsWith('one-ask-no:')));
+    if (said) assert.match(said.body, /leave is closed for this month/);
+  } finally { one.close(); }
+});
+
+test('the token is withdrawn in One with many day sheets waiting: one refused call a run, every day backs off together, none is failed', async () => {
+  const { hub, owner, priya, one } = await setup();
+  try {
+    await hub.nib.oneSync(true);
+    const q = hub.store.db.prepare('INSERT OR REPLACE INTO one_queue (user_id, date, due_at, first_at, tries, failed) VALUES (?, ?, ?, ?, 0, 0)');
+    hub.store.db.prepare('DELETE FROM one_queue').run();
+    for (let i = 1; i <= 12; i++) {
+      const day = plus(-i);
+      hub.store.db.prepare(`INSERT INTO nib_items (id, user_id, date, activity, status, source, created_at, updated_at) VALUES (?, ?, ?, 'Check ISO', 'done', 'typed', ?, ?)`).run(`w${i}`, me(priya), day, Date.now(), Date.now());
+      hub.store.db.prepare(`INSERT OR REPLACE INTO nib_days (user_id, date, state, sent_at) VALUES (?, ?, 'sent', ?)`).run(me(priya), day, Date.now());
+      q.run(me(priya), day, Date.now() - 1000, Date.now() - 1000);
+    }
+    one.state.status = 401;
+    one.state.calls.length = 0;
+    await hub.one.run();
+    const rows = hub.store.db.prepare('SELECT due_at, tries, failed FROM one_queue').all() as Array<{ due_at: number; tries: number; failed: number }>;
+    assert.equal(rows.length, 12);
+    assert.ok(rows.every((r) => r.failed === 0), 'none is failed for a token that can be put right');
+    assert.ok(rows.every((r) => r.due_at > Date.now() + 30_000), 'all of them back off together');
+    assert.equal(rows.filter((r) => r.tries === 1).length, 1, 'only the first was tried');
+    assert.ok(one.state.calls.filter((c) => c.endsWith('dlog/write')).length <= 1 && one.state.calls.length <= 4, `a handful of calls, not one set for each day: ${one.state.calls.join(',')}`);
+    assert.match((await owner.request('admin.one.get')).failing[0]?.error ?? '', /refused the token/);
   } finally { one.close(); }
 });

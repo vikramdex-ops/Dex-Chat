@@ -17,7 +17,7 @@ import type {
   FirstWeekStep, LeadCardView, NibAsk, NibCard, NibCardKind, NibConfig, NibDay, NibDayState, NibItem, NibItemInput, NibLeave, NibLeaveInput, NibLeaveKind,
   NibLeavePlan, NibMe, NibNudgeView, NibOneDayAnswer, NibOneEntry, NibOneOffice, NibOneState, NibParse, NibQty, NibRegister, NibSheetView, NibSource, NibStatus, NibWeek, NibWelcome,
 } from '@dex/core/nib';
-import { OneError, OneForeign, OneOlder, Refused } from './onelink.ts';
+import { OneError, OneForeign, OneOlder, OneSilent, Refused } from './onelink.ts';
 import type { OneLine, OneLink, OneOffice, OneOfficeLeave, OneOfficePerson, OneResult, OneWho } from './onelink.ts';
 import type { Messaging, MsgRow } from './messaging.ts';
 import type { Store } from './store.ts';
@@ -66,6 +66,7 @@ CREATE TABLE IF NOT EXISTS one_link_tries (user_id TEXT PRIMARY KEY, email TEXT 
 CREATE TABLE IF NOT EXISTS one_task_skips (user_id TEXT NOT NULL, date TEXT NOT NULL, task_id INTEGER NOT NULL, PRIMARY KEY (user_id, date, task_id));
 CREATE TABLE IF NOT EXISTS one_leaves (one_id INTEGER PRIMARY KEY, user_id TEXT NOT NULL, leave_id TEXT NOT NULL, sig TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS one_leave_plans (one_id INTEGER PRIMARY KEY, user_id TEXT NOT NULL, plan TEXT NOT NULL, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS one_leave_asks (ref TEXT PRIMARY KEY, user_id TEXT NOT NULL, body TEXT NOT NULL, input TEXT NOT NULL, actor TEXT NOT NULL, created_at INTEGER NOT NULL, one_id INTEGER, leave_id TEXT);
 CREATE TABLE IF NOT EXISTS nib_prefs (user_id TEXT PRIMARY KEY, wrap_at TEXT, welcome_seen TEXT, pinned INTEGER NOT NULL DEFAULT 0, hello INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS nib_replies (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, text TEXT NOT NULL, parse TEXT NOT NULL, item_id TEXT, created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS nib_sheets (user_id TEXT PRIMARY KEY, digest INTEGER NOT NULL DEFAULT 0, last_digest TEXT);
@@ -838,13 +839,24 @@ export class Nib {
     if (to < d.from) throw new NibError('The last day comes after the first.');
     if (d.from < today) throw new NibError('Leave starts today or later.');
     if (this.db.prepare('SELECT 1 FROM nib_leave WHERE user_id = ? AND cancelled = 0 AND from_date <= ? AND to_date >= ?').get(me.id, to, d.from)) throw new NibError('You already have leave on those days. Cancel it first to change it.');
+    if ((this.db.prepare('SELECT body FROM one_leave_asks WHERE user_id = ?').all(me.id) as Array<{ body: string }>).some((a) => { const b = parse<{ from_date?: string; to_date?: string }>(a.body, {}); return (b.from_date ?? '') <= to && (b.to_date ?? '') >= d.from; })) throw new NibError('A leave request of yours for those days is still being confirmed with Dexterity One.');
     let id: number | null;
+    const body = {
+      type: kind === 'sick' ? 'Sick' : kind === 'comp' ? 'Comp-off' : 'Casual', from_date: d.from, to_date: to,
+      half: kind === 'half' ? (d.half === 'pm' ? 'Second half' : 'First half') : '', reason: line(d.reason, 500) || '',
+    };
+    const ref = `nib-${ulid()}`;
     try {
-      id = await one.apply('leave', uid, {
-        type: kind === 'sick' ? 'Sick' : kind === 'comp' ? 'Comp-off' : 'Casual', from_date: d.from, to_date: to,
-        half: kind === 'half' ? (d.half === 'pm' ? 'Second half' : 'First half') : '', reason: line(d.reason, 500) || '',
-      }, this.actor(me));
+      id = await one.apply('leave', uid, body, this.actor(me), ref);
     } catch (err) {
+      // no answer in time: One may hold the request all the same. Nothing is concluded: it is asked again under the same name
+      // (One answers a repeat with the request it made) until One says what became of it
+      if (err instanceof OneSilent) {
+        this.db.prepare('INSERT INTO one_leave_asks (ref, user_id, body, input, actor, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(ref, me.id, JSON.stringify(body), JSON.stringify({ ...d, kind, to }), this.actor(me), this.now());
+        this.d.audit(me.id, 'nib.one.leave', me.id, { from: d.from, to, kind, one: null, ref });
+        this.oneSyncAt = 0;   // the hub's minute timer asks again at its next turn, not two minutes on
+        return { leave: null, done: ['one-sent'] };
+      }
       if (err instanceof OneOlder) return this.leave(me, d);
       if (this.oneUnlinked(me, err)) return here('one-unlinked');
       // One's own rule: its words, and nothing made. One not answering, or not taking the hub's token: the person is still away, so it is noted here
@@ -856,6 +868,52 @@ export class Nib {
     await this.oneSync(true);
     this.oneChanged();
     return { leave: null, done: ['one-asked'] };
+  }
+  /**
+   * Leave requests One did not answer in time: each is asked again under its own name until One says what became of it.
+   * One has it -> it goes on as any request asked from here. One refuses it by its rules -> the person is told in One's words and
+   * nothing stays noted. Still no word after ten minutes -> the person is noted away here in Connect only, and that note follows
+   * One's answer when it comes (see `oneLeaves`). Given up after a week.
+   */
+  private async oneAsks(): Promise<void> {
+    const one = this.d.one!;
+    for (const a of this.db.prepare('SELECT ref, user_id, body, input, actor, created_at, leave_id FROM one_leave_asks WHERE one_id IS NULL ORDER BY created_at').all() as Array<{ ref: string; user_id: string; body: string; input: string; actor: string; created_at: number; leave_id: string | null }>) {
+      const done = () => this.db.prepare('DELETE FROM one_leave_asks WHERE ref = ?').run(a.ref);
+      const me = this.d.store.userById(a.user_id);
+      const uid = me ? this.oneId(me) : null;
+      const b = parse<{ from_date: string; to_date: string }>(a.body, { from_date: '', to_date: '' });
+      const days = b.from_date === b.to_date ? `on ${b.from_date}` : `${b.from_date} to ${b.to_date}`;
+      const note = a.leave_id ? this.leaveById(a.leave_id) : undefined;
+      if (!me || !uid || b.to_date < this.today() || (a.leave_id && (!note || note.cancelled))) { done(); continue; }
+      const input = parse<NibLeaveInput>(a.input, null as unknown as NibLeaveInput);
+      const here = () => { try { return this.leave(me, input).leave.id; } catch (err) { this.d.log('warn', 'one ask not noted', { userId: me.id, error: (err as Error).message }); return null; } };
+      try {
+        const id = await one.apply('leave', uid, parse<Record<string, unknown>>(a.body, {}), a.actor, a.ref);
+        if (!id) continue;
+        this.db.prepare('INSERT INTO one_leave_plans (one_id, user_id, plan, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(one_id) DO UPDATE SET plan = excluded.plan, user_id = excluded.user_id, created_at = excluded.created_at').run(id, me.id, this.planOf(input), this.now());
+        if (note) this.db.prepare('UPDATE one_leave_asks SET one_id = ? WHERE ref = ?').run(id, a.ref);
+        else { done(); this.note(me.id, `one-ask:${a.ref}`, `Dexterity One has your leave request ${days}. You are marked away when it is approved.`); }
+        this.oneChanged();
+      } catch (err) {
+        if (err instanceof OneOlder) { if (!note) here(); done(); continue; }
+        if (err instanceof Refused && err.status !== 401 && !this.oneUnlinked(me, err)) {
+          // One's own rule: nothing is made of it, so a note made here meanwhile comes off too
+          if (note) this.cancelLeave(note, me, null);
+          done();
+          this.note(me.id, `one-ask-no:${a.ref}`, `Your leave ${days} was not taken by Dexterity One: ${err.message}${note ? ' The note I made here in Connect is taken off.' : ''}`);
+          this.pushMe([me.id]);
+          continue;
+        }
+        if (this.now() - a.created_at > 7 * 86400_000) { done(); continue; }
+        if (!note && this.now() - a.created_at > 600_000) {
+          const leaveId = here();
+          if (!leaveId) { done(); continue; }
+          this.db.prepare('UPDATE one_leave_asks SET leave_id = ? WHERE ref = ?').run(leaveId, a.ref);
+          this.note(me.id, `one-ask-here:${a.ref}`, `Dexterity One has still not confirmed your leave ${days}, so I noted you away here in Connect only. I keep asking; this note follows One’s answer.`);
+          this.pushMe([me.id]);
+        }
+      }
+    }
   }
   /** `nib.leave.cancel`: a leave that came from One is cancelled there first; One's refusal leaves the note as it is. */
   async leaveCancelAsk(me: PublicUser, d: Record<string, unknown>): Promise<NibMe> {
@@ -945,7 +1003,7 @@ export class Nib {
   }
   /** A rebuilt One was taken as this office's: its numbers are new, so every link made with the old one goes (leave notes stay, unlinked). */
   oneAdopted(): void {
-    for (const t of ['one_links', 'one_link_tries', 'one_leaves', 'one_leave_plans']) this.db.prepare(`DELETE FROM ${t}`).run();
+    for (const t of ['one_links', 'one_link_tries', 'one_leaves', 'one_leave_plans', 'one_leave_asks']) this.db.prepare(`DELETE FROM ${t}`).run();
     this.setOneState('held', null); this.setOneState('release', null);
     this.oneOffice = null; this.oneFeedSig = null;
     this.pushMe(this.d.store.activeUsers().filter((u) => u.role !== 'bot' && u.role !== 'guest').map((u) => u.id));
@@ -966,10 +1024,11 @@ export class Nib {
     this.oneSyncAt = this.now();
     const run = (async () => {
       try {
+        await this.oneAsks();   // first, and whatever One's state: a request One never confirmed is settled even with One away
         await this.d.one!.ready();
         await this.oneAutoLink(this.d.store.activeUsers(), 40);
         const users = this.byOne();
-        const held = (this.db.prepare('SELECT one_id FROM one_leaves').all() as Array<{ one_id: number }>).map((r) => r.one_id);
+        const held = (this.db.prepare('SELECT one_id FROM one_leaves UNION SELECT one_id FROM one_leave_asks WHERE one_id IS NOT NULL').all() as Array<{ one_id: number }>).map((r) => r.one_id);
         const office = await this.d.one!.office(this.today(), held);
         // nobody at all where people are linked: an emptied or half-started One, not an office with no one in it
         if (users.size && !office.people.length) throw new OneError('Dexterity One sent an office read that cannot be used. Nothing was changed.');
@@ -1074,6 +1133,24 @@ export class Nib {
         .run(x.k.one_id, x.k.user_id, JSON.stringify({ coverId: x.note.cover_id, note: x.note.note, handover: x.note.handover, leadIds: parse<string[]>(x.note.lead_ids, []), spaceIds: [], reminders: x.note.reminders }), this.now());
       // One sends its own notice of a cancelled or rejected leave: Nib adds none
       this.cancelLeave(x.note, x.owner, null);
+    }
+    // a note made here while One had not confirmed the request, now that One has it: rejected or taken off in One -> the note
+    // comes off; approved for other days -> the note gives way to One's days (made below from what the person chose)
+    for (const a of this.db.prepare('SELECT ref, user_id, one_id, leave_id FROM one_leave_asks WHERE one_id IS NOT NULL').all() as Array<{ ref: string; user_id: string; one_id: number; leave_id: string }>) {
+      const l = feed.get(a.one_id);
+      const note = this.leaveById(a.leave_id);
+      const owner = this.d.store.userById(a.user_id);
+      const end = () => this.db.prepare('DELETE FROM one_leave_asks WHERE ref = ?').run(a.ref);
+      if (!note || note.cancelled || !owner) { end(); continue; }
+      const off = l ? l.status === 'Rejected' : gone.has(a.one_id);
+      if (off) {
+        this.cancelLeave(note, owner, null);
+        this.note(owner.id, `one-ask-off:${a.ref}`, `Dexterity One ${l ? 'rejected' : 'no longer has'} your leave request, so the note I made here in Connect is taken off.`);
+        end();
+      } else if (l?.status === 'Approved') {
+        if (!(note.from_date === (l.from < today ? today : l.from) && note.to_date === l.to)) this.cancelLeave(note, owner, null);
+        end();
+      }
     }
     const linked = new Set((this.db.prepare('SELECT one_id FROM one_leaves').all() as Array<{ one_id: number }>).map((r) => r.one_id));
     for (const l of office.leaves) {
@@ -1615,7 +1692,7 @@ export class Nib {
     const known = this.oneId(me) ? this.d.one!.capsKnown() : { bridge: 0 };
     if (!known || known.bridge >= 1) {
       // One is the record: asked there, and the answer (or One's refusal) comes as a line from Nib
-      void this.leaveAsk(me, { ...input, viaOne: true }).then((r) => { if (r.leave) this.note(me.id, `one-flow:${r.leave.id}`, `Dexterity One could not be asked${r.done.includes('one-away') ? ' (it did not answer)' : ''}, so I noted you away ${this.span(r.leave)} here in Connect only. Apply for it in Dexterity One too.`); })
+      void this.leaveAsk(me, { ...input, viaOne: true }).then((r) => { if (r.done.includes('one-sent')) this.note(me.id, `one-flow-sent:${from}:${to}:${this.now()}`, `Your leave ${from === to ? `on ${from}` : `${from} to ${to}`} was sent to Dexterity One, which has not confirmed it yet. I am checking and will say here what became of it.`); else if (r.leave) this.note(me.id, `one-flow:${r.leave.id}`, `Dexterity One could not be asked${r.done.includes('one-away') ? ' (it did not answer)' : ''}, so I noted you away ${this.span(r.leave)} here in Connect only. Apply for it in Dexterity One too.`); })
         .catch((err: Error) => { this.note(me.id, `one-flow-no:${from}:${to}:${this.now()}`, `Your leave ${from === to ? `on ${from}` : `${from} to ${to}`} was not asked for: ${err.message}`); });
       return known ? 'Asked for in Dexterity One. You are marked away when it is approved.' : 'Asking Dexterity One. You are marked away when it is approved; if it cannot be asked, I will say so here.';
     }

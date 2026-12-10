@@ -167,6 +167,8 @@ export class Refused extends OneError {
 }
 /** This One has no bridge (or not the part asked for): Nib then works as it does without One. */
 export class OneOlder extends OneError {}
+/** One did not answer in time: what was sent may have been taken all the same, so nothing is concluded from it. */
+export class OneSilent extends OneError {}
 /** What a Dexterity One offers the hub: `bridge` 0 = day sheets only (older); 3 = the bridge by linked employee number (1 and 2 were never released). `office`: One's own name for itself. */
 export interface OneCaps { bridge: number; office: string | null; permMaxMin: number | null }
 /** The least `bridge` this hub works with. */
@@ -289,7 +291,7 @@ export class OneLink {
             else resolve(json);
           });
         });
-        req.setTimeout(TIMEOUT_MS, () => req.destroy(new OneError('Dexterity One did not answer in time.')));
+        req.setTimeout(TIMEOUT_MS, () => req.destroy(new OneSilent('Dexterity One did not answer in time.')));
         req.on('error', (err) => reject(err instanceof OneError ? err : new OneError('Dexterity One could not be reached.')));
         req.end(data);
       };
@@ -445,10 +447,11 @@ export class OneLink {
   }
 
   /** A leave or permission request, made in One by the linked employee as themselves; One's rules decide and its answer is passed on as it is. */
-  async apply(what: 'leave' | 'permission', uid: number, body: Record<string, unknown>, actor: string): Promise<number | null> {
+  async apply(what: 'leave' | 'permission', uid: number, body: Record<string, unknown>, actor: string, ref?: string): Promise<number | null> {
     await this.ready();
     this.dayCache.clear();
-    const r = await this.ask(`/api/connect/${what}/apply`, { ...body, uid, actor }) as { id?: unknown };
+    // `ref` names this request: One answers a repeat of it with the request it already made, so asking again never makes two
+    const r = await this.ask(`/api/connect/${what}/apply`, { ...body, uid, actor, ...(ref ? { ref } : {}) }) as { id?: unknown };
     return num(r?.id);
   }
   /** Approve or reject as the linked employee: One's rules say whether it is theirs to decide and what the request becomes. */
@@ -521,9 +524,16 @@ export class OneLink {
           if (sheet && 'uid' in sheet.who && err instanceof Refused) {
             this.capsAt = 0;
             const c = await this.caps().catch(() => null);
-            if (!c || c.bridge < BRIDGE) {
-              this.h.db.prepare('UPDATE one_queue SET due_at = ?, tries = ?, error = ? WHERE user_id = ? AND date = ?').run(now + 60_000, tries, c ? 'Dexterity One is older than the bridge: sent again by email.' : msg, r.user_id, r.date);
+            if (c && c.bridge < BRIDGE) {
+              // the rows after this one are made out by email now: nothing more is asked afresh in this run
+              this.h.db.prepare('UPDATE one_queue SET due_at = ?, tries = ?, error = ? WHERE user_id = ? AND date = ?').run(now + 60_000, tries, 'Dexterity One is older than the bridge: sent again by email.', r.user_id, r.date);
               continue;
+            }
+            if (!c) {
+              // One cannot say what it offers: the rest would go the same way, so the run stops here and all of it waits a minute
+              this.h.db.prepare('UPDATE one_queue SET tries = ?, error = ? WHERE user_id = ? AND date = ?').run(tries, msg, r.user_id, r.date);
+              this.h.db.prepare('UPDATE one_queue SET due_at = MAX(due_at, ?) WHERE failed = 0').run(now + 60_000);
+              break;
             }
           }
           // a refusal of this day (no such person in One, bad data) is not retried; a refused token or One away is
@@ -538,8 +548,10 @@ export class OneLink {
           } else {
             const wait = BACKOFF_MIN[Math.min(tries, BACKOFF_MIN.length) - 1] * 60_000;
             this.h.db.prepare('UPDATE one_queue SET due_at = ?, tries = ?, error = ? WHERE user_id = ? AND date = ?').run(now + wait, tries, msg, r.user_id, r.date);
-            // One away: the rest would fail the same way; they wait their turn
-            if (!(err instanceof Refused)) { this.h.db.prepare('UPDATE one_queue SET due_at = MAX(due_at, ?) WHERE failed = 0').run(now + wait); break; }
+            // One away, or not taking the hub's token: the rest would fail the same way. The run stops at the first one and
+            // every waiting day backs off together, so a withdrawn token costs one refused call a run, not one for each day
+            this.h.db.prepare('UPDATE one_queue SET due_at = MAX(due_at, ?) WHERE failed = 0').run(now + wait);
+            break;
           }
         }
       }

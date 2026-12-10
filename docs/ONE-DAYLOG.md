@@ -224,6 +224,14 @@ status, calendar block, leads told, cover and handover) follows One's leave; it 
   before the final decision, the management any time. If One refuses, the note stays and One's words are shown.
 - **Leave always works.** Not linked to One, an older One, One not reachable, or One not taking the hub's token:
   the leave is noted in Connect as without One, and the answer says it is in Connect only and to apply in One too.
+- **One answers too late.** A leave request One did not confirm within 8 seconds may have been taken all the same, so
+  nothing is concluded: the person is told it was sent and is being confirmed. Each request carries its own name (`ref`);
+  the hub asks again under that name and One answers a repeat with the request it already made, never a second one.
+  One has it: it goes on as any request. One refuses it: the person is told in One's words, nothing stays noted. No
+  word for ten minutes: the person is noted away in Connect only, and that note comes off if One later shows the request
+  rejected or taken off. Given up after a week (`one_leave_asks`).
+- **A withdrawn token and waiting day sheets.** The run stops at the first refused day; all waiting days back off
+  together. One refused call a run, not one set for each day.
   When the same days are later approved in One, that note is linked, not doubled. One refusing by its own rule:
   nothing is made, and One's words are shown.
 - **Older desktop apps.** An app from before this cannot show "asked, not yet approved" and has no reason field,

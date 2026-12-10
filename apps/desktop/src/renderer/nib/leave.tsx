@@ -57,6 +57,18 @@ export default function LeaveView({ session, users, from: seedFrom }: { session:
       </div>
     );
   }
+  if (done?.includes('one-sent')) {
+    return (
+      <div className="nib-leave">
+        <p className="nib-line" role="status">Sent to Dexterity One. It has not confirmed it yet.</p>
+        <ul className="nib-did">
+          <li><Icon name="check" size={14} /><span>I am checking with Dexterity One and will tell you in Nib what became of it. You do not need to ask again.</span></li>
+          <li><Icon name="check" size={14} /><span>Nothing is noted here yet. If One stays silent for ten minutes I note you away in Connect, and that note follows One’s answer.</span></li>
+        </ul>
+        <button className="btn primary" onClick={() => setView({ v: 'home' })}>Back to Nib</button>
+      </div>
+    );
+  }
   if (done?.includes('one-asked')) {
     return (
       <div className="nib-leave">
