@@ -35,9 +35,10 @@ async function fakeOne() {
   const known = new Set(Object.values(EMAIL));
   const links = new Set<number>();
   const gone = new Set<number>();
+  const written: Array<{ by: 'uid' | 'email'; who: number | string }> = [];
   const people: Record<string, Record<string, unknown>> = {};
   // `old`: a One from before the bridge. `office`: a broken office answer. `id`: One's own name for itself
-  const state = { status: 200, calls: [] as string[], bodies: [] as Array<{ path: string; body: Record<string, unknown> }>, old: false, id: 'a1b2c3d4e5f60718',
+  const state = { status: 200, calls: [] as string[], bodies: [] as Array<{ path: string; body: Record<string, unknown> }>, old: false, id: 'a1b2c3d4e5f60718', punched: true,
     office: null as null | 'noleaves' | 'wrongday' | 'badrow' | 'empty' | 'nopeople' | 'badgone' | 'otherone' | 'nogone' };
   let next = 100;
   const lead = (email: string) => email === EMAIL.ravi;
@@ -69,6 +70,14 @@ async function fakeOne() {
         }
         links.add(hits[0].id);
         return send(200, { id: hits[0].id, name: hits[0].email.split('@')[0] });
+      }
+      if (p === 'dlog/write') {
+        // an older One knows people by email only; this One takes the linked number (and, from older hubs, an email)
+        const e = String(body.email ?? '').toLowerCase();
+        const byUid = !state.old && typeof body.uid === 'number' && links.has(body.uid);
+        if (!byUid && !known.has(e)) return send(404, { error: 'no active person in Dexterity One has that email' });
+        written.push({ by: byUid ? 'uid' : 'email', who: byUid ? body.uid as number : e });
+        return send(200, { results: (body.entries as Array<{ ref: string }>).map((x, i) => ({ ref: x.ref, id: 500 + i, status: 'created' })) });
       }
       if (p === 'dlog/read' && body.uid === undefined) {
         const e = String(body.email ?? '').toLowerCase();
@@ -114,7 +123,10 @@ async function fakeOne() {
       }
       if (p === 'permission/apply') {
         if (perms.some((x) => x.email === email && x.day === body.day && x.kind === body.kind && x.status !== 'Rejected')) return send(400, { error: 'you already asked for this' });
-        const x: Perm = { id: next++, email, day: String(body.day), kind: String(body.kind), minutes: Number(body.minutes ?? 18), status: 'Pending' };
+        // as One does: a late arrival's minutes come from the punch when there is one, otherwise from what was sent; 1 to 60 or refused
+        const mins = body.kind === 'late' && state.punched ? 18 : Number(body.minutes ?? 0);
+        if (!(mins >= 1 && mins <= 60)) return send(400, { error: 'a permission covers 1 to 60 minutes' + (mins > 60 ? ': this day is counted as loss of pay' : '') });
+        const x: Perm = { id: next++, email, day: String(body.day), kind: String(body.kind), minutes: mins, status: 'Pending' };
         perms.push(x);
         return send(200, { id: x.id, left: 2 });
       }
@@ -147,7 +159,7 @@ async function fakeOne() {
   const add = (l: Partial<Leave> & { email: string }) => { const x: Leave = { id: next++, type: 'Casual', from_date: today, to_date: today, half: '', status: 'Approved', reason: '', ...l }; leaves.push(x); return x; };
   /** Cancelled in One itself: the row is deleted, and One keeps the record that it was. */
   const cancel = (l: Leave) => { leaves.splice(leaves.indexOf(l), 1); gone.add(l.id); };
-  return { leaves, perms, people, known, staff, links, gone, state, settings, close, add, cancel, nextId: () => next++ };
+  return { leaves, perms, people, known, staff, links, gone, written, state, settings, close, add, cancel, nextId: () => next++ };
 }
 
 /** `seed`: the first read of One is already behind us (it tells nobody; a test about that read passes false). */
@@ -826,6 +838,100 @@ test('switched on in phases: each person’s first read is silent, whenever it c
     await hub.nib.oneSync(true);
     assert.equal(posts(me(ravi), 'leave').length, then[1] + 1, 'her lead is told of the new one');
   } finally { one.close(); }
+});
+
+test('One put back to a build from before the bridge: noticed at the next call, said to be older (never a refused token), leave and day sheets go on', async () => {
+  const { hub, owner, priya, ravi, one, live } = await setup();
+  try {
+    one.add({ email: EMAIL.priya, from_date: plus(3), to_date: plus(3) });
+    await hub.nib.oneSync(true);
+    assert.equal(live(me(priya)).length, 1);
+    assert.equal((await priya.request('nib.me')).one?.bridge, true);
+    // rolled back, a moment after the hub last asked what One offers (that answer would be kept ten minutes)
+    one.state.old = true;
+    hub.nib.setClock(Date.now() + 40_000);   // past the shared day reading, well inside the ten minutes
+    const d = await priya.request('nib.one.day');
+    assert.equal(d.day, null);
+    assert.match(d.error ?? '', /older than the bridge/);
+    assert.doesNotMatch(d.error ?? '', /token/);
+    assert.equal((await priya.request('nib.me')).one?.bridge, false, 'the apps are told: the leave form notes leave here again');
+    for (const ask of [priya.request('nib.one.permission', { kind: 'late', reason: 'Bus' }), ravi.request('nib.one.decide', { kind: 'leave', id: 1, action: 'approve' }), ravi.request('nib.one.signin', { email: EMAIL.ravi, password: 'pw-12' })]) {
+      await assert.rejects(ask, (e: Error) => /older than the bridge/.test(e.message) && !/token/.test(e.message));
+    }
+    // the office read: nothing changes, and no administrator is told to make a new token
+    await hub.nib.oneSync(true);
+    assert.equal(live(me(priya)).length, 1, 'the note that followed One stays');
+    assert.doesNotMatch((await priya.request('nib.one.office')).error ?? '', /token/);
+    const v = await owner.request('admin.one.get');
+    assert.doesNotMatch(JSON.stringify(v), /refused the token|Make a new one/);
+    // leave works as before the bridge
+    const r = await ravi.request('nib.leave', { viaOne: true, kind: 'annual', from: plus(5), to: plus(5) });
+    assert.ok(r.leave && !r.done.includes('one-asked'));
+    // and back again: One updated, the hub notices within two minutes
+    one.state.old = false;
+    hub.nib.setClock(Date.now() + 40_000 + 121_000);
+    assert.ok((await priya.request('nib.one.day')).day);
+  } finally { hub.nib.setClock(null); one.close(); }
+});
+
+test('day sheets across a rollback and a hub restart: by the linked number, by email only for a One that is older, never marked failed for it', async () => {
+  const { hub, owner, priya, ravi, one } = await setup();
+  try {
+    const sheet = async () => {
+      const m = await priya.request('nib.start', { givers: [me(ravi)], items: [{ giverId: me(ravi), project: 'P-12', activity: 'Spools' }] });
+      await priya.request('nib.wrap', { items: [{ id: m.items[0].id, status: 'done' }] });
+    };
+    await sheet();
+    // the hub has just started: it has not yet asked One what it offers. Priya has a link, so nothing of hers goes by email
+    const link = hub.one as unknown as { capsValue: unknown; capsAt: number };
+    link.capsValue = null; link.capsAt = 0;
+    one.state.status = 503;
+    await hub.one.run(true);
+    assert.deepEqual(one.written, [], 'One away: nothing sent');
+    assert.equal((await owner.request('admin.one.get')).waiting, 1, 'and the day still waits (it is not dropped for want of an email route)');
+    one.state.status = 200;
+    link.capsValue = null; link.capsAt = 0;
+    await hub.one.run(true);
+    assert.deepEqual(one.written, [{ by: 'uid', who: 11 }], 'One asked first, then sent by the linked number');
+    assert.ok(!one.state.bodies.some((b) => b.path === 'dlog/write' && b.body.email), 'no day sheet carried an email');
+
+    // One is rolled back while the hub still believes it has the bridge: the number is refused there (404)
+    one.written.length = 0;
+    one.state.old = true;
+    hub.one.queue(me(priya), today);
+    await hub.one.run(true);
+    let v = await owner.request('admin.one.get');
+    const q = hub.store.db.prepare('SELECT failed, error FROM one_queue').all().map((r) => ({ ...r }));
+    assert.deepEqual([one.written.length, v.waiting, q], [0, 1, [{ failed: 0, error: 'Dexterity One is older than the bridge: sent again by email.' }]], 'refused by the older One, asked afresh, and kept waiting: not failed');
+    hub.nib.setClock(Date.now() + 61_000);
+    await hub.one.run();
+    v = await owner.request('admin.one.get');
+    assert.deepEqual([one.written, v.failing.length, v.waiting], [[{ by: 'email', who: EMAIL.priya }], 0, 0], 'sent the way that One takes it, without anyone pressing Send now');
+  } finally { hub.nib.setClock(null); one.close(); }
+});
+
+test('the office is read once in two minutes, however many timers and apps ask; a late arrival with no punch and no minutes is One’s to refuse', async () => {
+  const { hub, priya, one } = await setup();
+  try {
+    const reads = () => one.state.bodies.filter((b) => b.path === 'office/read').length;
+    await hub.nib.oneSync(true);
+    const n = reads();
+    const settled = () => (hub.nib as unknown as { oneSyncing: Promise<void> | null }).oneSyncing;
+    for (let i = 0; i < 20; i++) { hub.nib.oneSyncDue(); await priya.request('nib.one.office'); }
+    await settled();
+    assert.equal(reads(), n, 'twenty ticks and twenty apps inside two minutes: not one more read of One');
+    hub.nib.setClock(Date.now() + 121_000);
+    for (let i = 0; i < 5; i++) hub.nib.oneSyncDue();
+    await settled();
+    assert.equal(reads(), n + 1, 'after two minutes: one read, not five');
+
+    // One has no punch for her: it cannot work the minutes out, and says so in its words; with minutes it takes it
+    one.state.punched = false;
+    await assert.rejects(priya.request('nib.one.permission', { kind: 'late', reason: 'Bus' }), /Dexterity One: a permission covers 1 to 60 minutes/);
+    assert.equal(one.perms.length, 0);
+    await priya.request('nib.one.permission', { kind: 'late', reason: 'Bus', minutes: 20 });
+    assert.deepEqual(one.perms.map((x) => [x.kind, x.minutes]), [['late', 20]]);
+  } finally { hub.nib.setClock(null); one.close(); }
 });
 
 test('a permission is checked against One’s own rules before it is sent, and One’s refusal is shown in its words', async () => {

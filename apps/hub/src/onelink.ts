@@ -371,6 +371,22 @@ export class OneLink {
   /** As last learnt: the server answering is another One than the one this hub's links belong to. */
   foreign(): boolean { const known = this.h.meta('one_office'); return !!known && !!this.capsValue?.office && this.capsValue.bridge >= BRIDGE && this.capsValue.office !== known; }
   /** The bridge can be used: this One has it, and it is the One this hub was linked to. Throws OneOlder, OneForeign or why One could not be asked. */
+  /**
+   * Ask a bridge path. A 401 there is either the token, or a One put back to a build from before the bridge (which answers a
+   * path it does not have as it answers a stranger). Which one is asked of One at once, never assumed and never waited ten
+   * minutes for: an older One is said to be older, and only a token One really refuses is called refused.
+   */
+  private async ask(p: string, body: unknown): Promise<unknown> {
+    try { return await this.post(p, body); } catch (err) {
+      if (!(err instanceof Refused) || err.status !== 401) throw err;
+      this.capsAt = 0;
+      const c = await this.caps();
+      if (c.bridge < BRIDGE) throw new OneOlder('This Dexterity One is older than the bridge. Update Dexterity One to see your day here.');
+      throw err;
+    }
+  }
+  /** Whether this One has ever said what it offers since the hub started. */
+  capsSeen(): boolean { return this.capsValue !== null; }
   async ready(): Promise<OneCaps> {
     const c = await this.caps();
     if (c.bridge < BRIDGE) throw new OneOlder(c.bridge ? 'This Dexterity One is older than this part of the bridge. Update Dexterity One.' : 'This Dexterity One is older than the bridge. Update Dexterity One to see your day here.');
@@ -389,7 +405,7 @@ export class OneLink {
     if (hit && now - hit.at < 30_000) return hit.day;
     this.dayCache.delete(key);
     await this.ready();
-    const day = oneDayFrom(await this.post('/api/connect/person/read', { uid, day: date }), date, now);
+    const day = oneDayFrom(await this.ask('/api/connect/person/read', { uid, day: date }), date, now);
     if (this.dayCache.size > 500) this.dayCache.clear();
     this.dayCache.set(key, { at: now, day });
     return day;
@@ -398,7 +414,7 @@ export class OneLink {
   /** The employee an email names in One, when it names exactly one (One makes the link on its side too); null otherwise. */
   async linkFind(email: string, actor: string): Promise<{ id: number; name: string } | null> {
     await this.ready();
-    const r = await this.post('/api/connect/link/find', { email, actor }) as Record<string, unknown>;
+    const r = await this.ask('/api/connect/link/find', { email, actor }) as Record<string, unknown>;
     const id = num(r?.id);
     return id !== null && Number.isInteger(id) && id > 0 ? { id, name: str(r.name, 120) ?? '' } : null;
   }
@@ -410,8 +426,12 @@ export class OneLink {
     await this.ready();
     let r: Record<string, unknown>;
     try { r = await this.post('/api/connect/link/verify', { email, password, actor }) as Record<string, unknown>; } catch (err) {
-      // here a 401 with One's words is the password, not the hub's token
-      if (err instanceof Refused && err.status === 401 && err.said) throw new Refused(`Dexterity One: ${err.said}`, 400);
+      // here a 401 with One's words is the password, not the hub's token; unless One was put back to before the bridge meanwhile
+      if (err instanceof Refused && err.status === 401 && err.said) {
+        this.capsAt = 0;
+        if ((await this.caps()).bridge < BRIDGE) throw new OneOlder('This Dexterity One is older than the bridge. Update Dexterity One to see your day here.');
+        throw new Refused(`Dexterity One: ${err.said}`, 400);
+      }
       throw err;
     }
     const id = num(r?.id);
@@ -421,27 +441,27 @@ export class OneLink {
   async linkDrop(uid: number, actor: string): Promise<void> {
     await this.ready();
     this.dayCache.clear();
-    await this.post('/api/connect/link/drop', { uid, actor });
+    await this.ask('/api/connect/link/drop', { uid, actor });
   }
 
   /** A leave or permission request, made in One by the linked employee as themselves; One's rules decide and its answer is passed on as it is. */
   async apply(what: 'leave' | 'permission', uid: number, body: Record<string, unknown>, actor: string): Promise<number | null> {
     await this.ready();
     this.dayCache.clear();
-    const r = await this.post(`/api/connect/${what}/apply`, { ...body, uid, actor }) as { id?: unknown };
+    const r = await this.ask(`/api/connect/${what}/apply`, { ...body, uid, actor }) as { id?: unknown };
     return num(r?.id);
   }
   /** Approve or reject as the linked employee: One's rules say whether it is theirs to decide and what the request becomes. */
   async decide(what: 'leave' | 'permission', uid: number, id: number, action: 'approve' | 'reject', note: string, actor: string): Promise<void> {
     await this.ready();
     this.dayCache.clear();
-    await this.post(`/api/connect/${what}/decide`, { uid, id, action, actor, ...(note ? { note } : {}) });
+    await this.ask(`/api/connect/${what}/decide`, { uid, id, action, actor, ...(note ? { note } : {}) });
   }
   /** Cancel a leave in One as the linked employee (their own, before the final decision; any, for the management). */
   async cancelLeave(uid: number, id: number, actor: string): Promise<void> {
     await this.ready();
     this.dayCache.clear();
-    await this.post('/api/connect/leave/cancel', { uid, id, actor });
+    await this.ask('/api/connect/leave/cancel', { uid, id, actor });
   }
   /**
    * The linked people's day in One, in one read: attendance, tasks, every leave of theirs that has not ended, and which of
@@ -450,7 +470,7 @@ export class OneLink {
   async office(date: string, linked: number[] = []): Promise<OneOffice> {
     const c = await this.ready();
     const at = this.h.now();
-    const o = oneOfficeFrom(await this.post('/api/connect/office/read', { day: date, linked }), date, at, linked);
+    const o = oneOfficeFrom(await this.ask('/api/connect/office/read', { day: date, linked }), date, at, linked);
     if (o.office !== c.office) { this.capsAt = 0; throw new OneForeign('Dexterity One answered as another server than a moment ago. Nothing was changed.'); }
     return o;
   }
@@ -478,11 +498,16 @@ export class OneLink {
       const due = this.h.db.prepare(`SELECT user_id, date, first_at, tries FROM one_queue WHERE failed = 0 ${all ? '' : 'AND due_at <= ?'} ORDER BY due_at LIMIT 50`)
         .all(...(all ? [] : [now])) as Array<{ user_id: string; date: string; first_at: number; tries: number }>;
       let touched = false;
+      // whose lines they are (the linked number, or for an older One the email) depends on what One offers: asked first, so a
+      // hub that has just started sends nothing by email that should go by the link
+      const unknown: unknown = due.length ? await this.caps().then(() => null, (e: unknown) => e ?? new OneError('Dexterity One could not be asked.')) : null;
       for (const r of due) {
         touched = true;
-        const sheet = this.h.sheet(r.user_id, r.date);
-        if (!sheet || !sheet.lines.length) { this.h.db.prepare('DELETE FROM one_queue WHERE user_id = ? AND date = ?').run(r.user_id, r.date); continue; }
+        let sheet: ReturnType<OneHost['sheet']> = null;
         try {
+          if (unknown) throw unknown;
+          sheet = this.h.sheet(r.user_id, r.date);
+          if (!sheet || !sheet.lines.length) { this.h.db.prepare('DELETE FROM one_queue WHERE user_id = ? AND date = ?').run(r.user_id, r.date); continue; }
           const ans = await this.post('/api/connect/dlog/write', { ...sheet.who, day: r.date, entries: sheet.lines }) as { results?: unknown };
           const results = (Array.isArray(ans?.results) ? ans.results : []).filter((x): x is Record<string, unknown> => !!x && typeof x === 'object')
             .map((x) => ({ ref: String(x.ref ?? ''), id: num(x.id) ?? 0, status: (['created', 'updated', 'changed'] as const).find((s) => s === x.status) ?? 'updated', unassigned: x.unassigned === true }));
@@ -491,6 +516,16 @@ export class OneLink {
         } catch (err) {
           const msg = err instanceof OneError ? err.message : 'Dexterity One could not be asked.';
           const tries = r.tries + 1;
+          // sent by the linked number and refused: a One put back to before the bridge does not know the number. Asked afresh;
+          // if it is older now, the day goes again in a minute the way that One takes it (by email), and is not marked failed
+          if (sheet && 'uid' in sheet.who && err instanceof Refused) {
+            this.capsAt = 0;
+            const c = await this.caps().catch(() => null);
+            if (!c || c.bridge < BRIDGE) {
+              this.h.db.prepare('UPDATE one_queue SET due_at = ?, tries = ?, error = ? WHERE user_id = ? AND date = ?').run(now + 60_000, tries, c ? 'Dexterity One is older than the bridge: sent again by email.' : msg, r.user_id, r.date);
+              continue;
+            }
+          }
           // a refusal of this day (no such person in One, bad data) is not retried; a refused token or One away is
           if (err instanceof Refused && err.status !== 401 && err.status !== 403) {
             this.h.db.prepare('UPDATE one_queue SET failed = 1, tries = ?, error = ? WHERE user_id = ? AND date = ?').run(tries, msg, r.user_id, r.date);

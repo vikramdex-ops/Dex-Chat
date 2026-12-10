@@ -624,9 +624,10 @@ export class Nib {
     const linked = !!one?.configured();
     const on = !this.oneOff(me.id);
     if (!one || !linked || !on) return { linked, on, entries: [], error: null };
-    const who = this.oneWho(me);
-    if (!who) return { linked, on, entries: [], error: null };
     try {
+      await one.caps();
+      const who = this.oneWho(me);
+      if (!who) return { linked, on, entries: [], error: null };
       return { linked, on, entries: (await one.read(who, this.today())).filter((e) => !e.fromConnect), error: null };
     } catch (err) {
       return { linked, on, entries: [], error: (err as Error).message };
@@ -652,7 +653,8 @@ export class Nib {
   private oneWho(me: PublicUser): OneWho | null {
     if (!this.d.one?.configured() || me.role === 'bot' || me.role === 'guest') return null;
     const uid = this.oneId(me);
-    if (this.d.one.bridgeLast()) return uid ? { uid } : null;
+    // a person with a link goes by it, also before One has said what it offers (the hub has just started): never by email then
+    if (this.d.one.bridgeLast() || !this.d.one.capsSeen()) return uid ? { uid } : null;
     const e = me.profile.email?.trim().toLowerCase();
     return e && this.byEmail().get(e)?.id === me.id ? { email: e } : null;
   }

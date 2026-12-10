@@ -90,10 +90,29 @@ Dexterity One is the record for attendance, leave, permissions, tasks and task t
 requests to One; it keeps no copy. Nothing new is set up by an administrator: the bridge uses the same settings and
 token as above. Each person is linked once to their own One employee record (see "Who a person is").
 
-**Release order: Dexterity One first, the hub second.** One's new paths are additive, so an older hub keeps working
-against a new One. A new hub against an older One works too: it finds `bridge` below 3, asks One for nothing but
-day sheets, and Nib's own leave note works as it did before the bridge. Rolling back either side returns to exactly
-that state; nothing has to be undone by hand.
+**Release order: One's scheduler fix (Dexterity One PR 7), then Dexterity One with the bridge, then the hub.** Without
+the scheduler fix One can stall 8 to 20 seconds while the hub waits 8, so reads would time out now and then. One's
+new paths are additive, so an older hub keeps working against a new One. A new hub against an older One works too:
+it finds `bridge` below 3, asks One for nothing but day sheets, and Nib's own leave note works as it did before the
+bridge.
+
+**Rolling back.** What One offers is kept ten minutes (two for an older One), but a One put back to an older build
+is noticed at the hub's next call, not after ten minutes: any 401 on a bridge path makes the hub ask One afresh
+what it offers. Older: the box says One is older than the bridge, leave is noted in Connect, day sheets go by email
+again within a minute, and nobody is told to make a new token. Only a token One really refuses is called refused.
+A day sheet refused because the older One does not know the linked number is sent again, not marked failed.
+
+**The token.** The one token is an administrator's secret with office-wide reach: its holder can link any employee
+whose email is unique in One (`link/find`) and then act as them by number. Both calls are audited in One ("linked
+via Connect", "... via Connect"). It is kept sealed on the hub and never sent to anyone's PC.
+
+**The hub's clock.** One's times carry no zone. The hub turns them into moments in its own time zone, so the hub
+must run in the office's time zone (it does: it is the office server).
+
+**Day sheets by email** remain only for a One older than the bridge, and in One for hubs older than this one. One
+refuses that path unless the email names exactly one active associate. It is to be removed once no older hub or
+One is in use. A hub that has just started asks One what it offers before sending any day sheet; a linked person's
+lines never go by email to a One that has the bridge.
 
 - **Reading.** `POST <url>/api/connect/person/read` with `{uid, day}` answers the day: `working`, `holiday`,
   `on_leave`, `attendance {first_in, last_out, flags, late_min, status, required_out}`, `permissions`, `perms_left`,
