@@ -275,7 +275,29 @@ export class Messaging {
     this.alignSearchIndex();
     // search with filters and the Activity feed walk messages newest first
     db.exec('CREATE INDEX IF NOT EXISTS idx_messages_author ON messages(author_id, id)');
+    // unread counts read a conversation's messages after the person's read mark, side-track replies included
+    db.exec('CREATE INDEX IF NOT EXISTS idx_messages_conv_id ON messages(conv_id, id)');
+    // Side-track replies count as unread since this version. Hubs from before never counted them, so
+    // the replies already there are taken as read: only those sent from now on are counted.
+    db.exec('CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+    // (one transaction: the newest reply and the mark are read and written together, and the first value written stays)
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES ('replies_unread_after', COALESCE((SELECT MAX(id) FROM messages WHERE parent_id IS NOT NULL), ''))").run();
+      this.repliesAfter = (db.prepare("SELECT value FROM meta WHERE key = 'replies_unread_after'").get() as { value: string }).value;
+      db.exec('COMMIT');
+    } catch (e) { db.exec('ROLLBACK'); throw e; }
+    // the newest side-track reply of a conversation, looked up rather than scanned (sent with every copy of it)
+    db.exec('CREATE INDEX IF NOT EXISTS idx_messages_replies ON messages(conv_id, id) WHERE parent_id IS NOT NULL AND deleted = 0');
   }
+
+  /** The newest side-track reply of a conversation that is not deleted (idx_messages_replies). */
+  private lastReplyOf(convId: string): string | null {
+    return (this.db.prepare('SELECT MAX(id) AS id FROM messages INDEXED BY idx_messages_replies WHERE conv_id = ? AND parent_id IS NOT NULL AND deleted = 0').get(convId) as { id: string | null }).id;
+  }
+
+  /** Side-track replies up to this id (sent before the hub counted them) are never unread; '' on a hub that always counted them. */
+  private repliesAfter = '';
 
   /**
    * Search reads its index newest first and stops after a page. For that each indexed message has
@@ -546,16 +568,19 @@ export class Messaging {
     return { id: r.id, authorId: r.author_id, body, createdAt: r.created_at };
   }
 
-  view(c: ConvRow, viewer: string): Conversation {
+  /** `lastReply`: the conversation's newest reply when already looked up (the same for every viewer). */
+  view(c: ConvRow, viewer: string, lastReply: string | null | undefined = undefined): Conversation {
     const m = this.db.prepare('SELECT last_read_id, muted, pinned_at, section, muted_until FROM conv_members WHERE conv_id = ? AND user_id = ?').get(c.id, viewer) as { last_read_id: string | null; muted: number; pinned_at: number | null; section: string | null; muted_until: number | null } | undefined;
     const lastRead = m?.last_read_id ?? '';
-    const unread = m ? (this.db.prepare(`SELECT COUNT(*) AS n FROM messages WHERE conv_id = ? AND parent_id IS NULL AND deleted = 0 AND system IS NULL AND author_id != ? AND id > ?`)
-      .get(c.id, viewer, lastRead) as { n: number }).n : 0;
+    // a side-track reply counts like a message in the conversation itself
+    const unread = m ? (this.db.prepare(`SELECT COUNT(*) AS n FROM messages INDEXED BY idx_messages_conv_id WHERE conv_id = ? AND id > ? AND (parent_id IS NULL OR id > ?) AND deleted = 0 AND system IS NULL AND author_id != ?`)
+      .get(c.id, lastRead, this.repliesAfter, viewer) as { n: number }).n : 0;
     const mentions = m ? (this.db.prepare(`SELECT COUNT(*) AS n FROM mentions mn JOIN messages ms ON ms.id = mn.message_id
       WHERE mn.conv_id = ? AND mn.user_id = ? AND ms.deleted = 0 AND ms.author_id != ? AND mn.message_id > ?`).get(c.id, viewer, viewer, lastRead) as { n: number }).n : 0;
     return {
       id: c.id, kind: c.kind, name: c.name, topic: c.topic, private: !!c.private, everyone: !!c.everyone,
       createdBy: c.created_by, createdAt: c.created_at, members: this.members(c.id), lastMessage: this.preview(c.id),
+      lastReplyId: lastReply === undefined ? this.lastReplyOf(c.id) : lastReply,
       joined: !!m, unread, mentions, lastReadId: m?.last_read_id ?? null, muted: !!m?.muted,
       reads: this.readsFor(c.id, viewer),
       delivered: this.deliveredFor(c.id),
@@ -584,8 +609,11 @@ export class Messaging {
       list.push(r);
     }
     const own = new Map((this.db.prepare('SELECT conv_id, muted, pinned_at, section, muted_until FROM conv_members WHERE user_id = ?').all(viewer) as Array<{ conv_id: string; muted: number; pinned_at: number | null; section: string | null; muted_until: number | null }>).map((r) => [r.conv_id, r] as const));
-    const unread = new Map((this.db.prepare(`SELECT m.conv_id, COUNT(*) AS n FROM conv_members cm CROSS JOIN messages m ON m.conv_id = cm.conv_id AND m.parent_id IS NULL AND m.id > COALESCE(cm.last_read_id, '')
-      WHERE cm.user_id = ? AND m.deleted = 0 AND m.system IS NULL AND m.author_id != ? GROUP BY m.conv_id`).all(viewer, viewer) as Array<{ conv_id: string; n: number }>).map((r) => [r.conv_id, r.n] as const));
+    const unread = new Map((this.db.prepare(`SELECT m.conv_id, COUNT(*) AS n FROM conv_members cm CROSS JOIN messages m INDEXED BY idx_messages_conv_id ON m.conv_id = cm.conv_id AND m.id > COALESCE(cm.last_read_id, '')
+      WHERE cm.user_id = ? AND (m.parent_id IS NULL OR m.id > ?) AND m.deleted = 0 AND m.system IS NULL AND m.author_id != ? GROUP BY m.conv_id`).all(viewer, this.repliesAfter, viewer) as Array<{ conv_id: string; n: number }>).map((r) => [r.conv_id, r.n] as const));
+    // the newest side-track reply: reading the conversation reads up to it
+    const lastReply = new Map((this.db.prepare(`SELECT cm.conv_id, (SELECT MAX(m.id) FROM messages m INDEXED BY idx_messages_replies WHERE m.conv_id = cm.conv_id AND m.parent_id IS NOT NULL AND m.deleted = 0) AS id
+      FROM conv_members cm WHERE cm.user_id = ?`).all(viewer) as Array<{ conv_id: string; id: string | null }>).map((r) => [r.conv_id, r.id] as const));
     const mentions = new Map((this.db.prepare(`SELECT mn.conv_id, COUNT(*) AS n FROM mentions mn JOIN conv_members cm ON cm.conv_id = mn.conv_id AND cm.user_id = mn.user_id
       JOIN messages ms ON ms.id = mn.message_id WHERE mn.user_id = ? AND ms.deleted = 0 AND ms.author_id != ? AND mn.message_id > COALESCE(cm.last_read_id, '') GROUP BY mn.conv_id`).all(viewer, viewer) as Array<{ conv_id: string; n: number }>).map((r) => [r.conv_id, r.n] as const));
     return rows.map((c) => {
@@ -596,7 +624,7 @@ export class Messaging {
       const share = mine?.receipts !== 0;
       return {
         id: c.id, kind: c.kind, name: c.name, topic: c.topic, private: !!c.private, everyone: !!c.everyone,
-        createdBy: c.created_by, createdAt: c.created_at, members: list.map((r) => r.user_id), lastMessage: this.preview(c.id),
+        createdBy: c.created_by, createdAt: c.created_at, members: list.map((r) => r.user_id), lastMessage: this.preview(c.id), lastReplyId: lastReply.get(c.id) ?? null,
         joined: !!mine, unread: mine ? unread.get(c.id) ?? 0 : 0, mentions: mine ? mentions.get(c.id) ?? 0 : 0, lastReadId: mine?.last_read_id ?? null, muted: !!o?.muted,
         reads: Object.fromEntries(list.filter((r) => r.user_id === viewer || (share && r.receipts !== 0)).map((r) => [r.user_id, r.last_read_id])),
         delivered: Object.fromEntries(list.flatMap((r) => (r.last_delivered_id ? [[r.user_id, r.last_delivered_id] as const] : []))),
@@ -760,7 +788,8 @@ export class Messaging {
   private pushConv(convId: string, to?: string[]): void {
     const c = this.conv(convId);
     if (!c) return;
-    this.deliver(to ?? this.members(convId), 'conv.updated', (uid) => this.view(c, uid));
+    const lastReply = this.lastReplyOf(convId);
+    this.deliver(to ?? this.members(convId), 'conv.updated', (uid) => this.view(c, uid, lastReply));
   }
 
   private pushMessage(name: 'msg.new' | 'msg.updated', msg: MsgRow): void {
@@ -1101,11 +1130,19 @@ export class Messaging {
         const msg = typeof d.messageId === 'string' ? this.message(d.messageId) : undefined;
         if (!msg || msg.conv_id !== c.id) throw new MsgError('Message not found.');
         const cur = (this.db.prepare('SELECT last_read_id FROM conv_members WHERE conv_id = ? AND user_id = ?').get(c.id, me.id) as { last_read_id: string | null }).last_read_id;
-        if (!cur || msg.id > cur) {
-          this.db.prepare('UPDATE conv_members SET last_read_id = ? WHERE conv_id = ? AND user_id = ?').run(msg.id, c.id, me.id);
+        // read at the conversation's newest message: its side-track replies after it are read too (they show
+        // on their parent's reply count there). Apps from before replies counted send only that message.
+        let upTo = msg.id;
+        // `exact` (Mark read on one notification): up to that message only. Apps from before it send no flag.
+        if (d.exact !== true && !msg.parent_id && !this.db.prepare('SELECT 1 FROM messages WHERE conv_id = ? AND parent_id IS NULL AND id > ? LIMIT 1').get(c.id, msg.id)) {
+          const reply = this.db.prepare('SELECT MAX(id) AS id FROM messages INDEXED BY idx_messages_conv_id WHERE conv_id = ? AND id > ? AND parent_id IS NOT NULL').get(c.id, msg.id) as { id: string | null };
+          if (reply.id) upTo = reply.id;
+        }
+        if (!cur || upTo > cur) {
+          this.db.prepare('UPDATE conv_members SET last_read_id = ? WHERE conv_id = ? AND user_id = ?').run(upTo, c.id, me.id);
           // read receipts for everyone, refreshed unread counts for the reader's other devices
           const share = this.receiptsOn(me.id);
-          this.deliver(this.members(c.id).filter((u) => u === me.id || (share && this.receiptsOn(u))), 'read', () => ({ convId: c.id, userId: me.id, messageId: msg.id }));
+          this.deliver(this.members(c.id).filter((u) => u === me.id || (share && this.receiptsOn(u))), 'read', () => ({ convId: c.id, userId: me.id, messageId: upTo }));
           this.pushConv(c.id, [me.id]);
         }
         return this.view(c, me.id);
@@ -1560,7 +1597,8 @@ export class Messaging {
         const c = this.requireMember(String(d.convId), me.id);
         const msg = typeof d.messageId === 'string' ? this.message(d.messageId) : undefined;
         if (!msg || msg.conv_id !== c.id || msg.parent_id) throw new MsgError('Message not found.');
-        const prev = this.db.prepare('SELECT id FROM messages WHERE conv_id = ? AND parent_id IS NULL AND id < ? ORDER BY id DESC LIMIT 1').get(c.id, msg.id) as { id: string } | undefined;
+        // read up to the message before it, side-track replies included (those before it stay read)
+        const prev = this.db.prepare('SELECT id FROM messages INDEXED BY idx_messages_conv_id WHERE conv_id = ? AND id < ? ORDER BY id DESC LIMIT 1').get(c.id, msg.id) as { id: string } | undefined;
         this.db.prepare('UPDATE conv_members SET last_read_id = ? WHERE conv_id = ? AND user_id = ?').run(prev?.id ?? null, c.id, me.id);
         this.pushConv(c.id, [me.id]);
         return this.view(c, me.id);
@@ -1588,7 +1626,8 @@ export class Messaging {
         this.index(msg.id, msg.conv_id, body);
         const row = this.message(msg.id)!;
         this.pushMessage('msg.updated', row);
-        if (!row.parent_id) this.pushConv(row.conv_id);
+        // (a side-track reply too: mentions in it count)
+        this.pushConv(row.conv_id);
         return this.messageView(row);
       }
 
@@ -1607,7 +1646,8 @@ export class Messaging {
         this.unindex(msg.id);
         const row = this.message(msg.id)!;
         this.pushMessage('msg.updated', row);
-        if (!row.parent_id) this.pushConv(row.conv_id);
+        // a deleted side-track reply is no longer unread
+        this.pushConv(row.conv_id);
         return this.messageView(row);
       }
 
@@ -1781,7 +1821,8 @@ export class Messaging {
     if (!parentId) this.db.prepare('UPDATE conv_members SET last_read_id = ? WHERE conv_id = ? AND user_id = ?').run(id, c.id, me.id);
     const row = this.message(id)!;
     this.pushMessage('msg.new', row);
-    if (!parentId) this.pushConv(c.id);
+    // a side-track reply is unread for the others too
+    this.pushConv(c.id);
     if (!extra.forwarded) this.outOfOffice(c, me.id, (this.db.prepare('SELECT user_id FROM mentions WHERE message_id = ?').all(id) as Array<{ user_id: string }>).map((r) => r.user_id));
     if (this.afterSend) this.afterSend(this.messageView(row), me);
     this.observe?.({ kind: 'message.new', messageId: id, convId: c.id, authorId: me.id });

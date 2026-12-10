@@ -65,7 +65,7 @@ export class MissedNotices {
         (SELECT COUNT(*) FROM conv_members x WHERE x.conv_id = m.conv_id) AS members
       FROM messages m JOIN conv_members cm ON cm.conv_id = m.conv_id AND cm.user_id = ? JOIN conversations c ON c.id = m.conv_id
       WHERE m.id > ? AND m.author_id != ? AND m.deleted = 0 AND m.system IS NULL AND m.created_at > ?
-        AND (m.parent_id IS NOT NULL OR cm.last_read_id IS NULL OR m.id > cm.last_read_id)
+        AND (cm.last_read_id IS NULL OR m.id > cm.last_read_id)
       ORDER BY m.id LIMIT ?`).all(userId, since, userId, Date.now() - LOOKBACK_MS, n + 1) as unknown as Row[];
     const more = rows.length > n;
     const page = rows.slice(0, n);

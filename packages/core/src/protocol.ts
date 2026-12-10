@@ -378,6 +378,12 @@ export interface Conversation {
   createdAt: number;
   members: string[];
   lastMessage: MessagePreview | null;
+  /**
+   * The newest side-track reply (missing on older hubs). Side-track replies count as unread like any
+   * message; reading the conversation reads up to here (conv.read with the newer of this and the
+   * last message seen).
+   */
+  lastReplyId?: string | null;
   /** For the viewer: */
   joined: boolean;
   unread: number;
@@ -1100,7 +1106,11 @@ export interface Ops extends FlowOps, BotOps, MessageKindOps, NibOps {
   'conv.deleted.files': { req: { convId: string }; res: Array<FileInfo & { messageId: string; authorId: string }> };
   /** Hand a Space to another member: its owner, or an administrator. The owner before stays on as an admin. */
   'conv.transfer': { req: { convId: string; userId: string }; res: Conversation };
-  'conv.read': { req: { convId: string; messageId: string }; res: Conversation };
+  /**
+   * Read up to a message. Read at the conversation's newest message, its side-track replies after it are read too,
+   * unless `exact` (Mark read on one notification: up to that message only; ignored by hubs from before it).
+   */
+  'conv.read': { req: { convId: string; messageId: string; exact?: boolean }; res: Conversation };
   /** This device received messages up to these (delivery receipts), several conversations at once. */
   'conv.delivered': { req: { items: Array<{ convId: string; messageId: string }> }; res: { ok: true } };
   'conv.mute': { req: { convId: string; muted: boolean; /** mute until this time (then notifications come back) */ until?: number | null }; res: Conversation };
