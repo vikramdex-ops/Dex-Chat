@@ -30,12 +30,8 @@ export function FileImg({ f, lazy }: { f: Pick<FileInfo, 'id' | 'name'>; lazy?: 
 
 export const isImage = (f: Pick<FileInfo, 'mime'>) => /^image\/(png|jpeg|gif|webp|bmp)$/.test(f.mime);
 
-export function formatSize(n: number): string {
-  if (n >= 1e9) return `${(n / 1e9).toFixed(1)} GB`;
-  if (n >= 1e6) return `${(n / 1e6).toFixed(1)} MB`;
-  if (n >= 1e3) return `${Math.round(n / 1e3)} KB`;
-  return `${n} B`;
-}
+import { formatSize } from './message-summary.ts';
+export { formatSize };
 
 function kind(f: Pick<FileInfo, 'name' | 'mime'>): { icon: IconName; label: string } {
   const ext = f.name.split('.').pop()?.toLowerCase() ?? '';

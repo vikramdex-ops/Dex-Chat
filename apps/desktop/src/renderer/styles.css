@@ -1648,3 +1648,20 @@ kbd { display: inline-grid; place-items: center; min-width: 24px; height: 22px; 
 @keyframes dictate-band { to { background-position: -300% 0; } }
 @keyframes dictate-pulse { 50% { opacity: .55; } }
 @media (prefers-reduced-motion: reduce) { .icon-btn.dictate.hearing, .dictate-pill, .icon-btn.dictate.hearing .dictate-pill span:last-child { animation: none; } .icon-btn.dictate.hearing .dictate-pill span:last-child { color: inherit; background: none; } .dictate-meter i { transition: none; } }
+
+/* While you were away (attention.tsx): a ruled card under the title bar on the right; amber marks what was for you */
+.away-list { position: fixed; z-index: 40; top: calc(var(--titlebar) + 8px); right: 16px; width: min(400px, calc(100vw - 32px)); padding: 8px 6px 6px; border: 1px solid var(--stroke-strong); border-radius: var(--radius-l); background: var(--layer-solid); box-shadow: var(--shadow-2); animation: away-in var(--med) var(--ease); }
+.away-head { display: flex; align-items: center; gap: 8px; padding: 0 4px 6px 8px; border-bottom: 1px solid var(--stroke); }
+.away-head .label { flex: 1; }
+.away-list ul { list-style: none; margin: 0; padding: 4px 0 0; }
+.away-row { width: 100%; display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: baseline; gap: 8px; padding: 7px 8px; border: 0; border-radius: var(--radius-m); background: none; color: var(--text); text-align: left; font: inherit; font-size: 13px; cursor: pointer; box-shadow: inset 2px 0 0 transparent; }
+.away-row:hover { background: var(--subtle); }
+.away-row:focus-visible { outline: none; box-shadow: var(--focus); }
+.away-row.personal { box-shadow: inset 2px 0 0 var(--amber); }
+.away-who { font-weight: 600; white-space: nowrap; }
+.away-what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
+.away-count { padding: 1px 5px; border-radius: 3px; background: var(--accent-soft); color: var(--accent-ink); font-size: 10px; }
+.away-row time { font-size: 11px; }
+.away-more { padding: 4px 8px 2px; font-size: 12px; }
+@keyframes away-in { from { opacity: 0; transform: translateY(-6px); } }
+@media (prefers-reduced-motion: reduce) { .away-list { animation: none; } }

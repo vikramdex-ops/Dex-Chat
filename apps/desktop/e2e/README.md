@@ -41,6 +41,7 @@ npm run e2e -- --isolated             # each hub on its own free port (when some
   - devices: `pair`, `phone`, `phone-sec`, `phone-resume` (reopening the phone app: a short trip to the background with its socket closed shows nothing and keeps the conversation, a message sent meanwhile appears; a long outage gets one row after 3 s; a recreated WebView shows the mark, then the app; the phone app's own code in Chromium with `phonemock.mts`, the stand-in native layer), `anyupdate` (updates on any network: GitHub and jsDelivr unreachable, the phone on mobile data and a laptop at home find and download the build from the hub through the local gateway, verified; what a failed check shows, in Hindi too), `iphone` (the iPhone web app against a real hub and the gateway, in Chromium with iPhone emulation: the Add to Home Screen guide, joining with a pasted code, messages, a photo and a file, Web Push to a local push service, a tapped notification, offline; needs `npm run build -w @dex/web`; screenshots in `IPHONE_OUT`)
   - Control room: `admin2`, `m2-admin`, `owners` (several owners, handing over, what an administrator may not change), `policy`, `dlp`, `hubupdate` (the hub updating itself, against a stand-in feed and launcher: a new version found and checked, Update now waiting for a live call, the setup started when it ends, an update that went back with its log and Try again, the setup check line, the switch; screenshots in `HUBUPDATE_OUT`)
   - seating: `seating` (the real floor plan: dragging people onto seats, a swap, a team moved with a preview, a plan for Monday applied by the hub's clock, the moved person's notice and walk, revisions compared, a bench added in the layout editor, a CSV import, 150 seats measured; screenshots in `SEATING_OUT`)
+  - PDF viewer speed: `pdfperf` (not a pass/fail walk: times opening, paging, zooming and scrolling a 6-sheet A2 isometric and prints one JSON line per measure; `PDFPERF_FILE` for a real drawing, `PDFPERF_STRICT=1` to fail when a page in view was blank)
   - notice board: `notices` (desks, scheduled issue, acknowledgement and its register, Rev B, PDF search, urgent banner, expiry; screenshots in `NOTICES_OUT`)
   - Nib: `nib` (a whole day in three apps), `nibfix` (the wrap-up fits its tray in three languages, Nib's times, a tray kept live from another device, the lobby rule names), `nibasks` (wrap-up 18:00, register 18:30: when the asks go in the Control room and its note for a short window, the drop, the callout and the message, the register's "asked 3×", one follow-up at 19:00), `holidaypdf` (the holiday circular dropped into Nib's conversation, read back, registered, Office holidays with each day's source, the same PDF again; `HOLIDAY_PDF` for the real circular, `HOLIDAY_SCAN` for a scan read on the PC)
   - Zoho Calendar: `zoho` (against the mock Zoho in `apps/hub/test/zoho-mock.ts`, never the real one: the disabled button before setup, the Control room's one form, Connect through the loopback listener, a 10:00 IST meeting arriving in Zoho at 04:30Z, a read-only Zoho event, Reconnect; screenshots in `ZOHO_OUT`)
@@ -76,4 +77,13 @@ runner's eight minutes on a PC without a graphics card:
 
 ```
 DEX_E2E_MINUTES=40 DEX_E2E_MODELS="<folder with the hub's .gguf files>" DEX_LLAMA_SERVER="<llama-server.exe>" npm run e2e -- --isolated decisions-real
+```
+
+## Nib and Dexterity One (`nibone`)
+
+Needs a Dexterity One to talk to (a test instance with the bridge, people `priya@`, `ravi@` (Priya's lead) and
+`owner@dexterity.example` (final approver), Priya marked late today). Without `DEX_E2E_ONE` the script prints SKIPPED and the runner counts it as skipped, not passed.
+
+```
+DEX_E2E_ONE="http://127.0.0.1:8790|<token>" npm run e2e -- --isolated nibone
 ```

@@ -12,6 +12,7 @@ import { nibDay, nibDelete, nibMeId, nibNow, nibOneLink, nibSave, nibStart, nibW
 import type { SkillId, TrayView } from './store.ts';
 import { STATUS_WORD, clockOf, dayLabel, digestTimeText, firstName, greetingLine, qtyWords, wrapTimeText } from './words.ts';
 import { formatTime } from '../time.ts';
+import { OneDayBox } from './one.tsx';
 
 const Leave = lazy(() => import('./leave.tsx'));
 const Skill = lazy(() => import('./skills.tsx'));
@@ -90,6 +91,7 @@ function Home({ me, name, users, seed }: { me: NibMe; name: string; users: Map<s
     <>
       <p className="nib-line nib-tray-line">{greetingLine(me, name)}</p>
       <NibBox seed={seed} />
+      {me.one?.linked && <OneDayBox />}
       {sheet && !onLeave && (
         <section className="nib-sec" aria-label="Today’s day sheet">
           <div className="nib-sec-head">
@@ -480,6 +482,7 @@ function WrapView({ users }: { users: Map<string, PublicUser> }) {
           })}
         </ul>
       )}
+      {me.one?.linked && <OneDayBox wrap />}
       <AlreadyInOne me={me} />
       <label className="field"><span>Anything else? One per line</span><textarea className="input" rows={2} value={extra} maxLength={1200} placeholder="6 GAs issued for P-14 from Ravi" onChange={(e) => setExtra(e.target.value)} /></label>
       <div className="nib-edit-grid">

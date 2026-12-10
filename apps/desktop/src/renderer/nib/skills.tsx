@@ -12,6 +12,7 @@ import { useChat } from '../chat/store.ts';
 import { dayNumber, lineForDay } from '../pulse/lines.ts';
 import { formatDateTime, formatTime } from '../time.ts';
 import { setView, useNib } from './store.ts';
+import { useOneOffice } from './one.tsx';
 import type { SkillId } from './store.ts';
 import { dayLabel, firstName } from './words.ts';
 
@@ -128,6 +129,14 @@ function WhosIn({ users, meId }: { users: Map<string, PublicUser>; meId: string 
     groups.set(k, [...(groups.get(k) ?? []), u]);
   }
   const total = [...groups.values()].reduce((n, l) => n + l.length, 0);
+  // Dexterity One's attendance: people it has in (or on site, or on leave) whom Connect does not already show so
+  const one = useOneOffice();
+  const shown = new Set([...groups.values()].flat().map((u) => u.id));
+  const gone = new Set(away.map((u) => u.id));
+  const oneOf = (states: string[], skip: Set<string>) => (one?.people ?? []).filter((p) => states.includes(p.state) && !skip.has(p.userId) && p.userId !== meId).map((p) => users.get(p.userId)).filter((u): u is PublicUser => !!u);
+  const oneIn = oneOf(['in', 'half'], new Set([...shown, ...gone]));
+  const oneSite = oneOf(['site'], new Set([...(groups.get('site') ?? []).map((u) => u.id), ...gone]));
+  const oneLeave = oneOf(['leave'], gone);
   return (
     <>
       <p className="nib-line">{total === 0 ? 'Nobody has started their day yet.' : total === 1 ? 'One person has started their day.' : `${total} people have started their day.`}</p>
@@ -141,6 +150,19 @@ function WhosIn({ users, meId }: { users: Map<string, PublicUser>; meId: string 
         <section className="nib-sec">
           <div className="nib-sec-head"><span className="label">{`Away · ${away.length}`}</span></div>
           <div className="nib-people">{away.map((u) => <Person key={u.id} u={u} note={u.ooo?.delegateId ? `Ask ${firstName(users.get(u.ooo.delegateId)?.displayName ?? '')}` : undefined} />)}</div>
+        </section>
+      )}
+      {one?.linked && (
+        <section className="nib-sec">
+          <div className="nib-sec-head"><span className="label">{one.at ? `Dexterity One’s attendance · read at ${new Date(one.at).toTimeString().slice(0, 5)}` : 'Dexterity One’s attendance'}</span></div>
+          {one.error ? <p className="faint">{`${one.error} Nothing of One’s is shown.`}</p> : (
+            <>
+              {([['Punched in, day not started here', oneIn], ['On site', oneSite], ['On leave', oneLeave]] as Array<[string, PublicUser[]]>).filter(([, l]) => l.length).map(([label, l]) => (
+                <div key={label}><span className="faint">{`${label} · ${l.length}`}</span><div className="nib-people">{l.map((u) => <Person key={u.id} u={u} />)}</div></div>
+              ))}
+              {!oneIn.length && !oneSite.length && !oneLeave.length && <p className="faint">Nobody beyond those above.</p>}
+            </>
+          )}
         </section>
       )}
     </>
