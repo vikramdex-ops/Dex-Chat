@@ -325,7 +325,9 @@ export function Dialog({ title, children, onClose, narrow }: { title: string; ch
   const box = useRef<HTMLDivElement>(null);
   useDialogFocus(box);
   useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented && onTop(scrim.current)) onClose(); };
+    // The Escape is spent once a dialog closes: the dialog under it may see this keydown after the top one is
+    // already gone (React commits between window listeners), and must not take itself for the top one and close too.
+    const k = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented && onTop(scrim.current)) { e.preventDefault(); onClose(); } };
     window.addEventListener('keydown', k);
     return () => window.removeEventListener('keydown', k);
   }, [onClose]);

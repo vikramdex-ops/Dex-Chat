@@ -73,7 +73,10 @@ export function GroupDetailsDialog({ c, users, meId, isAdmin, online, invite = f
 
   // ---- people
   const [adding, setAdding] = useState(false);
-  const [inviting, setInviting] = useState(invite);
+  // Opened straight on Invite a guest: open the invite form after Group details is in the page. Both portal to
+  // the body, and mounted in the same commit the inner one lands first, under Group details, out of sight.
+  const [inviting, setInviting] = useState(false);
+  useEffect(() => { if (invite) setInviting(true); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [deleting, setDeleting] = useState(false);
   const members = (c.members.map((id) => users.get(id)).filter(Boolean) as PublicUser[])
     .sort((a, b) => ROLE_ORDER.indexOf(groupRole(c, a)) - ROLE_ORDER.indexOf(groupRole(c, b)) || a.displayName.localeCompare(b.displayName));
