@@ -10,8 +10,10 @@ import type { AddressInfo } from 'node:net';
 import { office, me } from './office.ts';
 import { loadOrCreateCertificate } from '../src/tls.ts';
 import { oneDayFrom, officeTime } from '../src/onelink.ts';
+import { localDate } from '../src/work.ts';
 
-const DAY = '2026-12-10';
+// today, as the hub reads it: a fixed date stops matching the hub's own "today" the day after it was written
+const DAY = localDate(Date.now());
 const raw = (over: Record<string, unknown> = {}) => ({
   day: DAY, working: true, holiday: null, on_leave: false, perms_left: 2, leave_types: ['Casual', 'Sick', 'Comp-off'],
   attendance: { first_in: `${DAY}T09:58:00`, last_out: null, flags: ['late'], late_min: 18, status: 'ok' },
