@@ -111,3 +111,12 @@ test('Nano is the model PCs take from the hub by itself; the one that ships with
   assert.equal(SPEECH_MODELS.filter((m) => m.recommended).length, 1);
   assert.equal(DEFAULT_SPEECH_MODEL, 'moonshine-base');
 });
+
+test('the worker loads the ONNX runtime with require, which finds it in resources/ort in the installed app', async () => {
+  const fs = await import('node:fs');
+  const src = fs.readFileSync(new URL('../src/main/speech-worker.ts', import.meta.url), 'utf8');
+  // import() of the runtime skips the resolver that points at resources/ort: the installed app
+  // then said "Cannot find package 'onnxruntime-node'" and Nano and Flex never loaded
+  assert.doesNotMatch(src, /import\(\s*['"]onnxruntime-node/);
+  assert.match(src, /createRequire\([^)]*\)\('onnxruntime-node'\)/);
+});

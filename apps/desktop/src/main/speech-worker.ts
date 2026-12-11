@@ -72,7 +72,9 @@ port.on('message', async ({ data: m }) => {
       await flex?.dispose();
       asr = null; flex = null; loadedRepo = '';
       if (m.engine) {
-        const ort = (await import('onnxruntime-node')) as unknown as OrtLike;
+        // require, not import(): the bundle is CommonJS, and only require goes through the
+        // resolver above that finds the runtime in resources/ort (import() failed in the installed app)
+        const ort = Module.createRequire(import.meta.url)('onnxruntime-node') as OrtLike;
         // the cores, not their second threads: more threads than cores made this model slower
         flex = await Flex.load(ort, m.dir ?? '', Math.max(1, Math.min(8, Math.floor(os.availableParallelism() / 2))), m.engine);
         loadedRepo = m.repo;
