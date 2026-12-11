@@ -11,7 +11,7 @@ import './officeai.css';
 
 /** What the benchmark found for each model (docs/MEETINGS.md, "Measured"). */
 const FOUND: Record<string, { line: string; note: string; recommended?: boolean }> = {
-  'gemma4-26b-a4b': { line: 'Every decision, action and trap right in all three meetings; nothing invented', note: 'About 30% faster than Qwen3 4B: three meetings\' minutes in 9 minutes. Needs about 13 GB of the hub\'s memory while writing', recommended: true },
+  'gemma4-26b-a4b': { line: 'Every decision, action and trap right in all three test meetings; a 1-hour and a 3-hour meeting read whole, their storyline right', note: 'Minutes about 15 minutes after a 1-hour meeting ends, 25 to 30 after 3 hours. Needs about 13.5 GB of the hub\'s memory (14.5 GB for a 3-hour meeting)', recommended: true },
   'qwen3-4b-2507': { line: 'Missed 3 of 8 decisions and 4 of 6 traps (a turned-down proposal, a person only mentioned)', note: 'Small: 2.5 GB, for a hub with little memory' },
   'phi4-mini': { line: 'Close: one proposer, one owner and one date wrong', note: 'About as fast as Qwen3 4B' },
   'qwen3.5-4b': { line: 'Not measured yet with its thinking turned off', note: 'Newer; about a third slower on a processor' },

@@ -50,6 +50,12 @@ const FEED_LINES = 40;
 const FEED_MS = 3 * 60_000;
 /** The system prompt, the check question and the chat template's own tokens. */
 const OVERHEAD_TOKENS = 900;
+/**
+ * One read or answer of a whole meeting may take this long: a 3-hour meeting (52k tokens) read from
+ * the start, as after a hub restart, takes about half an hour, and writing slows to 1.5 words a
+ * second that deep (measured 11 Dec 2026: 25-28 min after the end even with the meeting read along).
+ */
+const LONG_MS = 90 * 60_000;
 
 const localDate = (t: number) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 
@@ -58,6 +64,12 @@ export class MeetAi {
   private running: Promise<void> = Promise.resolve();
   /** The one meeting being listened to (the engine has one cache): how many lines were read in, and when. */
   private listening: { occId: string; fed: number; at: number; timer: ReturnType<typeof setTimeout> | null } | null = null;
+  /**
+   * The prompt's head (title and people) as first read in, kept to the end: the engine reuses what it
+   * read only while the prompt grows at its end, so a person joining later is not added to it (their
+   * lines name them anyway).
+   */
+  private readonly heads = new Map<string, { title: string; names: string[] }>();
 
   constructor(d: MeetAiDeps) {
     this.d = d;
@@ -104,7 +116,8 @@ export class MeetAi {
 
   /** The question for a whole meeting, the same while listening and at the end, so the engine's cache holds. */
   private whole(occ: MeetOccurrence, lines: AiLine[]): ChatMessage[] {
-    return [{ role: 'system', content: AI_MINUTES_SYSTEM }, { role: 'user', content: aiMinutesPrompt(occ.title, this.names(occ.id, lines), lines) }];
+    const head = this.heads.get(occ.id) ?? { title: occ.title, names: this.names(occ.id, lines) };
+    return [{ role: 'system', content: AI_MINUTES_SYSTEM }, { role: 'user', content: aiMinutesPrompt(head.title, head.names, lines) }];
   }
 
   /**
@@ -138,10 +151,11 @@ export class MeetAi {
     if (!occ || occ.state === 'ended' || !this.d.enabled() || !this.d.llm.available()) return;
     const settled = this.d.lines(occId).filter((x) => x.at <= this.now() - SETTLE_MS);
     if (settled.length > l.fed && (settled.length - l.fed >= FEED_LINES || this.now() - l.at >= FEED_MS)) {
+      if (!this.heads.has(occId)) this.heads.set(occId, { title: occ.title, names: this.names(occId, settled) });
       const msgs = this.whole(occ, settled);
       if (estimateTokens(msgs[1].content) > this.budget()) { this.d.log('info', 'listening along stopped: the meeting is longer than one answer takes', { occ: occId, lines: settled.length }); this.stopListening(); return; }
       try {
-        await this.d.llm.prefill(msgs);
+        await this.d.llm.prefill(msgs, LONG_MS);
         l.fed = settled.length; l.at = this.now();
       } catch (err) { this.d.log('warn', 'listening along: the transcript was not read in', { occ: occId, error: (err as Error).message.slice(0, 200) }); }
     }
@@ -156,7 +170,7 @@ export class MeetAi {
     this.d.db.prepare(`INSERT INTO meet_ai_minutes (occ_id, state, queued_at) VALUES (?, 'queued', ?) ON CONFLICT(occ_id) DO UPDATE SET state = 'queued', error = NULL, queued_at = excluded.queued_at`).run(occId, t);
     if (fresh) this.d.db.prepare('UPDATE meet_ai_minutes SET json = NULL WHERE occ_id = ?').run(occId);
     this.changed();
-    this.running = this.running.then(() => this.run(occId)).catch((err: Error) => this.d.log('warn', 'AI minutes failed', { error: err.message })).finally(() => this.changed());
+    this.running = this.running.then(() => this.run(occId)).catch((err: Error) => this.d.log('warn', 'AI minutes failed', { error: err.message })).finally(() => { this.heads.delete(occId); this.changed(); });
   }
 
   private async run(occId: string): Promise<void> {
@@ -189,10 +203,10 @@ export class MeetAi {
       // the whole meeting in one answer when it fits (exact count by the model's own tokenizer), then a check pass over it
       let parts = 1;
       if (await this.d.llm.tokens(msgs[1].content) <= this.budget()) {
-        const first = await this.d.llm.answer<AiDraft>(msgs, AI_MINUTES_SCHEMA as unknown as Record<string, unknown>, { maxTokens: ANSWER_TOKENS, timeoutMs: 60 * 60_000 });
+        const first = await this.d.llm.answer<AiDraft>(msgs, AI_MINUTES_SCHEMA as unknown as Record<string, unknown>, { maxTokens: ANSWER_TOKENS, timeoutMs: LONG_MS });
         try {
           drafts.push(await this.d.llm.json<AiDraft>([...msgs, { role: 'assistant', content: first.text }, { role: 'user', content: AI_VERIFY_PROMPT }],
-            AI_MINUTES_SCHEMA as unknown as Record<string, unknown>, { maxTokens: ANSWER_TOKENS, timeoutMs: 60 * 60_000 }));
+            AI_MINUTES_SCHEMA as unknown as Record<string, unknown>, { maxTokens: ANSWER_TOKENS, timeoutMs: LONG_MS }));
         } catch (err) {
           // the check pass failed: the first answer stands (the hub's own checks still run on it)
           this.d.log('warn', 'AI minutes: the check pass failed; the first answer is used', { occ: occId, error: (err as Error).message.slice(0, 200) });

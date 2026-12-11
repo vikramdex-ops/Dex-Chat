@@ -124,6 +124,29 @@ test('listening along: the transcript so far is read in with the same question t
   }
 });
 
+test('listening along: someone who speaks later, or a new title, does not change what was read in', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    const many: Array<[string, string]> = Array.from({ length: 50 }, (_, i) => [i % 2 ? 'Ravi Kumar' : 'Priya Raman', `Point ${i} on the header.`]);
+    const s = setup({ context: 65536, lines: many });
+    s.ai.heard('o1');
+    mock.timers.tick(60_000);
+    for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+    const pre = s.calls.find((c) => c.kind === 'prefill')!.messages!;
+    s.lines.push({ id: 'late', n: 51, at: t0 + 60 * 20_000, speaker: 'Asha Rao', userId: 'asha', text: 'Sorry I am late; the rack drawing is ready.' });
+    (s.occ as { title: string }).title = 'Rack review (renamed)';
+    s.ai.queue('o1');
+    await s.done();
+    const end = s.calls.find((c) => c.kind === 'answer')!.messages!;
+    assert.equal(end[0].content, pre[0].content);
+    // the end's prompt is what was read in, with the new lines after it
+    assert.ok(end[1].content.startsWith(pre[1].content), end[1].content.slice(0, 200));
+    assert.match(end[1].content, /51\. Asha Rao: Sorry I am late/);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
 test('listening along leaves out lines too new to have settled', async () => {
   mock.timers.enable({ apis: ['setTimeout'] });
   try {

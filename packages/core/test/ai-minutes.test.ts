@@ -29,6 +29,7 @@ test('AI minutes: what the transcript supports is kept, what it does not is drop
     actions: [
       { task: 'Rerun Caesar with a spring hanger near the pump', owner: 'Karthik', due: 'Wednesday', line: 6 },
       { task: 'Order the valves from Pune', owner: 'Suresh Menon', due: 'Monday', line: 2 },
+      { task: 'Buy a new plotter for the drafting room', owner: 'Suresh Menon', due: 'Monday', line: 3 },
     ],
     open_questions: [],
   };
@@ -44,6 +45,10 @@ test('AI minutes: what the transcript supports is kept, what it does not is drop
   assert.equal(caesar.due, '2026-12-09', 'Wednesday, said in the line, resolved to a date');
   const order = m.actions.find((a) => /Order the valves/.test(a.task));
   assert.ok(!order || (order.owner === null && order.due === null), 'no invented owner or date');
+  const plotter = m.actions.find((a) => /plotter/.test(a.task))!;
+  assert.equal(plotter.check, 'unsure', 'an action point no line says is kept for a person to check, not dropped');
+  assert.ok(plotter.owner === null && plotter.due === null, 'no invented owner or date');
+  assert.equal(m.ai!.unsure, 1);
   assert.ok(m.ai!.dropped >= 2);
 });
 
@@ -219,4 +224,35 @@ test('AI minutes: work given to one person with a date is an action point, even 
   assert.equal(m.actions[0].task, 'Update the layout drawing by Friday');
   assert.equal(m.actions[0].owner, 'Karthik R');
   assert.equal(m.actions[0].due, '2026-12-04');
+});
+
+test('AI minutes: a wrong line number in a long meeting relinks to the one line that says it, or is kept to check', () => {
+  // the 3-hour benchmark meeting: the model cited 1725 for line 1275
+  const long: AiLine[] = Array.from({ length: 1800 }, (_, i) => ({ n: i + 1, at: t0 + i * 6_000, speaker: i % 2 ? 'Sanjay Patil' : 'Leela Iyer', userId: 'u', text: `Line ${i + 1} about the support schedule review for area ${300 + (i % 7)}.` }));
+  long[1274] = { ...long[1274], speaker: 'Deepa Nair', text: 'I will send the extension request to client today.' };
+  long[1724] = { ...long[1724], speaker: 'Sanjay Patil', text: 'The hydrotest packs for area 400 are with the client now.' };
+  const team = [...people, { id: 'd', name: 'Deepa Nair' }];
+  const draft = (line: number, owner: string | null): AiDraft => ({ overview: '', summary: [], topics: [], decisions: [], open_questions: [],
+    actions: [{ task: 'Send the extension request to the client', owner, due: 'today', line }] });
+  const m = checkAiDraft([draft(1725, 'Deepa')], { lines: long, people: team, today: '2026-12-11' }, meta);
+  assert.equal(m.actions.length, 1, 'never dropped');
+  const a = m.actions[0];
+  assert.equal(a.check, 'line');
+  assert.equal(a.at, long[1274].at, 'linked to line 1275');
+  assert.equal(a.owner, 'Deepa Nair');
+  assert.equal(a.due, '2026-12-11', 'its date checked against the line it now cites');
+  assert.equal(m.ai!.dropped, 0);
+  // two lines say it: no guessing between them, kept to check
+  const twice = long.map((l) => (l.n === 1290 ? { ...l, speaker: 'Deepa Nair', text: 'Yes I will send the extension request to the client.' } : l));
+  const b = checkAiDraft([draft(1725, 'Deepa')], { lines: twice, people: team, today: '2026-12-11' }, meta).actions[0];
+  assert.equal(b.check, 'unsure');
+  assert.equal(b.task, 'Send the extension request to the client');
+  // said by someone else than its owner: not relinked
+  const c = checkAiDraft([draft(1725, 'Sanjay Patil')], { lines: long, people: team, today: '2026-12-11' }, meta).actions[0];
+  assert.equal(c.check, 'unsure');
+  // a decision too: relinked when one line says it, by its proposer
+  const d = checkAiDraft([{ overview: '', summary: [], topics: [], actions: [], open_questions: [],
+    decisions: [{ decision: 'Send the extension request to the client', status: 'approved', proposed_by: 'Deepa Nair', approved_by: null, line: 1725 }] }], { lines: long, people: team, today: '2026-12-11' }, meta).decisions[0];
+  assert.equal(d.check, 'line');
+  assert.equal(d.at, long[1274].at);
 });

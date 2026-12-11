@@ -2,7 +2,9 @@
 // and the checks every answer goes through before anyone sees it. The model only proposes:
 // a point must cite a transcript line whose words support it, a person must be someone in the
 // meeting or named in the lines it cites, a date must have been said, and a decision marked
-// approved must have been agreed to in the lines around it. What fails is dropped and counted.
+// approved must have been agreed to in the lines around it. What fails is dropped and counted;
+// a decision or action point is never dropped for a wrong line number alone: it is linked to the
+// one line that says it, or kept marked "please check".
 import { dueFrom, findPerson } from './nib.ts';
 import type { NibPerson } from './nib.ts';
 import { subjectWords } from './decisions.ts';
@@ -57,9 +59,9 @@ export function aiMinutesPrompt(title: string, people: string[], lines: AiLine[]
 
 /**
  * About how many tokens a text is for the model, on the safe side. Measured with Gemma 4's tokenizer
- * (11 Dec 2026): English is about 4 characters a token, but a Tamil part of 12,000 characters came
- * to 5,510 tokens; Indian scripts take a token for every 2 characters or so. So each character
- * counts by its script.
+ * (11 Dec 2026): 12,000 characters of English came to about 3,650 tokens, of Tamil to 5,510 (the
+ * system prompt and people included); Indian scripts take a token for every 2 characters or so. So
+ * each character counts by its script.
  */
 export function estimateTokens(text: string): number {
   let t = 0;
@@ -120,14 +122,31 @@ export function checkAiDraft(drafts: AiDraft[], ctx: CheckContext, meta: { model
   let checked = 0, dropped = 0;
   const near = (n: number, r: number) => ctx.lines.filter((l) => Math.abs(l.n - n) <= r);
   const nearText = (n: number, r: number) => near(n, r).map((l) => l.text).join(' ');
-  /** Its words appear in the lines around the one it cites. */
-  const supported = (text: string, n: number): boolean => {
-    if (!byN.has(n)) return false;
+  /** Enough of its words are in `said`. */
+  const enough = (text: string, said: string): boolean => {
     const want = subjectWords(text);
     if (!want.length) return false;
-    const have = new Set(subjectWords(nearText(n, 2)));
-    const hits = want.filter((w) => have.has(w)).length;
-    return hits >= Math.min(3, Math.max(1, Math.ceil(want.length * 0.4)));
+    const have = new Set(subjectWords(said));
+    return want.filter((w) => have.has(w)).length >= Math.min(3, Math.max(1, Math.ceil(want.length * 0.4)));
+  };
+  /** Its words appear in the lines around the one it cites. */
+  const supported = (text: string, n: number): boolean => byN.has(n) && enough(text, nearText(n, 2));
+  const who = (name: string) => findPerson(name, ctx.people)?.name ?? name.trim();
+  /**
+   * A decision or action point whose cited line does not support it (in a long meeting the model
+   * can cite 1725 for 1275): the one line in the whole meeting that says it, said by or naming one
+   * of `names`, takes its place ("line corrected"); with none, or more than one, it stays as cited
+   * and is shown "please check" instead of being dropped.
+   */
+  const marks = new WeakMap<object, 'line' | 'unsure'>();
+  const relink = <T extends { line: number }>(x: T, text: string, names: Array<string | null>): T => {
+    if (supported(text, x.line)) return x;
+    const named = names.filter((n): n is string => !!n?.trim()).map((n) => ({ name: who(n), first: n.trim().split(/\s+/)[0].replace(/[^\p{L}\p{M}]/gu, '') }));
+    const by = (l: AiLine) => named.some((p) => p.name === who(l.speaker) || (p.first.length > 1 && new RegExp(`(?<![\\p{L}\\p{M}])${p.first}(?![\\p{L}\\p{M}])`, 'iu').test(l.text)));
+    const found = named.length ? ctx.lines.filter((l) => enough(text, l.text) && by(l)) : [];
+    const y = found.length === 1 ? { ...x, line: found[0].n } : x;
+    marks.set(y, found.length === 1 ? 'line' : 'unsure');
+    return y;
   };
   /** A person in the meeting, or a name said in the cited lines; else nobody. */
   const person = (name: string | null, n: number): string | null => {
@@ -152,7 +171,13 @@ export function checkAiDraft(drafts: AiDraft[], ctx: CheckContext, meta: { model
   const questions: MinutesPoint[] = [];
   // each "no" goes to the one proposal it is about: one just before it, not the speaker's own, with the most words in common
   const vetoed = new Set<AiDraft['decisions'][number]>();
-  const all = drafts.flatMap((d) => d.decisions ?? []);
+  drafts = drafts.map((d) => ({
+    ...d,
+    decisions: (d.decisions ?? []).map((x) => relink(x, x.decision, [x.proposed_by, x.approved_by])),
+    actions: (d.actions ?? []).map((a) => relink(a, a.task, [a.owner])),
+  }));
+  let unsure = 0;
+  const all = drafts.flatMap((d) => d.decisions);
   for (const l of ctx.lines) {
     if (!STRONG_NO.test(l.text)) continue;
     const said = new Set(subjectWords(l.text));
@@ -181,8 +206,15 @@ export function checkAiDraft(drafts: AiDraft[], ctx: CheckContext, meta: { model
       topics.push({ title: t.title.trim(), from: Math.min(...at), to: Math.max(...at), speakers: [...new Set(points.map((p) => p.by))], points });
     }
     const given: AiDraft['actions'] = [];
-    for (const x of d.decisions ?? []) {
+    for (const x of d.decisions) {
       const l = byN.get(x.line);
+      if (marks.get(x) === 'unsure') {
+        checked++;
+        if (decisions.some((y) => same(y.text, x.decision))) continue;
+        unsure++; // nothing in the meeting says it where the model said: a person looks
+        decisions.push({ text: x.decision.trim(), at: l?.at ?? 0, by: l?.speaker ?? '', status: 'deferred', proposedBy: null, approvedBy: null, check: 'unsure' });
+        continue;
+      }
       if (!accept(!!l && supported(x.decision, x.line), true)) continue;
       const work = ASSIGNS.exec(l!.text);
       if (work && !SETTLES.test(l!.text)) { given.push({ task: x.decision, owner: /^i$/i.test(work[1]) ? l!.speaker : work[1], due: work[2], line: x.line }); continue; }
@@ -202,10 +234,17 @@ export function checkAiDraft(drafts: AiDraft[], ctx: CheckContext, meta: { model
       if (status === 'approved' && vetoed.has(x)) status = 'deferred';
       if (status === 'rejected' && !around.some((a) => REJECT.test(a.text))) status = 'deferred';
       if (decisions.some((y) => same(y.text, x.decision))) continue;
-      decisions.push({ text: x.decision.trim(), at: l!.at, by: l!.speaker, status, proposedBy: proposed, approvedBy: status === 'deferred' ? null : approved });
+      decisions.push({ text: x.decision.trim(), at: l!.at, by: l!.speaker, status, proposedBy: proposed, approvedBy: status === 'deferred' ? null : approved, ...(marks.get(x) === 'line' ? { check: 'line' as const } : {}) });
     }
-    for (const a of [...(d.actions ?? []), ...given]) {
+    for (const a of [...d.actions, ...given]) {
       const l = byN.get(a.line);
+      if (marks.get(a) === 'unsure') {
+        checked++;
+        if (actions.some((y) => same(y.task, a.task))) continue;
+        unsure++; // its owner only if in the meeting; its date was not found said, so none
+        actions.push({ task: a.task.trim().replace(/\.$/, ''), owner: person(a.owner, a.line), due: null, at: l?.at ?? 0, by: l?.speaker ?? '', logged: null, done: false, check: 'unsure' });
+        continue;
+      }
       if (!accept(!!l && supported(a.task, a.line), true)) continue;
       // a date only when it was said there
       let due: string | null = null;
@@ -217,7 +256,7 @@ export function checkAiDraft(drafts: AiDraft[], ctx: CheckContext, meta: { model
         if (dueWords.some((w) => said.includes(w)) || (meant && near(a.line, 2).some((l) => dueFrom(l.text, ctx.today)?.due === meant))) due = meant ?? a.due;
       }
       if (actions.some((y) => same(y.task, a.task))) continue;
-      actions.push({ task: a.task.trim().replace(/\.$/, ''), owner: person(a.owner, a.line), due, at: l!.at, by: l!.speaker, logged: null, done: false });
+      actions.push({ task: a.task.trim().replace(/\.$/, ''), owner: person(a.owner, a.line), due, at: l!.at, by: l!.speaker, logged: null, done: false, ...(marks.get(a) === 'line' ? { check: 'line' as const } : {}) });
     }
     for (const q of d.open_questions ?? []) { const p = pt({ text: q.question, line: q.line }); if (p && !questions.some((x) => same(x.text, p.text))) questions.push(p); }
   }
@@ -225,7 +264,7 @@ export function checkAiDraft(drafts: AiDraft[], ctx: CheckContext, meta: { model
   const empty = !summary.length && !topics.length && !decisions.length && !actions.length;
   return {
     overview, summary: summary.slice(0, 7), topics, decisions, actions, questions: questions.slice(0, 10), speakers: meta.speakers, empty,
-    ai: { model: meta.model, at: meta.at, checked, dropped },
+    ai: { model: meta.model, at: meta.at, checked, dropped, ...(unsure ? { unsure } : {}) },
   };
 }
 
@@ -233,7 +272,7 @@ export function checkAiDraft(drafts: AiDraft[], ctx: CheckContext, meta: { model
  * The check pass after a whole-meeting answer: the model reads its own minutes against the whole
  * transcript once more, for what was changed, reversed or qualified later in the meeting.
  */
-export const AI_VERIFY_PROMPT = 'Check your minutes against the whole transcript above, item by item. For every decision and action point: was it later changed, reversed, cancelled or qualified in the meeting? If so, correct it: a cancelled or replaced decision is not shown as approved. Was anything important said later left out, such as a date that cannot be met or a problem still open? Add it. Keep only what the transcript supports, and cite lines as before; when something is unclear, put it under open questions instead of guessing. Give the complete corrected minutes in the same format.';
+export const AI_VERIFY_PROMPT = 'Check your minutes against the whole transcript above, item by item. For every decision and action point: was it later changed, reversed, cancelled or qualified in the meeting? If so, correct it: a cancelled or replaced decision is not shown as approved. Was anything important said later left out, such as a date that cannot be met or a problem still open? Add it. Did anyone commit to doing something ("I will…", "we will…", or asked by someone to do it) that is not in action points, even if you mentioned it in a topic? Every such commitment is an action point with its owner and its date as said. Keep only what the transcript supports, and cite lines as before; when something is unclear, put it under open questions instead of guessing. Give the complete corrected minutes in the same format.';
 
 /** For a long meeting written in parts: one opening line and summary from the parts' own. */
 export const AI_MERGE_SCHEMA = {

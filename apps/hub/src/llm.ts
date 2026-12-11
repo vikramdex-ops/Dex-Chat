@@ -31,12 +31,13 @@ export const LLM_MODELS: LlmModel[] = [
   // the benchmark's winner (11 Dec 2026): a mixture of experts, 26B weights with 4B used per word, at
   // 2.7 bits; its MTP head drafts words the model then checks. Four threads at low priority, flash
   // attention, no memory lock: the hub's other work keeps the rest of the processor.
-  { id: 'gemma4-26b-a4b', name: 'Gemma 4 26B-A4B', params: '26B (4B active)', license: 'Apache-2.0', ctx: 8192, threads: 4,
+  { id: 'gemma4-26b-a4b', name: 'Gemma 4 26B-A4B', params: '26B (4B active)', license: 'Apache-2.0', ctx: 65536, threads: 4,
     url: 'https://huggingface.co/unsloth/gemma-4-26B-A4B-it-GGUF/resolve/main/gemma-4-26B-A4B-it-UD-IQ2_M.gguf',
     file: 'gemma-4-26B-A4B-it-UD-IQ2_M.gguf', size: 10014755296, sha256: '3fe245f4436ab44c103291222e81c514e53ca382871b555df24fea11e36b3c3a',
     helper: { url: 'https://huggingface.co/unsloth/gemma-4-26B-A4B-it-qat-GGUF/resolve/main/MTP/mtp-gemma-4-26B-A4B-it-Q4_0.gguf',
       file: 'mtp-gemma-4-26B-A4B-it-Q4_0.gguf', size: 251939328, sha256: '7272d97595f0d4c74bd7b623492b7dbdaafd8b7c72f329a8270ba4eca68f768a' },
-    flags: ['-fa', 'on', '-lm', 'none', '--prio', '-1', '--poll', '0', '--spec-type', 'draft-mtp'] },
+    // no copies of old prompts kept and few checkpoints: 14.5 GB at 52k tokens, not 18.7
+    flags: ['-fa', 'on', '-lm', 'none', '--prio', '-1', '--poll', '0', '--spec-type', 'draft-mtp', '--cache-ram', '0', '--ctx-checkpoints', '8'] },
   { id: 'qwen3-4b-2507', name: 'Qwen3 4B Instruct 2507', params: '4B', license: 'Apache-2.0', ctx: 16384,
     url: 'https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/main/Qwen3-4B-Instruct-2507-Q4_K_M.gguf',
     file: 'Qwen3-4B-Instruct-2507-Q4_K_M.gguf', size: 2497281120, sha256: '3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597' },
