@@ -51,8 +51,8 @@ try {
   await page.getByRole('menuitem', { name: /Control room/ }).click();
   await page.getByRole('button', { name: 'Guests', exact: true }).click();
   await page.getByRole('button', { name: 'Client P-12', exact: true }).click();
-  await page.getByRole('button', { name: 'Create invite code' }).click();
-  const code = (await page.locator('.code.big').innerText()).trim();
+  await page.getByRole('button', { name: 'Create invite', exact: true }).click();
+  const code = (await page.locator('.guest-office-code .code').innerText()).trim();
   assert.match(code, /^DEX-/);
   await shot(page, 'm5a-03-invite');
   // a guest joins with it through the join screen

@@ -78,6 +78,9 @@ try {
   assert.doesNotMatch(first, /This is the iPhone app|Use it in this browser/, 'a computer is not shown the iPhone guide');
   assert.doesNotMatch(first, /Pair this|administrator approves/, 'a guest is not asked to pair a phone or wait for an administrator');
   assert.match(first, /Join as a guest/);
+  // a computer's browser is spoken to as a computer: no iPhone, no Safari
+  assert.doesNotMatch(first, /iPhone|Safari/, 'the guest page on a computer says nothing about an iPhone or Safari');
+  assert.doesNotMatch(first, /install|download/i, 'nothing to install');
   // the service worker keeps the page openable offline, as it does for anyone who comes back
   await until('the app shell is cached', () => g.evaluate(async () => !!(await navigator.serviceWorker?.getRegistration())?.active), 20000);
 
@@ -89,6 +92,10 @@ try {
   step(`after Join, offline: ${(await g.locator('.onboard').innerText().catch(() => '')).replace(/\s+/g, ' ').slice(0, 120)}`);
   await g.reload();
   await g.locator('.onboard, .frame').first().waitFor({ timeout: 30000 });
+  await sleep(1500);
+  const offline = (await g.locator('body').innerText()).replace(/\s+/g, ' ');
+  step(`reloaded while offline: ${offline.slice(0, 200)}`);
+  assert.doesNotMatch(offline, /iPhone|Safari/, 'offline, the page on a computer says nothing about an iPhone or Safari');
   await ctx.setOffline(false);
   await g.evaluate(() => window.dispatchEvent(new Event('online')));
 

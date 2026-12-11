@@ -96,6 +96,8 @@ class WebApp {
   private events: Promise<void> = Promise.resolve();
   private account!: WindowsAccount;
   private readonly device = deviceOf(navigator.userAgent, navigator.maxTouchPoints);
+  /** Said when this device has no internet: "This iPhone", "This iPad" or, in a computer's browser, "This computer". */
+  private offlineLine(): string { return `This ${this.device === 'iphone' ? 'iPhone' : this.device === 'ipad' ? 'iPad' : 'computer'} is offline.`; }
   private readonly listeners = { state: new Set<(s: AppState) => void>(), event: new Set<(n: string, d: unknown) => void>(), link: new Set<(url: string) => void>() };
   private update: UpdateState = { phase: 'up-to-date', currentVersion: VERSION, lastCheck: null, available: null, progress: null, error: null, justUpdated: null };
   /** A pairing code the page was opened with (the get page sends iPhones here with it in the #fragment). */
@@ -221,7 +223,7 @@ class WebApp {
         ws.binaryType = 'arraybuffer';
         ws.onopen = () => rh.onOpen();
         ws.onmessage = (e) => { if (e.data instanceof ArrayBuffer) rh.onBinary(new Uint8Array(e.data)); };
-        ws.onclose = (e) => rh.onClose(e.reason || (navigator.onLine ? 'The office could not be reached.' : 'This iPhone is offline.'));
+        ws.onclose = (e) => rh.onClose(e.reason || (navigator.onLine ? 'The office could not be reached.' : this.offlineLine()));
         ws.onerror = () => { /* close follows */ };
         return { send: (data) => { if (ws.readyState === 1) ws.send(data as Uint8Array<ArrayBuffer>); }, close: () => ws.close() };
       }, target as HubTarget & { remote: { url: string; hubId: string } }, h),
@@ -558,7 +560,7 @@ class WebApp {
         this.setUpdate({ phase: 'checking', error: null });
         try { await this.reg?.update(); } catch { /* offline */ }
         await new Promise((r) => setTimeout(r, 1500));
-        if (this.update.phase === 'checking') this.setUpdate({ phase: navigator.onLine ? 'up-to-date' : 'error', error: navigator.onLine ? null : 'This iPhone is offline.', lastCheck: Date.now() });
+        if (this.update.phase === 'checking') this.setUpdate({ phase: navigator.onLine ? 'up-to-date' : 'error', error: navigator.onLine ? null : this.offlineLine(), lastCheck: Date.now() });
       },
       downloadUpdate: async () => { /* the new app arrives with the office's gateway update by itself */ },
       installUpdate: async () => {

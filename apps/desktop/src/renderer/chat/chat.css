@@ -209,7 +209,10 @@ button.sb-kind-title[aria-expanded='false'] .sb-kind-chev { transform: rotate(-9
 .side-body { flex: 1; overflow: auto; padding: 14px 16px; }
 .pin-card { width: 100%; text-align: left; display: grid; gap: 4px; padding: 10px 12px; margin-bottom: 8px; border-radius: 4px; border: 1px solid var(--stroke); background: var(--layer-solid); color: inherit; }
 .pin-card:hover { border-color: var(--accent); }
-.member-row { display: flex; align-items: center; gap: 10px; padding: 6px 0; }
+/* A person's row. The avatar's presence ring is drawn outside its tile (up to 5.5 px, styles.css "tiles +
+   beacons"), so the row keeps that room on every side: these rows sit in lists that scroll (Group details,
+   a Space's People panel, Guests and open invites), and a list that scrolls cuts off anything past its edge. */
+.member-row { display: flex; align-items: center; gap: 10px; padding: 6px; }
 
 /* the side-track: a narrower sheet tied to its message by a hairline */
 .side-track .dock-wrap { padding: 0 10px 10px; }

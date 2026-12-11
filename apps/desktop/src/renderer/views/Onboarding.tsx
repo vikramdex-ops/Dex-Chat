@@ -5,7 +5,7 @@ import { parsePairCode, parseSetupCode } from '@dex/core/remote';
 import { QrScanner } from './Pairing.tsx';
 import './onboarding.css';
 import { isPhonePlatform, type AppState } from '../../shared/bridge.ts';
-import { InstallGuide, PasteCode } from './WebApp.tsx';
+import { InstallGuide, PasteCode, webDevice } from './WebApp.tsx';
 import logo from '../app-icon.svg';
 import { Icon, deviceCode } from '../ui.tsx';
 
@@ -108,7 +108,9 @@ function Welcome({ state }: { state: AppState }) {
     return () => clearTimeout(t);
   }, [state.hubs.length]);
 
-  const deviceWord = isPhone ? 'phone' : 'laptop';
+  // the web app on a computer's browser (a guest opening their invite link) is a computer, not a phone
+  const webName = isWeb ? webDevice().name : null;
+  const deviceWord = webName === 'computer' ? 'computer' : isPhone ? 'phone' : 'laptop';
   const canOffice = name.trim().length > 0 && (manual ? address.trim().length > 0 : !!selected) && !busy;
 
   if (mode === 'pair') {
@@ -133,7 +135,7 @@ function Welcome({ state }: { state: AppState }) {
           <textarea id="pair-code" className="input mono pair-code" rows={3} placeholder="DXP1-…" value={code} autoCapitalize="none" autoCorrect="off" spellCheck={false}
             onChange={(e) => { setCode(e.target.value.trim()); setFound(null); }} />
           <span className="faint" style={{ fontSize: 12 }}>
-            {noWay ? <span className="danger-text">Your office has not set up access from outside yet, and an iPhone can only join that way. Ask your administrator to turn it on (Control room ▸ Outside the office), then make a new code on your PC.</span>
+            {noWay ? <span className="danger-text">Your office has not set up access from outside yet, and this {webName ?? 'iPhone'} can only join that way. Ask your administrator to turn it on (Control room ▸ Outside the office), then make a new code on your PC.</span>
               : pair ? <>{found === 'clipboard' ? 'Found on your clipboard. ' : ''}Adds this {deviceWord} to your account on <b>{pair.name ?? 'your office hub'}</b>. No approval needed.</>
               : legacy?.invite ? <>A guest invite to <b>{legacy.name ?? 'the office'}</b>: you join straight away and see only the Spaces it is for.</>
               : legacy ? <>An older setup code: an administrator approves this {deviceWord} before it can be used.</>
@@ -153,7 +155,7 @@ function Welcome({ state }: { state: AppState }) {
         </button>
         {!isPhone && <div className="faint" style={{ fontSize: 13 }}><button type="button" className="link" onClick={() => setScanning(true)}>Scan the QR code with this laptop's camera</button></div>}
         {isWeb ? (
-          <p className="faint" style={{ fontSize: 13, margin: 0 }}>An iPhone reaches the office through its way in from outside, on any network, the office Wi-Fi too. Everything stays encrypted between this iPhone and the office hub.</p>
+          <p className="faint" style={{ fontSize: 13, margin: 0 }}>This {webName} reaches the office through its way in from outside, on any network, the office Wi-Fi too. Everything stays encrypted between this {webName} and the office hub.</p>
         ) : (
           <div className="faint" style={{ fontSize: 13 }}>
             {isPhone ? 'On the office Wi-Fi without a code? ' : 'An office PC? '}
@@ -279,7 +281,7 @@ function Connecting({ state }: { state: AppState }) {
         {state.hub?.name ?? state.hub?.host}
         {state.phase === 'offline' && state.retryInMs ? ` · trying again in ${Math.ceil(state.retryInMs / 1000)}s` : ''}
       </p>
-      {state.phase === 'offline' && web && <p className="faint" style={{ fontSize: 13 }}>{typeof navigator !== 'undefined' && !navigator.onLine ? 'This iPhone is offline. Dexterity Connect connects again by itself when it is back online.' : 'This iPhone reaches the office over the internet, through the office\'s gateway. If the office hub or its internet connection is down, it connects again by itself when they are back.'}</p>}
+      {state.phase === 'offline' && web && <p className="faint" style={{ fontSize: 13 }}>{typeof navigator !== 'undefined' && !navigator.onLine ? `This ${webDevice().name} is offline. Dexterity Connect connects again by itself when it is back online.` : `This ${webDevice().name} reaches the office over the internet, through the office's gateway. If the office hub or its internet connection is down, it connects again by itself when they are back.`}</p>}
       {state.phase === 'offline' && !phone && !web && <p className="faint" style={{ fontSize: 13 }}>Make sure this PC is on the office network. If the hub PC was moved, it will be found again automatically.</p>}
       {state.phase === 'offline' && phone && !outside && (
         <div className="reach-help">
