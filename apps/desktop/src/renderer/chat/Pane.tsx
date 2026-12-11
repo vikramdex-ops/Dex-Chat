@@ -2133,7 +2133,8 @@ function Notice({ m, users, meId }: { m: Message; users: Map<string, PublicUser>
   const itIsMe = one && s.users[0] === meId;
   const outside = s.users.length > 0 && s.users.every((id) => users.get(id)?.role === 'guest');
   const text = s.kind === 'joined' ? `${actor} joined` : s.kind === 'left' ? `${actor} left`
-    : s.kind === 'added' ? (outside ? `${actor} invited ${list(s.users)} as a guest from outside the office` : `${actor} added ${list(s.users)}`)
+    : s.kind === 'added' ? (s.why === 'joinApproved' ? `${actor} let ${list(s.users)} in: they asked to join` : outside ? `${actor} invited ${list(s.users)} as a guest from outside the office` : `${actor} added ${list(s.users)}`)
+      : s.kind === 'declined' ? `${actor} declined ${list(s.users)}’s request to join`
       : s.kind === 'removed' ? (s.why === 'guestExpired' ? `${s.name ?? list(s.users)}’s guest access to this conversation ended: its time was up`
         : s.why === 'guestEnded' ? (s.users[0] === m.authorId ? `${s.name ?? list(s.users)}’s guest access to this conversation ended` : `${actor} ended ${s.name ?? list(s.users)}’s guest access to this conversation`)
           : `${actor} removed ${list(s.users)}`)

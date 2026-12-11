@@ -6,7 +6,7 @@
 import { useEffect, useState } from 'react';
 import { JOB_ONLY } from '@dex/core';
 import type { Conversation, PublicUser } from '@dex/core';
-import { Avatar, Dialog, Icon, Segmented, confirmAction, presenceFor, useToast } from '../ui.tsx';
+import { Avatar, Dialog, Icon, Segmented, ToggleRow, confirmAction, presenceFor, useToast } from '../ui.tsx';
 import { jobCode, kindLabel, spaceKind } from './spaceKind.ts';
 import { GuestBadge, GuestRosterList, InviteGuestDialog, offersGuestInvite, useInviteRights } from './SpaceGuests.tsx';
 import { PeoplePicker } from './Pane.tsx';
@@ -119,6 +119,14 @@ export function GroupDetailsDialog({ c, users, meId, isAdmin, online, invite = f
                   <span className="faint" style={{ fontSize: 12 }}>{owner
                     ? 'Open: anyone in the office can find and join it. Closed: only the people added to it see it.'
                     : 'Only the owner changes whether the group is open or closed.'}</span>
+                  {/* a closed group can be found by its name in Find Spaces: people ask to join, and see nothing inside */}
+                  {c.private && owner && c.findable !== undefined && (
+                    <>
+                      <ToggleRow label="People in the office can find it by name and ask to join" checked={c.findable}
+                        onChange={(v) => void act(window.dex.request('conv.settings', { convId: c.id, findable: v }), v ? 'Findable: people can ask to join from Find Spaces' : 'Hidden: only the people in it know it is there')} />
+                      <span className="faint" style={{ fontSize: 12 }}>They see its name, project number and how many people are in it; never its messages. You and its admins answer from Desk ▸ Groups. Guests never see it.</span>
+                    </>
+                  )}
                 </>
               )}
               <div className="row-actions"><button className="btn primary sm" disabled={!dirty || !jobOk || !name.trim()}>Save details</button></div>

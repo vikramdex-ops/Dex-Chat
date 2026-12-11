@@ -1,7 +1,7 @@
 // The Direct and Spaces lenses share one view: the Switchboard (narrowed by lens chips) and up to
 // three Panes side by side. With a Pane open the Switchboard folds to a strip of tiles.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { Conversation, GroupTemplate, Ops, PublicUser, Session } from '@dex/core';
+import type { Conversation, FindableGroup, GroupTemplate, Ops, PublicUser, Session } from '@dex/core';
 import type { AppState } from '../../shared/bridge.ts';
 import { Dialog, Icon, Segmented, Toggle, useToast } from '../ui.tsx';
 import { Pane, PeoplePicker } from './Pane.tsx';
@@ -236,17 +236,43 @@ function NewConversation({ kind, users, me, online, onClose, onCreated }: {
 function BrowseSpaces({ onClose, onJoined }: { onClose: () => void; onJoined: (c: Conversation) => void }) {
   const toast = useToast();
   const [list, setList] = useState<Conversation[] | null>(null);
-  useEffect(() => { void window.dex.request('conv.browse').then(setList).catch(() => setList([])); }, []);
+  // closed groups whose owner lets them be found by name: only the name, the number and the count, never contents
+  const [closed, setClosed] = useState<FindableGroup[]>([]);
+  const loadClosed = () => void window.dex.request('group.findable').then(setClosed).catch(() => setClosed([]));
+  useEffect(() => { void window.dex.request('conv.browse').then(setList).catch(() => setList([])); loadClosed(); }, []);
+  const [asking, setAsking] = useState<string | null>(null);
+  const [note, setNote] = useState('');
+  const ask = (id: string) => void window.dex.request('group.join.ask', { convId: id, note: note.trim() || undefined })
+    .then(() => { toast('Asked: its owner and admins answer from their Desk'); setAsking(null); setNote(''); loadClosed(); }).catch((e: Error) => toast(e.message, true));
+  const withdraw = (id: string) => void window.dex.request('group.join.withdraw', { convId: id }).then(() => { toast('Request withdrawn'); loadClosed(); }).catch((e: Error) => toast(e.message, true));
   return (
     <Dialog title="Find Spaces" onClose={onClose}>
       <div className="browse-list">
         {list === null && <div className="tl-more"><span className="spinner" /></div>}
-        {list?.length === 0 && <div className="empty"><Icon name="grid" size={28} /><span>You are already in every open Space.</span></div>}
+        {list?.length === 0 && !closed.length && <div className="empty"><Icon name="grid" size={28} /><span>You are already in every open Space.</span></div>}
         {list?.map((c) => (
           <div key={c.id} className="setting">
             <ConvTile c={c} users={NO_USERS} meId="" size="sm" />
             <div className="txt"><div style={{ fontWeight: 600 }}><span className="kind-chip">{kindLabel(c)}</span>{c.name}</div><div className="faint">{c.topic ?? `${c.members.length} members`}</div></div>
             <button className="btn primary" onClick={() => void window.dex.request('conv.join', { convId: c.id }).then(onJoined).catch((e: Error) => toast(e.message, true))}>Join</button>
+          </div>
+        ))}
+        {closed.length > 0 && <div className="label browse-head">Closed groups · ask to join</div>}
+        {closed.map((g) => (
+          <div key={g.id} className="setting" style={{ flexWrap: 'wrap' }}>
+            <Icon name="lock" className="lead" />
+            <div className="txt"><div style={{ fontWeight: 600 }}>{g.project && <span className="kind-chip"><span className="code" translate="no">{g.project}</span></span>}<span translate="no">{g.name}</span></div>
+              <div className="faint">{g.members} {g.members === 1 ? 'person' : 'people'} · closed: its owner and admins let people in</div></div>
+            {g.asked
+              ? <button className="btn" onClick={() => withdraw(g.id)}>Withdraw request</button>
+              : asking !== g.id && <button className="btn primary" onClick={() => { setAsking(g.id); setNote(''); }}>Ask to join</button>}
+            {asking === g.id && (
+              <form className="row-actions group-ask-note" onSubmit={(e) => { e.preventDefault(); ask(g.id); }}>
+                <input className="input" autoFocus maxLength={200} placeholder="Why you need it (optional)" aria-label="Why you need it" value={note} onChange={(e) => setNote(e.target.value)} style={{ flex: 1 }} />
+                <button type="button" className="btn ghost" onClick={() => setAsking(null)}>Cancel</button>
+                <button className="btn primary">Send request</button>
+              </form>
+            )}
           </div>
         ))}
       </div>

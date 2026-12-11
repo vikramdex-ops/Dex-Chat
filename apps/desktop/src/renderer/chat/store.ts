@@ -9,6 +9,7 @@ import { toShareable } from './sharepaths.ts';
 import { isQuestion } from '@dex/core/waiting';
 import { alertWanted, keywordHit } from '@dex/core/groups';
 import { myKeywords, startKeywords } from './groupRules.ts';
+import { startGroupDesk } from '../desk/groups.ts';
 import type { Conversation, FileInfo, Message, PublicUser } from '@dex/core';
 import { plainPreview } from './format.tsx';
 import { notifyTitle, summarize } from './message-summary.ts';
@@ -106,6 +107,7 @@ export async function startChat(meId: string, users: () => PublicUser[]): Promis
     wired = true;
     window.dex.onHubEvent((name, data) => onEvent(name, data));
     startKeywords();
+    startGroupDesk();
   }
   if (!typingTimer) {
     typingTimer = setInterval(() => {
