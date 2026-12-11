@@ -6,10 +6,11 @@
 import { useEffect, useState } from 'react';
 import { JOB_ONLY } from '@dex/core';
 import type { Conversation, PublicUser } from '@dex/core';
-import { Avatar, Dialog, Icon, Segmented, confirmAction, presenceFor, useToast } from '../ui.tsx';
+import { Avatar, Dialog, Icon, Segmented, ToggleRow, confirmAction, presenceFor, useToast } from '../ui.tsx';
 import { jobCode, kindLabel, spaceKind } from './spaceKind.ts';
 import { GuestBadge, GuestRosterList, InviteGuestDialog, offersGuestInvite, useInviteRights } from './SpaceGuests.tsx';
 import { PeoplePicker } from './Pane.tsx';
+import { DuplicateGroupDialog, SaveTemplateDialog } from './GroupTemplates.tsx';
 
 export type GroupRole = 'owner' | 'admin' | 'member' | 'guest' | 'bot';
 
@@ -78,6 +79,7 @@ export function GroupDetailsDialog({ c, users, meId, isAdmin, online, invite = f
   const [inviting, setInviting] = useState(false);
   useEffect(() => { if (invite) setInviting(true); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [deleting, setDeleting] = useState(false);
+  const [copying, setCopying] = useState<'template' | 'duplicate' | null>(null);
   const members = (c.members.map((id) => users.get(id)).filter(Boolean) as PublicUser[])
     .sort((a, b) => ROLE_ORDER.indexOf(groupRole(c, a)) - ROLE_ORDER.indexOf(groupRole(c, b)) || a.displayName.localeCompare(b.displayName));
   const candidates = [...users.values()].filter((u) => !c.members.includes(u.id) && u.role !== 'bot');
@@ -117,6 +119,14 @@ export function GroupDetailsDialog({ c, users, meId, isAdmin, online, invite = f
                   <span className="faint" style={{ fontSize: 12 }}>{owner
                     ? 'Open: anyone in the office can find and join it. Closed: only the people added to it see it.'
                     : 'Only the owner changes whether the group is open or closed.'}</span>
+                  {/* a closed group can be found by its name in Find Spaces: people ask to join, and see nothing inside */}
+                  {c.private && owner && c.findable !== undefined && (
+                    <>
+                      <ToggleRow label="People in the office can find it by name and ask to join" checked={c.findable}
+                        onChange={(v) => void act(window.dex.request('conv.settings', { convId: c.id, findable: v }), v ? 'Findable: people can ask to join from Find Spaces' : 'Hidden: only the people in it know it is there')} />
+                      <span className="faint" style={{ fontSize: 12 }}>They see its name, project number and how many people are in it; never its messages. You and its admins answer from Desk ▸ Groups. Guests never see it.</span>
+                    </>
+                  )}
                 </>
               )}
               <div className="row-actions"><button className="btn primary sm" disabled={!dirty || !jobOk || !name.trim()}>Save details</button></div>
@@ -214,12 +224,36 @@ export function GroupDetailsDialog({ c, users, meId, isAdmin, online, invite = f
                 <span className="faint" style={{ fontSize: 12 }}>Admins also rename the group, remove people and remove messages. Guests are invited by the owner and admins, and never become admins.</span>
               </>
             )}
+            {c.mentionPolicy !== undefined && c.pinPolicy !== undefined && c.linkPolicy !== undefined && (
+              // three more rules, one line each: the same two choices for each
+              <div className="rule-grid">
+                {([
+                  ['mentionPolicy', 'Who can @everyone', c.mentionPolicy, 'Only the owner and admins can @everyone now', 'Anyone here can @everyone'],
+                  ['pinPolicy', 'Who can pin', c.pinPolicy, 'Only the owner and admins pin and unpin now', 'Anyone here can pin'],
+                  ['linkPolicy', 'Who changes the links', c.linkPolicy, 'Only the owner and admins change the links now', 'Anyone here from the office changes the links'],
+                ] as const).map(([field, label, value, mods, all]) => (
+                  <div key={field} className="rule-row" title={field === 'mentionPolicy' ? '@everyone alerts everyone here, also those set to “Mentions and replies only”. New project groups keep it to the owner and admins.' : undefined}>
+                    <span className="rule-label">{label}</span>
+                    <Segmented<'everyone' | 'moderators'> label={label} value={value} onChange={(v) => void act(window.dex.request('conv.settings', { convId: c.id, [field]: v }), v === 'moderators' ? mods : all)}
+                      options={[{ value: 'everyone', label: 'Anyone' }, { value: 'moderators', label: 'Owner and admins' }]} />
+                  </div>
+                ))}
+              </div>
+            )}
+            {!c.everyone && !hubNamed && c.links !== undefined && staff && (
+              <div className="row-actions" style={{ justifyContent: 'flex-start' }}>
+                <button className="btn sm" onClick={() => setCopying('duplicate')}><Icon name="copy" size={15} />Duplicate this group…</button>
+                <button className="btn sm" onClick={() => setCopying('template')}><Icon name="grid" size={15} />Save as a template…</button>
+              </div>
+            )}
           </section>
         )}
 
         </div>
       </div>
       {inviting && me && <InviteGuestDialog c={c} me={me} onClose={() => setInviting(false)} />}
+      {copying === 'template' && <SaveTemplateDialog c={c} onClose={() => setCopying(null)} />}
+      {copying === 'duplicate' && <DuplicateGroupDialog c={c} onClose={() => setCopying(null)} onDone={onClose} />}
       {deleting && (
         <Dialog title={`Delete ${c.name}?`} onClose={() => setDeleting(false)}>
           <div className="dialog-cols group-delete">

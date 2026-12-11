@@ -12,6 +12,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { ulid } from '@dex/core';
 import { isSealed } from '@dex/core/e2e';
 import type { MissedNotice, PublicUser } from '@dex/core';
+import { keywordHit } from '@dex/core/groups';
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS notify_tokens (
@@ -27,7 +28,7 @@ const LOOKBACK_MS = 3 * 86400_000;
 const MAX_ITEMS = 50;
 const WAIT_MS = 50_000;
 
-interface Row { id: string; conv_id: string; author_id: string; body: string; parent_id: string | null; created_at: number; kind: 'direct' | 'space'; name: string | null; muted: number; members: number }
+interface Row { id: string; conv_id: string; author_id: string; body: string; parent_id: string | null; created_at: number; kind: 'direct' | 'space'; name: string | null; muted: number; notify: string | null; members: number }
 
 const hash = (t: string) => crypto.createHash('sha256').update(t).digest('hex');
 
@@ -35,6 +36,8 @@ export class MissedNotices {
   private readonly db: DatabaseSync;
   private readonly users: () => PublicUser[];
   private readonly fileNames: (messageId: string) => string[];
+  /** A person's own keywords (groups.ts): a message with one alerts at "Mentions and replies only". */
+  keywordsOf: (userId: string) => string[] = () => [];
   /** Long polls waiting for a person's next message. */
   private readonly waiting = new Map<string, Set<() => void>>();
 
@@ -61,7 +64,7 @@ export class MissedNotices {
     const since = typeof after === 'string' && /^[0-9A-Z]{26}$/.test(after) ? after : null;
     if (!since) return { items: [], cursor: this.latest(userId) };
     const n = Math.max(1, Math.min(MAX_ITEMS, Math.floor(limit)));
-    const rows = this.db.prepare(`SELECT m.id, m.conv_id, m.author_id, m.body, m.parent_id, m.created_at, c.kind, c.name, cm.muted,
+    const rows = this.db.prepare(`SELECT m.id, m.conv_id, m.author_id, m.body, m.parent_id, m.created_at, c.kind, c.name, cm.muted, cm.notify,
         (SELECT COUNT(*) FROM conv_members x WHERE x.conv_id = m.conv_id) AS members
       FROM messages m JOIN conv_members cm ON cm.conv_id = m.conv_id AND cm.user_id = ? JOIN conversations c ON c.id = m.conv_id
       WHERE m.id > ? AND m.author_id != ? AND m.deleted = 0 AND m.system IS NULL AND m.created_at > ?
@@ -72,6 +75,7 @@ export class MissedNotices {
     const names = new Map(this.users().map((u) => [u.id, u.displayName]));
     const mentionOf = this.db.prepare('SELECT 1 FROM mentions WHERE message_id = ? AND user_id = ?');
     const mineParent = this.db.prepare('SELECT 1 FROM messages WHERE id = ? AND author_id = ?');
+    const words = this.keywordsOf(userId);
     const items = page.map((r): MissedNotice => {
       const sealed = isSealed(r.body);
       const mentioned = !sealed && (r.body.includes('<@all>') || !!mentionOf.get(r.id, userId));
@@ -84,6 +88,7 @@ export class MissedNotices {
       return {
         id: r.id, convId: r.conv_id, authorId: r.author_id, kind: r.kind, title, text, body: r.body, sealed,
         personal: mentioned || r.kind === 'direct' || reply, mentioned, muted: !!r.muted, parentId: r.parent_id, at: r.created_at,
+        notify: r.notify === 'mentions' || r.notify === 'none' ? r.notify : 'all', keyword: !sealed && keywordHit(r.body, words), reply,
         link: `dexconnect://conversation/${r.conv_id}`,
       };
     });

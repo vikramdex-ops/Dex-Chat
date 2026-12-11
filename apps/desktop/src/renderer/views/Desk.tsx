@@ -19,9 +19,11 @@ import { MyBots } from '../bots/maker/MyBots.tsx';
 import { useProgressive } from '../progressive.ts';
 import { DeskWaiting } from './DeskWaiting.tsx';
 import { useWaiting } from '../desk/waiting.ts';
+import { DeskGroups } from './DeskGroups.tsx';
+import { useGroupDesk } from '../desk/groups.ts';
 
-type Tab = 'callouts' | 'tracks' | 'waiting' | 'reminders' | 'kept' | 'scheduled' | 'notes' | 'bots' | 'timesheet';
-const TABS: Tab[] = ['callouts', 'tracks', 'waiting', 'reminders', 'kept', 'scheduled', 'notes', 'bots', 'timesheet'];
+type Tab = 'callouts' | 'tracks' | 'waiting' | 'reminders' | 'kept' | 'scheduled' | 'notes' | 'bots' | 'groups' | 'timesheet';
+const TABS: Tab[] = ['callouts', 'tracks', 'waiting', 'reminders', 'kept', 'scheduled', 'notes', 'bots', 'groups', 'timesheet'];
 type Jump = (convId: string, messageId?: string, parentId?: string | null) => void;
 
 const snooze = (r: Reminder, p: WhenPreset) => window.dex.request('remind.update', { id: r.id, dueAt: p.at() });
@@ -55,6 +57,8 @@ export function Desk({ session, jump }: { session: Session; jump: Jump }) {
   const saved = useDesk((s) => s.saved);
   const scheduled = useDesk((s) => s.scheduled);
   const waiting = useWaiting();
+  const groupDesk = useGroupDesk();
+  const groupItems = groupDesk.requests.length + groupDesk.suggestions.length;
   const loaded = useDesk((s) => s.loaded);
   const ringing = useDesk((s) => s.ringing.length);
   const openMine = [...reminders.values()].filter((r) => r.userId === meId && !r.done).length;
@@ -77,7 +81,7 @@ export function Desk({ session, jump }: { session: Session; jump: Jump }) {
         { value: 'scheduled', label: 'Waiting to send', count: scheduled.size },
         { value: 'notes', label: 'Notes' },
         { value: 'bots', label: 'Bots' },
-        ...(session.me.role === 'guest' ? [] : [{ value: 'timesheet' as Tab, label: 'Timesheet' }]),
+        ...(session.me.role === 'guest' ? [] : [{ value: 'groups' as Tab, label: 'Groups', count: groupItems, attention: groupDesk.requests.length > 0 }, { value: 'timesheet' as Tab, label: 'Timesheet' }]),
       ]} />
       <div className="desk-body">
         {!loaded && <div className="tl-more"><span className="spinner" /></div>}
@@ -88,6 +92,7 @@ export function Desk({ session, jump }: { session: Session; jump: Jump }) {
         {tab === 'callouts' && <Callouts users={users} meId={meId} jump={jump} />}
         {tab === 'tracks' && <Tracks users={users} meId={meId} jump={jump} />}
         {tab === 'waiting' && <DeskWaiting users={users} meId={meId} jump={jump} />}
+        {tab === 'groups' && session.me.role !== 'guest' && <DeskGroups users={users} jump={jump} />}
         {tab === 'notes' && (
           <div className="desk-notes card">
             {note === null

@@ -20,6 +20,8 @@ import { LANGUAGES, language, setLanguage } from '../i18n/index.ts';
 import type { UpdateChannel } from '../../shared/bridge.ts';
 import { SpeechSettings } from './SpeechSettings.tsx';
 import { remindMinutes } from '../attention-logic.ts';
+import { saveKeywords, useKeywords } from '../chat/groupRules.ts';
+import { MAX_KEYWORDS } from '@dex/core/groups';
 import type { RemindAfter } from '../attention-logic.ts';
 
 export function SettingsView({ state, session }: { state: AppState; session: Session }) {
@@ -190,6 +192,7 @@ export function SettingsView({ state, session }: { state: AppState; session: Ses
               { value: 'none', label: 'Only reminders and meetings' },
             ]} />
           </div>
+          <MyKeywords />
           <div className="setting">
             <Icon name="volume" className="lead" />
             <div className="txt"><div>Sound</div><div className="faint">Plays with each notification.</div></div>
@@ -451,6 +454,42 @@ function ToolNoticeGroups() {
       </div>
     );
   })}</>;
+}
+
+/** My keywords: a message with one notifies me like an @ mention, also in groups set to "Mentions and replies only". */
+function MyKeywords() {
+  const toast = useToast();
+  const words = useKeywords();
+  const [text, setText] = useState('');
+  const save = (list: string[], ok: string) => void saveKeywords(list).then(() => toast(ok)).catch((e: Error) => toast(e.message, true));
+  const add = () => {
+    const w = text.trim();
+    if (w.length < 2) return;
+    setText('');
+    save([...words, w], `“${w}” notifies you now`);
+  };
+  return (
+    <div className="setting keyword-setting">
+      <Icon name="at" className="lead" />
+      <div className="txt">
+        <div>My keywords</div>
+        <div className="faint">A message with one of these notifies you like an @ mention, also in groups set to “Mentions and replies only”. A project number, a line number, your discipline.</div>
+        {words.length > 0 && (
+          <div className="chip-row keyword-chips" aria-label="My keywords">
+            {words.map((w) => (
+              <span key={w} className="chip" translate="no">{w}
+                <button type="button" className="chip-x" aria-label={`Remove ${w}`} title={`Remove ${w}`} onClick={() => save(words.filter((x) => x !== w), `“${w}” removed`)}><Icon name="x" size={11} /></button>
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+      <form className="keyword-add" onSubmit={(e) => { e.preventDefault(); add(); }}>
+        <input className="input" maxLength={40} placeholder={words.length >= MAX_KEYWORDS ? 'Up to 20' : 'e.g. P-12513'} aria-label="Add a keyword" disabled={words.length >= MAX_KEYWORDS} value={text} onChange={(e) => setText(e.target.value)} />
+        <button className="btn sm" disabled={text.trim().length < 2 || words.length >= MAX_KEYWORDS}>Add</button>
+      </form>
+    </div>
+  );
 }
 
 function StampsOnHand() {

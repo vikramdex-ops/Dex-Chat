@@ -4,7 +4,8 @@
 import { isNibConv, useNib } from '../nib/store.ts';
 import { NibTile } from '../nib/NibMark.tsx';
 import { memo, useCallback, useDeferredValue, useMemo, useRef, useState } from 'react';
-import type { Conversation, PublicUser } from '@dex/core';
+import type { Conversation, NotifyLevel, PublicUser } from '@dex/core';
+import { NOTIFY_LEVELS, NOTIFY_WORDS } from '@dex/core/groups';
 import { Avatar, Icon, Popover, colorFor, initials, presenceFor, useToast } from '../ui.tsx';
 import type { IconName } from '../ui.tsx';
 import { plainPreview } from './format.tsx';
@@ -19,6 +20,7 @@ import { jobCode, kindLabel, kindTag, meetingSort, spaceKind } from './spaceKind
 import { DeletedGroupsDialog, useDeletedCount } from './DeletedGroups.tsx';
 import type { SpaceKind } from './spaceKind.ts';
 import { GuestBadge } from './SpaceGuests.tsx';
+import './groups.css';
 
 export type Chip = 'all' | 'people' | 'spaces' | 'projects';
 export const CHIPS: Array<{ id: Chip; label: string; icon: IconName }> = [
@@ -466,6 +468,35 @@ export function HushItems({ c, onDone }: { c: Conversation; onDone: () => void }
         : hushChoices().map((h) => (
           <button key={h.label} role="menuitem" onClick={() => mute(true, h.until, hushToast(h.until))}><Icon name="mute" size={16} />{h.label}{h.note && <span className="menu-note mono">{h.note}</span>}</button>
         ))}
+      {c.kind === 'space' && c.notify !== undefined && <NotifyItems c={c} onDone={onDone} />}
+    </>
+  );
+}
+
+const NOTIFY_ICON: Record<NotifyLevel, 'bell' | 'at' | 'mute'> = { all: 'bell', mentions: 'at', none: 'mute' };
+const NOTIFY_TOAST: Record<NotifyLevel, string> = {
+  all: 'Every message here notifies you',
+  mentions: 'Only @ you, replies to you and your keywords notify you here',
+  none: 'Nothing here notifies you. Unread counts still show',
+};
+
+/** "Notify me": my own alert level for a group. The unread count still counts every message (docs/GROUPS.md). */
+function NotifyItems({ c, onDone }: { c: Conversation; onDone: () => void }) {
+  const toast = useToast();
+  const level = c.notify ?? 'all';
+  const choose = (v: NotifyLevel) => {
+    onDone();
+    if (v === level) return;
+    void window.dex.request('conv.notify', { convId: c.id, level: v }).then(() => toast(NOTIFY_TOAST[v])).catch((e: Error) => toast(e.message, true));
+  };
+  return (
+    <>
+      <div className="menu-label label">Notify me<span className="menu-label-note">just for you</span></div>
+      {NOTIFY_LEVELS.map((v) => (
+        <button key={v} role="menuitemradio" aria-checked={level === v} onClick={() => choose(v)}>
+          <Icon name={NOTIFY_ICON[v]} size={16} />{NOTIFY_WORDS[v]}{level === v && <Icon name="check" size={14} className="menu-tick" />}
+        </button>
+      ))}
     </>
   );
 }

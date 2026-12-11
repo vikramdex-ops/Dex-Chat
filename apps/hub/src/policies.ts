@@ -84,6 +84,9 @@ export class Policies {
       guestLinks: this.meta('policy_guest_links') !== '0',
       joinBeforeHost: this.meta('policy_join_before_host') !== '0',
       recordingMaxMb: (() => { const v = Number(this.meta('policy_recording_mb')); return Number.isInteger(v) && v >= 50 ? v : 2048; })(),
+      // quiet groups: the owner is asked "Archive this group?" (off unless turned on; nothing is archived by itself)
+      quietGroupArchive: this.meta('policy_quiet_groups') === '1',
+      quietGroupDays: (() => { const v = Number(this.meta('policy_quiet_group_days')); return Number.isInteger(v) && v >= 30 && v <= 730 ? v : 90; })(),
     };
   }
 
@@ -217,6 +220,11 @@ export class Policies {
         if (typeof d.personalDevices === 'boolean') this.setMeta('policy_personal_devices', d.personalDevices ? '1' : '0');
         if (typeof d.spaceGuestInvites === 'boolean') this.setMeta('policy_space_guest_invites', d.spaceGuestInvites ? '1' : '0');
         if (typeof d.memberEmoji === 'boolean') this.setMeta('policy_member_emoji', d.memberEmoji ? '1' : '0');
+        if (d.quietGroupDays !== undefined) {
+          if (!Number.isInteger(d.quietGroupDays) || (d.quietGroupDays as number) < 30 || (d.quietGroupDays as number) > 730) throw new PolicyError('Choose from 30 to 730 days without a message.');
+          this.setMeta('policy_quiet_group_days', String(d.quietGroupDays));
+        }
+        if (typeof d.quietGroupArchive === 'boolean') this.setMeta('policy_quiet_groups', d.quietGroupArchive ? '1' : '0');
         if (d.meetingLobby !== undefined) {
           if (d.meetingLobby !== 'off' && d.meetingLobby !== 'outside' && d.meetingLobby !== 'everyone') throw new PolicyError('Choose who waits in the lobby: guests and people from outside, everyone, or only guests from a browser.');
           this.setMeta('policy_meeting_lobby', d.meetingLobby);

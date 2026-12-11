@@ -7,6 +7,9 @@ import { readImageText } from '../ocr.ts';
 import { useSyncExternalStore } from 'react';
 import { toShareable } from './sharepaths.ts';
 import { isQuestion } from '@dex/core/waiting';
+import { alertWanted, keywordHit } from '@dex/core/groups';
+import { myKeywords, startKeywords } from './groupRules.ts';
+import { startGroupDesk } from '../desk/groups.ts';
 import type { Conversation, FileInfo, Message, PublicUser } from '@dex/core';
 import { plainPreview } from './format.tsx';
 import { notifyTitle, summarize } from './message-summary.ts';
@@ -103,6 +106,8 @@ export async function startChat(meId: string, users: () => PublicUser[]): Promis
   if (!wired) {
     wired = true;
     window.dex.onHubEvent((name, data) => onEvent(name, data));
+    startKeywords();
+    startGroupDesk();
   }
   if (!typingTimer) {
     typingTimer = setInterval(() => {
@@ -456,12 +461,17 @@ function notifyIncoming(m: Message): void {
   if (m.nib?.kind === 'knock') return;
   const c = state.conversations.get(m.convId);
   const mentioned = m.mentions.includes(state.meId) || m.mentions.includes('all');
+  const reply = !!m.parentId && !!state.timelines.get(tlKey(m.convId))?.messages.some((p) => p.id === m.parentId && p.authorId === state.meId);
+  // one of my keywords (Preferences ▸ Notifications) counts like an @ of me; an encrypted message I cannot read has none
+  const keyword = m.e2e !== 'locked' && keywordHit(m.body, myKeywords());
+  // my level for this conversation: Everything, Mentions and replies only, or Nothing (the unread count is not touched)
+  if (!alertWanted(c?.notify, { mentioned, reply, keyword })) return;
   if (c?.muted && !mentioned) return;
   const focused = document.hasFocus();
   if (onScreen.has(m.convId) && focused) return;
   const users = new Map(directory().map((u) => [u.id, u] as const));
   const who = users.get(m.authorId)?.displayName ?? 'Someone';
-  const personal = mentioned || c?.kind === 'direct' || (!!m.parentId && !!state.timelines.get(tlKey(m.convId))?.messages.some((p) => p.id === m.parentId && p.authorId === state.meId));
+  const personal = mentioned || c?.kind === 'direct' || reply || keyword;
   // the words for every kind of message (a file, a voice note, a Nib card…): never a blank notification
   const summary = summaryOf(m, users);
   // "While you were away", the reminder and the count in the title (attention.tsx)

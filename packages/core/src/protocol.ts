@@ -268,6 +268,13 @@ export interface OfficePolicy {
    * screen): the person sees "IT is working on this PC", IT sees the real screen; Stop stays there.
    */
   assistPrivacy?: boolean;
+  /**
+   * Suggest archiving a quiet group: its owner gets a Desk item "Archive this group?" after `quietGroupDays` without a
+   * message. Off unless an administrator turns it on. Nothing is archived or deleted by itself (docs/GROUPS.md).
+   */
+  quietGroupArchive?: boolean;
+  /** Days without a message before the suggestion (default 90, 30 to 730). */
+  quietGroupDays?: number;
 }
 
 /** A message someone reported to the administrators. */
@@ -406,6 +413,113 @@ export interface Conversation {
   addPolicy?: 'everyone' | 'moderators';
   /** A Space's project number (P-12513); null for a plain group. Missing on older hubs, where apps read it out of the name and topic. */
   project?: string | null;
+  /** Who may @everyone in a Space: any member, or its owner and admins only (missing on older hubs: any member). */
+  mentionPolicy?: 'everyone' | 'moderators';
+  /** Who may pin and unpin for everyone in a Space (missing on older hubs: any member). */
+  pinPolicy?: 'everyone' | 'moderators';
+  /** Who may add, change and remove the group's links (missing on older hubs, which have no links). */
+  linkPolicy?: 'everyone' | 'moderators';
+  /** A closed Space that people from the office find by name and ask to join (missing on older hubs: never). */
+  findable?: boolean;
+  /** The viewer's own alert level here (missing on older hubs: everything). The unread count always counts everything. */
+  notify?: NotifyLevel;
+  /** The group's links bar, as the viewer may see it (guests: only links marked for guests). Missing on older hubs. */
+  links?: GroupLink[];
+}
+
+/** How much of a conversation alerts the person (sound, pop-up, taskbar): everything, only @ them / replies to them / their keywords, or nothing. */
+export type NotifyLevel = 'all' | 'mentions' | 'none';
+
+/** A named link under a group's header: a web page, a share path (\\server\share\...) or a dexconnect:// link. */
+export interface GroupLink {
+  id: string;
+  title: string;
+  url: string;
+  kind: 'web' | 'share' | 'app';
+  /** Guests in the group see it too (off unless set). */
+  guests: boolean;
+  createdBy: string;
+  createdAt: number;
+}
+
+/** What a new group starts with: its rules, links and the notes pinned in it. Never messages, people or guests. */
+export interface GroupTemplate {
+  id: string;
+  name: string;
+  description: string;
+  /** One of the four the app ships with (not removable). */
+  builtIn: boolean;
+  createdBy: string | null;
+  createdAt: number;
+  private: boolean;
+  postPolicy: 'everyone' | 'moderators';
+  addPolicy: 'everyone' | 'moderators';
+  mentionPolicy: 'everyone' | 'moderators';
+  pinPolicy: 'everyone' | 'moderators';
+  linkPolicy: 'everyone' | 'moderators';
+  findable: boolean;
+  /** Notes pinned in the new group, posted by whoever creates it. */
+  starter: string[];
+  links: Array<{ title: string; url: string; guests: boolean }>;
+  /** A project template: the New Space step asks for a project number. */
+  project: boolean;
+  /** The viewer may remove it (who saved it, or an administrator). */
+  canRemove: boolean;
+}
+
+/** Someone from the office asking to join a closed group. */
+export interface JoinRequest {
+  id: string;
+  convId: string;
+  convName: string;
+  userId: string;
+  note: string;
+  createdAt: number;
+}
+
+/** A Desk item for a group's owner: archive a quiet group, or an administrator asking them to look at it. */
+export interface GroupSuggestion {
+  id: string;
+  convId: string;
+  convName: string;
+  kind: 'quiet' | 'nudge';
+  /** quiet: the last message; nudge: when asked. */
+  since: number | null;
+  /** nudge: the administrator and what they wrote. */
+  by: string | null;
+  note: string;
+  createdAt: number;
+}
+
+/** A closed group people from the office may find by name (Find Spaces ▸ Closed groups). No contents. */
+export interface FindableGroup {
+  id: string;
+  name: string;
+  project: string | null;
+  ownerId: string;
+  members: number;
+  /** The viewer has asked and not been answered. */
+  asked: boolean;
+}
+
+/** Control room ▸ Groups: one row per group. Never its messages. */
+export interface GroupDirectoryRow {
+  id: string;
+  name: string;
+  project: string | null;
+  topic: string | null;
+  private: boolean;
+  findable: boolean;
+  ownerId: string | null;
+  /** The owner is no longer in the group or no longer at the office. */
+  ownerGone: boolean;
+  members: number;
+  guests: number;
+  createdAt: number;
+  lastActivity: number | null;
+  archived: boolean;
+  /** The administrator looking is in it. */
+  joined: boolean;
 }
 
 /** A Space its owner or an administrator deleted: hidden from everyone's lists, nothing erased; it can be opened read-only and restored. */
@@ -463,7 +577,7 @@ export interface Message {
   /** A side-track reply also shown in the conversation: the message it answers. */
   inReplyTo?: { messageId: string; authorId: string } | null;
   /** A notice rather than something someone wrote: people joining, leaving, a rename. */
-  system?: { kind: 'joined' | 'left' | 'added' | 'removed' | 'renamed' | 'away' | 'promoted' | 'demoted' | 'owner' | 'archived' | 'restored' | 'opened' | 'closed' | 'described' | 'deleted' | 'undeleted'; users: string[]; name?: string; until?: number; /** with 'removed': a guest's access to the conversation ended (by a person) or ran out; `name` is the guest's name */ why?: 'guestEnded' | 'guestExpired' } | null;
+  system?: { kind: 'joined' | 'left' | 'added' | 'removed' | 'renamed' | 'away' | 'promoted' | 'demoted' | 'owner' | 'archived' | 'restored' | 'opened' | 'closed' | 'described' | 'deleted' | 'undeleted' | 'declined'; users: string[]; name?: string; until?: number; /** with 'removed': a guest's access to the conversation ended (by a person) or ran out; `name` is the guest's name. With 'added': the person asked to join and was let in. 'declined': a request to join was turned down. */ why?: 'guestEnded' | 'guestExpired' | 'joinApproved' } | null;
   poll: PollView | null;
   form: FormView | null;
   /** An integration's interactive card (a step of a flow, Pick up where you left off…). */
@@ -724,6 +838,12 @@ export interface MissedNotice {
   mentioned: boolean;
   /** The conversation is hushed (only mentions notify). */
   muted: boolean;
+  /** The person's own level for this conversation (missing on older hubs: everything). */
+  notify?: NotifyLevel;
+  /** The text has one of the person's own keywords (Preferences ▸ Notifications); missing on older hubs. */
+  keyword?: boolean;
+  /** A reply to the person's own message (missing on older hubs). */
+  reply?: boolean;
   parentId: string | null;
   at: number;
   link: string;
@@ -1119,7 +1239,52 @@ export interface Ops extends FlowOps, BotOps, MessageKindOps, NibOps {
   /** Spaces: archive (read-only) or restore; only its creator, a moderator or an administrator. */
   'conv.archive': { req: { convId: string; archived: boolean }; res: Conversation };
   /** Spaces: who may post, and moderators (they can pin, delete and change the Space). */
-  'conv.settings': { req: { convId: string; postPolicy?: 'everyone' | 'moderators'; moderators?: string[]; /** who adds people: any member, or the owner and admins only */ addPolicy?: 'everyone' | 'moderators' }; res: Conversation };
+  'conv.settings': {
+    req: {
+      convId: string; postPolicy?: 'everyone' | 'moderators'; moderators?: string[]; /** who adds people: any member, or the owner and admins only */ addPolicy?: 'everyone' | 'moderators';
+      /** who may @everyone */ mentionPolicy?: 'everyone' | 'moderators'; /** who may pin for everyone */ pinPolicy?: 'everyone' | 'moderators';
+      /** who adds links */ linkPolicy?: 'everyone' | 'moderators'; /** a closed group found by name, people ask to join (owner only) */ findable?: boolean;
+    };
+    res: Conversation;
+  };
+  /** The viewer's own alert level for a conversation (the unread count is not changed). */
+  'conv.notify': { req: { convId: string; level: NotifyLevel }; res: Conversation };
+  /** The viewer's own keywords: a message with one alerts like an @ mention (in groups set to "Mentions and replies"). */
+  'notify.keywords.get': { req: void; res: { words: string[] } };
+  'notify.keywords.set': { req: { words: string[] }; res: { words: string[] } };
+  /** A group's links bar (the group's linkPolicy says who). Removing hides a link; nothing is erased. */
+  'group.links.add': { req: { convId: string; title: string; url: string; guests?: boolean }; res: Conversation };
+  'group.links.update': { req: { convId: string; linkId: string; title?: string; url?: string; guests?: boolean }; res: Conversation };
+  'group.links.remove': { req: { convId: string; linkId: string }; res: Conversation };
+  /** Templates for a new group: the four built in, and those saved in the office. Guests get none. */
+  'group.templates.list': { req: void; res: GroupTemplate[] };
+  /** A group's owner or admin saves its rules, links and pinned notes as a template for the office. */
+  'group.templates.save': { req: { convId: string; name: string; description?: string }; res: GroupTemplate };
+  /** Hidden from the list (who saved it, or an administrator); the built-in four stay. */
+  'group.templates.remove': { req: { id: string }; res: { ok: true } };
+  /** A new group from a template (as conv.create, then the template's rules, links and pinned notes). */
+  'group.create': { req: { template: string; name: string; topic?: string; private?: boolean; project?: string | null; members?: string[] }; res: Conversation };
+  /** A copy of a group: its rules, links and pinned notes; its office members only when asked; never messages or guests. Owner or admins. */
+  'group.duplicate': { req: { convId: string; name: string; project?: string | null; topic?: string | null; withMembers?: boolean }; res: Conversation };
+  /** For the New Space step: groups the viewer can see with this project number, and the office people in them. */
+  'group.forProject': { req: { project: string }; res: { groups: Array<{ id: string; name: string; joined: boolean; private: boolean }>; people: string[] } };
+  /** Closed groups that may be found by name, which the viewer is not in. Guests get none. */
+  'group.findable': { req: void; res: FindableGroup[] };
+  /** Ask to join a findable closed group; its owner and admins answer from their Desk. */
+  'group.join.ask': { req: { convId: string; note?: string }; res: { ok: true } };
+  'group.join.withdraw': { req: { convId: string }; res: { ok: true } };
+  /** The owner or an admin approves (the person is added) or declines; either is posted in the group as a notice. */
+  'group.join.decide': { req: { requestId: string; approve: boolean }; res: { ok: true } };
+  /** The viewer's group items for the Desk: join requests to answer, and suggestions for groups they own. */
+  'group.desk': { req: void; res: { requests: JoinRequest[]; suggestions: GroupSuggestion[] } };
+  /** Done with a suggestion: archive the group, or keep it (not asked again for another quiet period). */
+  'group.suggestion.answer': { req: { id: string; archive: boolean }; res: { ok: true } };
+  /** Control room ▸ Groups (administrators): every group, never its messages. */
+  'admin.groups.list': { req: void; res: GroupDirectoryRow[] };
+  /** Archive or restore a group from the Control room (posted in it as a notice). */
+  'admin.groups.archive': { req: { convId: string; archived: boolean }; res: GroupDirectoryRow };
+  /** Ask a group's owner to look at it: a Desk item for them. */
+  'admin.groups.nudge': { req: { convId: string; note?: string }; res: { ok: true } };
   /** Mentions of you and replies in side-tracks you are part of (last 60 days), newest first. */
   'activity.list': { req: { kind?: 'all' | 'mentions' | 'replies'; before?: string }; res: { items: Array<{ kind: 'mention' | 'reply'; message: Message }>; hasMore: boolean } };
   /** Side-tracks you started or replied in, by latest reply. */
@@ -1363,6 +1528,10 @@ export interface Events extends FlowEvents, BotEvents, NibEvents {
   /** The viewer's copy of a conversation changed (new member, name, unread counts...). */
   'conv.updated': Conversation;
   'conv.removed': { convId: string };
+  /** The viewer's group items on the Desk changed (a request to answer, a suggestion): read group.desk again. */
+  'group.desk.changed': { at: number };
+  /** To someone who asked to join a group: the answer. */
+  'group.join.answered': { convId: string; name: string; approved: boolean };
   'msg.new': Message;
   'msg.updated': Message;
   /** Messages removed for good (retention). */
