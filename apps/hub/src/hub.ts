@@ -54,7 +54,7 @@ import { KnockError, MeetLobby } from './meet-lobby.ts';
 import { MeetReports, ReportError } from './meet-reports.ts';
 import { MeetThreads, ThreadError } from './meet-threads.ts';
 import { MeetTranscripts, linesForAi } from './meet-transcript.ts';
-import { DEFAULT_LLM, EMBED_MODELS, LLM_MODELS, Llm } from './llm.ts';
+import { DEFAULT_LLM, EMBED_MODELS, LLM_MODELS, Llm, modelBytes } from './llm.ts';
 import { MeetAi } from './meet-ai.ts';
 import { FollowUpError, FollowUps } from './meet-followup.ts';
 import { OfficeGraph } from './office-graph.ts';
@@ -735,8 +735,10 @@ export class Hub {
       audit: (actor, action, target, meta) => this.store.audit(actor, action, target, meta ?? {}),
     });
     // the office language model on the hub, the minutes it writes, and the decision register
-    this.llm = new Llm({ dataDir: opts.dataDir, model: () => this.policies.get().aiModel ?? DEFAULT_LLM, log: (level, msg, extra) => this.log(level, msg, extra) });
-    this.embedder = new Llm({ dataDir: opts.dataDir, model: () => EMBED_MODELS[0].id, kind: 'embed', log: (level, msg, extra) => this.log(level, msg, extra) });
+    // the models' folder: the hub's data folder unless an administrator chose another (a bigger drive)
+    const modelsDir = this.store.meta('ai_models_dir', () => '') || null;
+    this.llm = new Llm({ dataDir: opts.dataDir, modelsDir, model: () => this.policies.get().aiModel ?? DEFAULT_LLM, log: (level, msg, extra) => this.log(level, msg, extra) });
+    this.embedder = new Llm({ dataDir: opts.dataDir, modelsDir, model: () => EMBED_MODELS[0].id, kind: 'embed', log: (level, msg, extra) => this.log(level, msg, extra) });
     this.embedder.onStatus = () => { const s = this.aiStatus(); this.deliver(this.store.activeUsers().filter((u) => isAdminRole(u.role)).map((u) => u.id), 'admin.ai', () => s); };
     this.llm.onStatus = () => { const s = this.aiStatus(); this.deliver(this.store.activeUsers().filter((u) => isAdminRole(u.role)).map((u) => u.id), 'admin.ai', () => s); };
     this.dna = new DecisionDna({
@@ -1755,7 +1757,31 @@ export class Hub {
   /** The office language model, as an administrator sees it. */
   aiStatus(): import('@dex/core').AiStatus {
     const e = this.embedder.status();
-    return { ...this.llm.status(), models: LLM_MODELS.map((m) => ({ id: m.id, name: m.name, params: m.params, license: m.license, size: m.size })), embed: { ready: e.ready, downloading: e.downloading }, last: this.meetAi.last() };
+    const l = this.llm.status();
+    const moving = l.moving ?? e.moving;
+    return { ...l, moving, models: LLM_MODELS.map((m) => ({ id: m.id, name: m.name, params: m.params, license: m.license, size: modelBytes(m) })), embed: { ready: e.ready, downloading: e.downloading }, last: this.meetAi.last() };
+  }
+
+  /**
+   * An administrator chose another folder for the models (the hub PC keeps them on D:): both engines'
+   * files move there, after the job in hand. It runs on; its progress and any failure arrive as
+   * admin.ai events. The folder is kept once everything is in it.
+   */
+  private moveModels(actor: string, dir: string): void {
+    const to = dir.trim();
+    if (!to || !path.isAbsolute(to)) throw new OpError('Give the full path of a folder on this hub, such as D:\\Dexterity Connect Hub\\models.');
+    if (/^\\\\/.test(to)) throw new OpError('Choose a folder on one of this hub\'s own drives, not a network share: the model is read from it while it writes.');
+    try { fs.mkdirSync(to, { recursive: true }); fs.accessSync(to, fs.constants.W_OK); } catch (err) { throw new OpError(`The hub cannot write to that folder: ${(err as Error).message}`); }
+    if (this.llm.status().downloading || this.embedder.status().downloading) throw new OpError('A model is downloading; change the folder when it is done.');
+    const from = this.llm.status().dir;
+    void this.llm.moveTo(to).then(() => this.embedder.moveTo(to)).then(() => {
+      this.store.db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('ai_models_dir', path.resolve(to));
+      this.store.audit(actor, 'ai.models.folder', null, { from, to: path.resolve(to) });
+    }).catch((err: Error) => {
+      // the language model moved and the search model did not: each engine keeps its own folder until restarted, so the move is kept and the search model's files are left to move again
+      if (this.llm.status().dir !== from) this.store.db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('ai_models_dir', this.llm.status().dir);
+      this.log('warn', 'language models not moved', { to, error: err.message });
+    }).finally(() => this.llm.onStatus?.(this.llm.status()));
   }
 
   private requireAdmin(conn: Conn): PublicUser {
@@ -2264,12 +2290,13 @@ export class Hub {
             throw err;
           }
         }
-        if (op === 'admin.ai.get' || op === 'admin.ai.download' || op === 'admin.ai.remove') {
+        if (op === 'admin.ai.get' || op === 'admin.ai.download' || op === 'admin.ai.remove' || op === 'admin.ai.folder') {
           this.requireAdmin(conn);
           if (op === 'admin.ai.download') {
-            // a 1–3 GB download: it runs on; its progress arrives as admin.ai events
+            // a download of up to 10 GB: it runs on; its progress arrives as admin.ai events
             void this.llm.download().catch(() => {}).then(() => this.embedder.download()).catch(() => {});
           } else if (op === 'admin.ai.remove') this.llm.remove(String(d.id ?? ''));
+          else if (op === 'admin.ai.folder') this.moveModels(conn.userId!, String(d.dir ?? ''));
           return this.aiStatus();
         }
         if (op === 'meet.knocks' || op === 'meet.knock.answer') {

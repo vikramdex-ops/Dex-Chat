@@ -55,17 +55,33 @@ export function aiMinutesPrompt(title: string, people: string[], lines: AiLine[]
     + lines.map((l) => `${l.n}. ${l.speaker}${l.typed ? ' (typed)' : ''}: ${l.text}`).join('\n');
 }
 
-/** Parts of about `maxChars` each, cut between lines, each with a little of the part before for context. */
-export function chunkLines(lines: AiLine[], maxChars = 18_000): AiLine[][] {
+/**
+ * About how many tokens a text is for the model, on the safe side. Measured with Gemma 4's tokenizer
+ * (11 Dec 2026): English is about 4 characters a token, but a Tamil part of 12,000 characters came
+ * to 5,510 tokens; Indian scripts take a token for every 2 characters or so. So each character
+ * counts by its script.
+ */
+export function estimateTokens(text: string): number {
+  let t = 0;
+  for (const ch of text) {
+    const c = ch.codePointAt(0)!;
+    t += c < 0x250 ? 0.3 : 0.55; // Latin; anything else (Devanagari, Tamil, …) is costlier
+  }
+  return Math.ceil(t);
+}
+
+/** Parts of about `maxTokens` each (estimateTokens), cut between lines, each with a little of the part before for context. */
+export function chunkLines(lines: AiLine[], maxTokens = 4_500): AiLine[][] {
   const out: AiLine[][] = [];
   let cur: AiLine[] = [];
   let size = 0;
+  const cost = (l: AiLine) => estimateTokens(`${l.n}. ${l.speaker}: ${l.text}`) + 1;
   for (const l of lines) {
-    const len = l.text.length + l.speaker.length + 8;
-    if (cur.length && size + len > maxChars) {
+    const len = cost(l);
+    if (cur.length && size + len > maxTokens) {
       out.push(cur);
       cur = cur.slice(-3);
-      size = cur.reduce((a, x) => a + x.text.length + x.speaker.length + 8, 0);
+      size = cur.reduce((a, x) => a + cost(x), 0);
     }
     cur.push(l);
     size += len;
@@ -74,14 +90,24 @@ export function chunkLines(lines: AiLine[], maxChars = 18_000): AiLine[][] {
   return out;
 }
 
-const APPROVE = /\b(?:agree[ds]?|approv\w*|decid\w*|go (?:ahead )?with|go ahead|fine|okay|ok|yes|yeah|sounds good|makes sense|let's|let us|we will|we'll|done|confirm\w*|settled|final\w*|accept\w*|sure|right|correct)\b/i;
+// Hindi (Devanagari and romanised) and Tamil words too: English minutes of a Hindi or Tamil meeting
+// are checked against what was said in it. `\b` does not work on Indian scripts (a vowel sign is not
+// a "word" character), so whole words are fenced with letter-and-mark lookarounds.
+const words = (alts: string) => new RegExp(`(?<![\\p{L}\\p{M}])(?:${alts})(?![\\p{L}\\p{M}])`, 'iu');
+const either = (a: RegExp, b: RegExp) => ({ test: (t: string) => a.test(t) || b.test(t) });
+const APPROVE = either(/\b(?:agree[ds]?|approv\w*|decid\w*|go (?:ahead )?with|go ahead|fine|okay|ok|yes|yeah|sounds good|makes sense|let's|let us|we will|we'll|done|confirm\w*|settled|final\w*|accept\w*|sure|right|correct)\b/i,
+  words('ठीक है|ठीक|हाँ|हां|सही है|मंज़ूर|मंजूर|पक्का|तय है|तय हुआ|theek hai|thik hai|theek|haan|sahi hai|manzoor|manjoor|pakka|tay hai|சரி|ஆமா|ஆமாம்|சம்மதம்|ஓகே|பண்ணலாம்|போடலாம்|பண்ணுங்க|sari|seri|aama|aamam|sammatham|pannalam'));
 const OWN_RULING = /\b(?:not|no|never|stays?|keeps?|kept|remains?|instead|rather than|without|in[- ]house)\b/i;
-const PROPOSES = /\b(?:propos\w*|suggest\w*|recommend\w*|how about|what if|why don't we|should we|shall we|could we)\b/i;
+const PROPOSES = either(/\b(?:propos\w*|suggest\w*|recommend\w*|how about|what if|why don't we|should we|shall we|could we)\b/i,
+  words('क्यों न|सुझाव|प्रस्ताव|kyun na|kyon na|sujhav|பரிந்துரை|பண்ணலாமா|போடலாமா'));
 // one person given work with a date ("Ravi will update the layout drawing by Friday"): an action point, whatever the model called it
 const ASSIGNS = /^\W*(?:(?:and|so|then|okay|ok)\W+)?(?!(?:we|it|this|that|they|there)\b)([\p{L}][\p{L}.']*)\s+(?:will|shall|is going to|to)\s+\p{L}+.*\b(?:by|before|on)\s+((?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|tomorrow|today|tonight|next\s+\p{L}+|(?:the\s+)?end\s+of\s+(?:the\s+)?\p{L}+|\d{1,2}(?:st|nd|rd|th)?(?:\s+\p{L}+)?))/iu;
 const SETTLES = /\b(?:agree[ds]?|decid\w*|approv\w*|settled|go (?:ahead )?with)\b/i;
-const STRONG_NO = /^(?:no|nope)\b|\b(?:don't agree|do not agree|disagree|let's not|let us not|rather not|not now|i object)\b/i;
-const REJECT = /\b(?:no|not|don't|do not|won't|reject\w*|rather|instead|keep|disagree|against|let's not|not now|later|next week|hold)\b/i;
+const STRONG_NO = either(/^(?:no|nope)\b|\b(?:don't agree|do not agree|disagree|let's not|let us not|rather not|not now|i object)\b/i,
+  // "नहीं, …" / "இல்லை, …" first; "नहीं करेंगे" (we won't); "வேண்டாம்" (don't), "முடியாது" (can't)
+  new RegExp(`^[\\s\\p{P}]*(?:नहीं|नही|nahi|nahin|இல்லை|இல்ல|illa|illai)(?![\\p{L}\\p{M}])|${words('नहीं करेंगे|नहीं करना|मत करो|मना है|nahi karenge|nahin karenge|mat karo|வேண்டாம்|வேணாம்|முடியாது|கூடாது|vendam|venam|venaam|mudiyathu|mudiyadhu|koodathu').source}`, 'iu'));
+const REJECT = either(/\b(?:no|not|don't|do not|won't|reject\w*|rather|instead|keep|disagree|against|let's not|not now|later|next week|hold)\b/i,
+  words('नहीं|नही|मत|मना|रहने दो|बाद में|nahi|nahin|mat|mana|rehne do|baad mein|இல்லை|இல்ல|வேண்டாம்|வேணாம்|முடியாது|கூடாது|அப்புறம்|illa|illai|vendam|venam|venaam|mudiyathu|mudiyadhu|koodathu|appuram'));
 
 export interface CheckContext { lines: AiLine[]; people: NibPerson[]; today: string }
 
@@ -186,7 +212,9 @@ export function checkAiDraft(drafts: AiDraft[], ctx: CheckContext, meta: { model
       if (a.due) {
         const said = nearText(a.line, 2).toLowerCase();
         const dueWords = a.due.toLowerCase().split(/[\s,]+/).filter((w) => w.length > 2 && !/^(?:by|the|end|of|on|before)$/.test(w));
-        if (dueWords.some((w) => said.includes(w))) due = dueFrom(`by ${a.due}`, ctx.today)?.due ?? dueFrom(a.due, ctx.today)?.due ?? a.due;
+        const meant = dueFrom(`by ${a.due}`, ctx.today)?.due ?? dueFrom(a.due, ctx.today)?.due ?? null;
+        // said in its words ("by Friday"), or the same day said another way ("बुधवार तक" for "Wednesday")
+        if (dueWords.some((w) => said.includes(w)) || (meant && near(a.line, 2).some((l) => dueFrom(l.text, ctx.today)?.due === meant))) due = meant ?? a.due;
       }
       if (actions.some((y) => same(y.task, a.task))) continue;
       actions.push({ task: a.task.trim().replace(/\.$/, ''), owner: person(a.owner, a.line), due, at: l!.at, by: l!.speaker, logged: null, done: false });
@@ -220,6 +248,11 @@ export interface AiStatus {
   running: boolean;
   queued: number;
   error: string | null;
+  /** The folder on the hub the models are kept in. */
+  dir?: string;
+  /** Moving them to another folder (bytes). */
+  moving?: { received: number; total: number } | null;
+  /** Each model's download, its helper included. */
   models: Array<{ id: string; name: string; params: string; license: string; size: number }>;
   /** The embedding model (searching Office memory by meaning). */
   embed?: { ready: boolean; downloading: { received: number; total: number } | null };
@@ -242,6 +275,8 @@ declare module './protocol.ts' {
     /** Download the chosen model to the hub (checked against its SHA-256). */
     'admin.ai.download': { req: Record<string, never>; res: AiStatus };
     'admin.ai.remove': { req: { id: string }; res: AiStatus };
+    /** Keep the models in another folder on the hub (moved there; progress as admin.ai events). */
+    'admin.ai.folder': { req: { dir: string }; res: AiStatus };
   }
   interface Events {
     'admin.ai': AiStatus;

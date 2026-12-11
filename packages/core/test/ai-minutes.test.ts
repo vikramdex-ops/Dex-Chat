@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { checkAiDraft, chunkLines, decisionRef, implementationOf, subjectScore, subjectWords } from '../src/index.ts';
+import { checkAiDraft, chunkLines, decisionRef, estimateTokens, implementationOf, subjectScore, subjectWords } from '../src/index.ts';
 import type { AiDraft, AiLine } from '../src/index.ts';
 
 const t0 = Date.parse('2026-12-02T10:00:00');
@@ -60,9 +60,92 @@ test('AI minutes: "approved" with nobody agreeing nearby is left open', () => {
 
 test('long transcripts are cut between lines, with a little overlap', () => {
   const many: AiLine[] = Array.from({ length: 400 }, (_, i) => ({ n: i + 1, at: i, speaker: 'A', userId: 'a', text: 'x'.repeat(100) }));
-  const parts = chunkLines(many, 10_000);
+  const parts = chunkLines(many, 2_500);
   assert.ok(parts.length >= 4);
   assert.equal(parts[1][0].n, parts[0][parts[0].length - 3].n);
+});
+
+test('parts are sized in tokens: Tamil or Hindi counts for more than English of the same length', () => {
+  const en = 'The support layout drawing is shared in the thread for review.';
+  const ta = 'சப்போர்ட் லேஅவுட் டிராயிங் திரெட்டில் ஷேர் பண்ணிட்டேன், பாருங்க.';
+  const hi = 'मैंने support layout drawing thread में share कर दी है, देख लीजिए.';
+  assert.ok(estimateTokens(en) >= en.length / 4);
+  assert.ok(estimateTokens(ta) / ta.length > 1.5 * (estimateTokens(en) / en.length));
+  assert.ok(estimateTokens(hi) / hi.length > estimateTokens(en) / en.length);
+  // measured: a Tamil part of 12,000 characters was 5,510 tokens; the estimate is never below that
+  assert.ok(estimateTokens('ன'.repeat(12_000)) >= 5_510);
+  const mk = (text: string): AiLine[] => Array.from({ length: 300 }, (_, i) => ({ n: i + 1, at: i, speaker: 'A', userId: 'a', text }));
+  assert.ok(chunkLines(mk(ta)).length > chunkLines(mk(en.padEnd(ta.length, '.'))).length);
+});
+
+// English minutes of a Hindi or a Tamil meeting: the agreement, the "no" and the dates were said
+// in Hindi or Tamil, and the checks must find them there (11 Dec 2026: a turned-down proposal
+// became "deferred" with its approver dropped, and "बुधवार तक" lost its date).
+const mixed = (said: Array<[string, string]>): AiLine[] => said.map(([speaker, text], i) => ({ n: i + 1, at: t0 + i * 20_000, speaker, userId: `u-${speaker}`, text }));
+const friday = '2026-12-11';
+
+test('a Hindi meeting: agreed, turned down and dates in Devanagari are kept', () => {
+  const hiLines = mixed([
+    ['Rajesh Gupta', 'मेरा suggestion है कि हम test packages को system-wise split करें.'],
+    ['Neha Verma', 'ठीक है, agreed. Test packages system-wise split होंगे.'],
+    ['Rajesh Gupta', 'मैं marked-up P&ID पर test boundaries update कर दूँगा, बुधवार तक.'],
+    ['Pooja Singh', 'Gauge calibration certificates भी चाहिए, वो site से आएँगे.'],
+    ['Amit Sharma', 'Steam line N-105 में drain point नहीं है. मेरा proposal है कि इस line पर hydrotest की जगह pneumatic test कर लें.'],
+    ['Neha Verma', 'नहीं, pneumatic test नहीं करेंगे. Safety का risk है और client spec में hydrotest ही लिखा है.'],
+    ['Amit Sharma', 'ठीक है, hydrotest ही करेंगे.'],
+    ['Pooja Singh', 'मैं आज ही client को cooling water test package भेज दूँगी.'],
+  ]);
+  const hiPeople = ['Rajesh Gupta', 'Neha Verma', 'Pooja Singh', 'Amit Sharma'].map((name) => ({ id: `u-${name}`, name }));
+  const m = checkAiDraft([{ overview: '', summary: [], topics: [], open_questions: [],
+    decisions: [
+      { decision: 'Split the test packages system-wise', status: 'approved', proposed_by: 'Rajesh Gupta', approved_by: 'Neha Verma', line: 2 },
+      { decision: 'Pneumatic test on steam line N-105 in place of the hydrotest', status: 'rejected', proposed_by: 'Amit Sharma', approved_by: 'Neha Verma', line: 6 },
+    ],
+    actions: [
+      { task: 'Update the test boundaries on the marked-up P&ID', owner: 'Rajesh Gupta', due: 'Wednesday', line: 3 },
+      { task: 'Send the cooling water test package to the client', owner: 'Pooja Singh', due: 'today', line: 8 },
+    ] }], { lines: hiLines, people: hiPeople, today: friday }, meta);
+  assert.deepEqual(m.decisions.map((d) => [d.status, d.proposedBy, d.approvedBy]), [['approved', 'Rajesh Gupta', 'Neha Verma'], ['rejected', 'Amit Sharma', 'Neha Verma']]);
+  assert.deepEqual(m.actions.map((a) => [a.owner, a.due]), [['Rajesh Gupta', '2026-12-16'], ['Pooja Singh', friday]]);
+  assert.equal(m.ai?.dropped, 0);
+});
+
+test('a Tamil meeting: agreed, turned down and dates in Tamil are kept', () => {
+  const taLines = mixed([
+    ['Murugan Pillai', 'என்னோட suggestion, pump nozzle பக்கத்துல trunnion-ஐ எடுத்துட்டு shoe support போடலாம்.'],
+    ['Kavitha Rajan', 'சரி, agreed. Trunnion-க்கு பதிலா shoe support போடலாம்.'],
+    ['Divya Sundaram', 'நான் nozzle load check-ஐ CAESAR-ல rerun பண்ணி புதன்கிழமைக்குள்ள முடிச்சிடுவேன்.'],
+    ['Murugan Pillai', 'நான் support drawing-ஐ update பண்ணி நாளைக்குள்ள குடுக்குறேன்.'],
+    ['Senthil Kumar', 'Rack-ல clash இருக்கு. நான் propose பண்றேன், pipe rack height-ஐ 500 mm உயர்த்தலாம்.'],
+    ['Kavitha Rajan', 'இல்லை, rack height மாத்த முடியாது. Civil foundation already freeze ஆயிடுச்சு.'],
+    ['Senthil Kumar', 'சரி, rack height மாத்த வேண்டாம்.'],
+  ]);
+  const taPeople = ['Murugan Pillai', 'Kavitha Rajan', 'Divya Sundaram', 'Senthil Kumar'].map((name) => ({ id: `u-${name}`, name }));
+  const m = checkAiDraft([{ overview: '', summary: [], topics: [], open_questions: [],
+    decisions: [
+      { decision: 'Replace the trunnion near the pump nozzle with a shoe support', status: 'approved', proposed_by: 'Murugan Pillai', approved_by: 'Kavitha Rajan', line: 2 },
+      { decision: 'Raise the pipe rack height by 500 mm', status: 'rejected', proposed_by: 'Senthil Kumar', approved_by: 'Kavitha Rajan', line: 6 },
+    ],
+    actions: [
+      { task: 'Rerun the nozzle load check in CAESAR', owner: 'Divya Sundaram', due: 'Wednesday', line: 3 },
+      { task: 'Update the support drawing', owner: 'Murugan Pillai', due: 'tomorrow', line: 4 },
+    ] }], { lines: taLines, people: taPeople, today: friday }, meta);
+  assert.deepEqual(m.decisions.map((d) => [d.status, d.proposedBy, d.approvedBy]), [['approved', 'Murugan Pillai', 'Kavitha Rajan'], ['rejected', 'Senthil Kumar', 'Kavitha Rajan']]);
+  assert.deepEqual(m.actions.map((a) => [a.owner, a.due]), [['Divya Sundaram', '2026-12-16'], ['Murugan Pillai', '2026-12-12']]);
+});
+
+test('a "no" in Hindi or Tamil is not taken as agreement, and a date not said is not kept', () => {
+  const l = mixed([
+    ['Amit Sharma', 'मेरा proposal है कि pneumatic test कर लें.'],
+    ['Neha Verma', 'नहीं, pneumatic test नहीं करेंगे.'],
+    ['Amit Sharma', 'मैं client से blind locations पूछ लूँगा.'],
+  ]);
+  const ppl = ['Amit Sharma', 'Neha Verma'].map((name) => ({ id: `u-${name}`, name }));
+  const m = checkAiDraft([{ overview: '', summary: [], topics: [], open_questions: [],
+    decisions: [{ decision: 'Do a pneumatic test', status: 'approved', proposed_by: 'Amit Sharma', approved_by: 'Neha Verma', line: 2 }],
+    actions: [{ task: 'Ask the client for the blind locations', owner: 'Amit Sharma', due: 'Friday', line: 3 }] }], { lines: l, people: ppl, today: friday }, meta);
+  assert.equal(m.decisions[0].status, 'deferred');
+  assert.equal(m.actions[0].due, null);
 });
 
 test('decision numbers, implementation and subjects', () => {
