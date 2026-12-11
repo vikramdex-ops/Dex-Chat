@@ -10,6 +10,7 @@ import { Avatar, Dialog, Icon, Segmented, confirmAction, presenceFor, useToast }
 import { jobCode, kindLabel, spaceKind } from './spaceKind.ts';
 import { GuestBadge, GuestRosterList, InviteGuestDialog, offersGuestInvite, useInviteRights } from './SpaceGuests.tsx';
 import { PeoplePicker } from './Pane.tsx';
+import { DuplicateGroupDialog, SaveTemplateDialog } from './GroupTemplates.tsx';
 
 export type GroupRole = 'owner' | 'admin' | 'member' | 'guest' | 'bot';
 
@@ -78,6 +79,7 @@ export function GroupDetailsDialog({ c, users, meId, isAdmin, online, invite = f
   const [inviting, setInviting] = useState(false);
   useEffect(() => { if (invite) setInviting(true); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [deleting, setDeleting] = useState(false);
+  const [copying, setCopying] = useState<'template' | 'duplicate' | null>(null);
   const members = (c.members.map((id) => users.get(id)).filter(Boolean) as PublicUser[])
     .sort((a, b) => ROLE_ORDER.indexOf(groupRole(c, a)) - ROLE_ORDER.indexOf(groupRole(c, b)) || a.displayName.localeCompare(b.displayName));
   const candidates = [...users.values()].filter((u) => !c.members.includes(u.id) && u.role !== 'bot');
@@ -225,12 +227,20 @@ export function GroupDetailsDialog({ c, users, meId, isAdmin, online, invite = f
               <Segmented<'everyone' | 'moderators'> label="Who can pin" value={c.pinPolicy} onChange={(v) => void act(window.dex.request('conv.settings', { convId: c.id, pinPolicy: v }), v === 'moderators' ? 'Only the owner and admins pin and unpin now' : 'Anyone here can pin')}
                 options={[{ value: 'everyone', label: 'Anyone pins' }, { value: 'moderators', label: 'Owner and admins pin' }]} />
             )}
+            {!c.everyone && !hubNamed && c.links !== undefined && staff && (
+              <div className="row-actions" style={{ justifyContent: 'flex-start' }}>
+                <button className="btn sm" onClick={() => setCopying('duplicate')}><Icon name="copy" size={15} />Duplicate this group…</button>
+                <button className="btn sm" onClick={() => setCopying('template')}><Icon name="grid" size={15} />Save as a template…</button>
+              </div>
+            )}
           </section>
         )}
 
         </div>
       </div>
       {inviting && me && <InviteGuestDialog c={c} me={me} onClose={() => setInviting(false)} />}
+      {copying === 'template' && <SaveTemplateDialog c={c} onClose={() => setCopying(null)} />}
+      {copying === 'duplicate' && <DuplicateGroupDialog c={c} onClose={() => setCopying(null)} onDone={onClose} />}
       {deleting && (
         <Dialog title={`Delete ${c.name}?`} onClose={() => setDeleting(false)}>
           <div className="dialog-cols group-delete">

@@ -1,7 +1,7 @@
 // The Direct and Spaces lenses share one view: the Switchboard (narrowed by lens chips) and up to
 // three Panes side by side. With a Pane open the Switchboard folds to a strip of tiles.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { Conversation, PublicUser, Session } from '@dex/core';
+import type { Conversation, GroupTemplate, PublicUser, Session } from '@dex/core';
 import type { AppState } from '../../shared/bridge.ts';
 import { Dialog, Icon, Segmented, Toggle, useToast } from '../ui.tsx';
 import { Pane, PeoplePicker } from './Pane.tsx';
@@ -13,6 +13,7 @@ import { addConversation, useChat } from './store.ts';
 import { CONV_DRAG, closePane, focusPane, openBeside, openInPane, prunePanes, usePanes } from './panes.ts';
 import { RefHost } from './refs.tsx';
 import { InviteGuestDialog, useInviteRights } from './SpaceGuests.tsx';
+import { TemplatePicker, useTemplates } from './GroupTemplates.tsx';
 
 const FOLD_KEY = 'dex-sb-open';
 /** A Space's tile draws without anyone's name (Find Spaces has no people to hand it). */
@@ -118,12 +119,18 @@ function NewConversation({ kind, users, me, online, onClose, onCreated }: {
   const [job, setJob] = useState<string | null>(null);
   const code = (job ?? jobCodeIn(name) ?? '').trim().toUpperCase();
   const codeOk = !code || JOB_ONLY.test(code);
+  // start from a template (the four built in and the office's own; the hub gives guests none)
+  const [templates, reloadTemplates] = useTemplates(mode === 'space' && !!me && me.role !== 'guest');
+  const [tpl, setTpl] = useState<GroupTemplate | null>(null);
+  const pickTemplate = (t: GroupTemplate | null) => { setTpl(t); if (t) setPriv(t.private); };
 
   const create = async (members: string[]) => {
     try {
       const c = mode === 'direct'
         ? await window.dex.request('conv.create', { kind: 'direct', members })
-        : await window.dex.request('conv.create', { kind: 'space', name, topic: topic || undefined, private: priv, members, project: codeOk && code ? code : null });
+        : tpl
+          ? await window.dex.request('group.create', { template: tpl.id, name, topic: topic || undefined, private: priv, members, project: codeOk && code ? code : null })
+          : await window.dex.request('conv.create', { kind: 'space', name, topic: topic || undefined, private: priv, members, project: codeOk && code ? code : null });
       onCreated(c);
     } catch (e) { toast((e as Error).message, true); }
   };
@@ -149,10 +156,12 @@ function NewConversation({ kind, users, me, online, onClose, onCreated }: {
       )}
       {mode === 'space' && step === 'details' && (
         <form style={{ display: 'grid', gap: 14, width: '100%' }} onSubmit={(e) => { e.preventDefault(); if (name.trim() && codeOk) setStep('people'); }}>
+          {templates && templates.length > 0 && <TemplatePicker list={templates} value={tpl?.id ?? null} onChange={pickTemplate} onRemoved={reloadTemplates} />}
           <div className="field"><label htmlFor="sp-name">Name</label>
             <input id="sp-name" className="input" autoFocus maxLength={60} placeholder="e.g. Piping P-12513" aria-describedby="sp-kind-hint" value={name} onChange={(e) => setName(e.target.value)} />
             {/* which kind of Space this will be, from the same rule the Switchboard uses (spaceKind.ts) */}
             <p id="sp-kind-hint" className="faint" style={{ fontSize: 12.5, margin: '4px 0 0' }} aria-live="polite">
+              {tpl?.project && !code && codeOk ? `${tpl.name}: give it a project number below. ` : ''}
               {!codeOk ? 'A project number is one to three letters and two to six digits, such as P-12513 or J4410.'
                 : code ? `Project group for ${code}: it will appear under Spaces › Project groups and in the Projects tab.`
                   : 'Group: it will appear under Spaces › Groups. Give it a project number to make it a project group.'}
