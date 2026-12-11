@@ -40,6 +40,11 @@ export async function startOffice(tag: string, extra: Partial<HubOptions> = {}) 
 
 export async function launch(username: string, displayName: string, opts: { width?: number; height?: number; invite?: string; noJoin?: boolean; video?: string; audio?: string; userData?: string; rejoin?: boolean; realCapture?: boolean; /** extra environment for this app (test hooks such as DEXCONNECT_TEST_DRIVES) */ env?: Record<string, string> } = {}) {
   const userData = opts.userData ?? fs.mkdtempSync(path.join(OUT, `ud-${username}-`));
+  // a packaged app updates itself: with a newer release published it downloads it and runs its setup
+  // on quit (a UAC prompt on this PC, and the test hangs on close). Downloads stay off unless asked
+  // (a release marked mandatory still downloads).
+  const cfg = path.join(userData, 'config.json');
+  if (PACKAGED && !fs.existsSync(cfg)) fs.writeFileSync(cfg, JSON.stringify({ settings: { autoDownloadUpdates: false } }));
   const app = await electron.launch({
     executablePath: PACKAGED || ELECTRON,
     args: [...(PACKAGED ? [] : [DESKTOP]), `--user-data-dir=${userData}`, '--no-sandbox', '--use-fake-ui-for-media-stream', ...(opts.realCapture ? [] : ['--use-fake-device-for-media-stream']), ...(opts.video ? [`--use-file-for-fake-video-capture=${opts.video}`] : []), ...(opts.audio ? [`--use-file-for-fake-audio-capture=${opts.audio}`] : [])],
