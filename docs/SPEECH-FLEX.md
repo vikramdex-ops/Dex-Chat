@@ -1,8 +1,9 @@
 # Indic Transcribe Flex in Dexterity Connect
 
 A speech model for Indian English, Hindi and Tamil, including sentences that mix English words
-into Hindi or Tamil. It is offered in the speech model chooser next to Moonshine and Whisper.
-Moonshine Base is still the model that ships with the app and the default.
+into Hindi or Tamil. It is offered in the speech model chooser for anyone who needs Hindi or Tamil script. Since
+11 December 2026 the model PCs take by themselves is Cohere Transcribe 2 Nano
+(docs/SPEECH-NANO.md), which is more accurate in English; Moonshine Base still ships with the app.
 
 Built with Indic-Transcribe-Flex from Bodhan AI / AI4Bharat, on NVIDIA Canary 1B v2 (CC BY 4.0).
 
@@ -17,19 +18,16 @@ Built with Indic-Transcribe-Flex from Bodhan AI / AI4Bharat, on NVIDIA Canary 1B
 ## How a PC gets it
 
 The model is too big for the installer and its source needs a sign-in, so the office's hub holds
-one copy and each PC takes it from the hub over the office network, by itself.
+one copy and a PC takes it from the hub over the office network when someone chooses it.
 
 1. Put the six files in `<hub data folder>/speech-models/indic-flex/`:
    `encoder.onnx`, `cross_kv.onnx`, `decoder_kv.onnx`, `vocab.json`, `LICENSE.md`, `NOTICE.md`.
 2. Nothing else. The hub lists the files with their SHA-512 at
    `/speech-models/indic-flex/manifest.json` and serves them; no restart is needed.
-3. On each PC, nothing to do. A minute after the app connects to the hub on the office network
-   it fetches the model in the background, with no progress bar, checks every file against the
-   hub's list, and starts using it. Rules:
-   - Only PCs with about 8 GB of memory and 4 or more processor threads fetch it by themselves.
-   - Someone who has chosen a speech model, or removed this one, is left alone: the app neither
-     switches their model nor fetches this one again.
-   - Anyone can still take it by hand: Settings, speech model, Indic Transcribe Flex, Download.
+3. On a PC: Settings, speech model, Indic Transcribe Flex. The app checks every file against
+   the hub's list before using it.
+4. A PC that took Flex by itself (release 0.1.26121009) and whose person never chose a model
+   moves to Nano by itself, and Flex's files are removed from it. Someone who chose Flex keeps it.
 
 A hub without the files answers 404 and the app says the hub does not hold the model yet.
 Through the internet gateway the download is not offered: it is office network only.

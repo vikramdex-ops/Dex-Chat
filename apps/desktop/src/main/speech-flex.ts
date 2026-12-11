@@ -1,19 +1,27 @@
-// Indic Transcribe Flex (Bodhan AI / AI4Bharat, built on NVIDIA Canary 1B v2) on the native ONNX
-// runtime: Indian English, Hindi, Tamil and the other Indian languages, with English words kept in
-// Latin letters inside a Hindi or Tamil sentence. Three graphs made from the official weights and
-// quantised to 8 bits (see docs/SPEECH-FLEX.md): the encoder, the cross-attention cache, and a
-// decoder that takes its own cache back in one tensor. This file is the audio front end and the
-// loop that picks one word-piece at a time; it has no dependency of its own.
+// Two speech models of the same shape on the native ONNX runtime, each as three graphs made from the
+// official weights and quantised to 8 bits: the encoder, the cross-attention cache, and a decoder
+// that takes its own cache back in one tensor.
+//   'nano'  Cohere Transcribe 2 Nano (Cohere, Apache 2.0): English and 13 other languages; Hindi
+//           comes out in English letters. See docs/SPEECH-NANO.md.
+//   'flex'  Indic Transcribe Flex (Bodhan AI / AI4Bharat, built on NVIDIA Canary 1B v2): Indian
+//           English, Hindi, Tamil and the other Indian languages. See docs/SPEECH-FLEX.md.
+// This file is the audio front end and the loop that picks one word-piece at a time; it has no
+// dependency of its own.
 import path from 'node:path';
 import fs from 'node:fs';
 
 export const FLEX_FILES = ['encoder.onnx', 'cross_kv.onnx', 'decoder_kv.onnx', 'vocab.json'] as const;
 
 const SR = 16000, NFFT = 512, HOP = 160, WIN = 400, NMEL = 128;
-const LAYERS = 24, HEADS = 8, HEAD_DIM = 128;
-/** Floats one position of the decoder's cache takes (a key and a value for each layer and head). */
-const CACHE = LAYERS * 2 * HEADS * HEAD_DIM;
-const EOS = 3, PAD = 2;
+const HEAD_DIM = 128;
+const EOS = 3, PAD = 2;   // the same in both models
+
+export type EngineKind = 'flex' | 'nano';
+/** Decoder layers and cache heads; whether the audio is padded with quiet (Cohere) or mirrored (Canary). */
+const SPECS: Record<EngineKind, { layers: number; kvHeads: number; zeroPad: boolean }> = {
+  flex: { layers: 24, kvHeads: 8, zeroPad: false },
+  nano: { layers: 4, kvHeads: 4, zeroPad: true },
+};
 /** The model's attention was trained on stretches up to about half a minute. */
 const MAX_SECONDS = 30;
 
@@ -62,16 +70,20 @@ function fft(re: Float64Array, im: Float64Array): void {
   }
 }
 
-/** 16 kHz mono samples to the model's features: `frames` columns of 128 bands, band by band. */
-export function flexFeatures(samples: Float32Array): { mel: Float32Array; frames: number } {
+/**
+ * 16 kHz mono samples to the model's features: `frames` columns of 128 bands, band by band.
+ * `zeroPad` (Cohere's front end): the ends are padded with quiet, and only the frames that lie
+ * wholly inside the audio are kept.
+ */
+export function flexFeatures(samples: Float32Array, zeroPad = false): { mel: Float32Array; frames: number } {
   let pcm = samples;
   if (pcm.length < SR) { const p = new Float32Array(SR); p.set(pcm, (SR - pcm.length) >> 1); pcm = p; }   // under a second: centred in a second of quiet
   const n = pcm.length, pre = new Float64Array(n), x = new Float64Array(n + NFFT);
   pre[0] = pcm[0];
   for (let i = 1; i < n; i++) pre[i] = pcm[i] - 0.97 * pcm[i - 1];
-  for (let i = 0; i < NFFT / 2; i++) { x[i] = pre[NFFT / 2 - i]; x[NFFT / 2 + n + i] = pre[n - 2 - i]; }   // mirrored at both ends
+  if (!zeroPad) for (let i = 0; i < NFFT / 2; i++) { x[i] = pre[NFFT / 2 - i]; x[NFFT / 2 + n + i] = pre[n - 2 - i]; }   // mirrored at both ends
   x.set(pre, NFFT / 2);
-  const frames = 1 + Math.floor(n / HOP), mel = new Float32Array(NMEL * frames);
+  const frames = (zeroPad ? 0 : 1) + Math.floor(n / HOP), mel = new Float32Array(NMEL * frames);
   const re = new Float64Array(NFFT), im = new Float64Array(NFFT), power = new Float64Array(NFFT / 2 + 1);
   for (let t = 0; t < frames; t++) {
     for (let i = 0; i < NFFT; i++) { re[i] = x[t * HOP + i] * hann[i]; im[i] = 0; }
@@ -121,6 +133,15 @@ export function flexPrompt(vocab: string[], language: string, mixed: boolean): n
   return [7, 4, 18, lang, lang, 5, mixed ? 8 : 9, 11, 13, 15];
 }
 
+/** The languages Cohere Transcribe 2 knows; any other (Hindi, Tamil, Detect) lets it choose for itself. */
+export const NANO_LANGUAGES = ['ar', 'de', 'el', 'en', 'es', 'fr', 'it', 'ja', 'ko', 'nl', 'pl', 'pt', 'vi', 'zh'];
+
+/** Cohere's six-piece prompt: punctuation on, verbatim or clean, and the language or "unknown". */
+export function nanoPrompt(vocab: string[], language: string, clean = false): number[] {
+  const lang = NANO_LANGUAGES.includes(language) ? language : 'unklang';
+  return ['▁', '<|startofcontext|>', '<|startoftranscript|>', '<|pnc|>', clean ? '<|clean|>' : '<|verbatim|>', `<|${lang}|>`].map((t) => vocab.indexOf(t));
+}
+
 /** The languages Detect chooses between. Left open, the model mistakes Hindi for its neighbours (Chhattisgarhi, Bhojpuri, Urdu). */
 export const FLEX_DETECT = ['en', 'hi', 'ta'];
 
@@ -158,8 +179,25 @@ export function flexPieces(pcm: Float32Array, maxSeconds = MAX_SECONDS): Float32
   return out;
 }
 
-/** Word-pieces to text: the pieces joined, with the model's word mark turned into a space. */
-export const flexText = (vocab: string[], ids: number[]): string => ids.map((i) => vocab[i] ?? '').join('').replace(/▁/g, ' ').replace(/\s+/g, ' ').trim();
+/**
+ * Word-pieces to text: the pieces joined, with the model's word mark turned into a space. Byte
+ * pieces (<0xE0>, for letters outside the vocabulary) are put back together as UTF-8; the model's
+ * own marks (<|...|>, <unk>, <pad>) are left out.
+ */
+export function flexText(vocab: string[], ids: number[]): string {
+  let out = '';
+  const bytes: number[] = [];
+  const flush = () => { if (bytes.length) { out += Buffer.from(bytes).toString('utf8'); bytes.length = 0; } };
+  for (const i of ids) {
+    const t = vocab[i] ?? '';
+    const b = /^<0x([0-9A-F]{2})>$/.exec(t);
+    if (b) { bytes.push(parseInt(b[1], 16)); continue; }
+    flush();
+    if (!/^<\|.*\|>$|^<(unk|pad)>$/.test(t)) out += t;
+  }
+  flush();
+  return out.replace(/▁/g, ' ').replace(/\s+/g, ' ').trim();
+}
 
 // ---- the model ----
 
@@ -176,19 +214,23 @@ export class Flex {
   private readonly enc: Session;
   private readonly cross: Session;
   private readonly dec: Session;
+  private readonly kind: EngineKind;
+  /** Floats one position of the decoder's cache takes (a key and a value for each layer and head). */
+  private readonly cacheSize: number;
 
-  private constructor(ort: OrtLike, vocab: string[], enc: Session, cross: Session, dec: Session) {
-    this.ort = ort; this.vocab = vocab; this.enc = enc; this.cross = cross; this.dec = dec;
+  private constructor(ort: OrtLike, vocab: string[], enc: Session, cross: Session, dec: Session, kind: EngineKind) {
+    this.ort = ort; this.vocab = vocab; this.enc = enc; this.cross = cross; this.dec = dec; this.kind = kind;
+    this.cacheSize = SPECS[kind].layers * 2 * SPECS[kind].kvHeads * HEAD_DIM;
   }
 
-  static async load(ort: OrtLike, dir: string, threads: number): Promise<Flex> {
+  static async load(ort: OrtLike, dir: string, threads: number, kind: EngineKind = 'flex'): Promise<Flex> {
     const vocab = JSON.parse(fs.readFileSync(path.join(dir, 'vocab.json'), 'utf-8')) as string[];
     // no memory pools: they held 0.3 GB more for about 6% of the speed (measured, i7-6700)
     const opts = { executionProviders: ['cpu'], intraOpNumThreads: threads, interOpNumThreads: 1, enableCpuMemArena: false, enableMemPattern: false };
     const enc = await ort.InferenceSession.create(path.join(dir, 'encoder.onnx'), opts);
     const cross = await ort.InferenceSession.create(path.join(dir, 'cross_kv.onnx'), opts);
     const dec = await ort.InferenceSession.create(path.join(dir, 'decoder_kv.onnx'), opts);
-    return new Flex(ort, vocab, enc, cross, dec);
+    return new Flex(ort, vocab, enc, cross, dec, kind);
   }
 
   /**
@@ -210,18 +252,19 @@ export class Flex {
 
   private async piece(pcm: Float32Array, asked: string, mixed: boolean): Promise<{ ids: number[]; sum: number; steps: number; language: string }> {
     const { ort } = this;
-    const { mel, frames } = flexFeatures(pcm);
+    const { mel, frames } = flexFeatures(pcm, SPECS[this.kind].zeroPad);
     const heard = (await this.enc.run({ feats: new ort.Tensor('float32', mel, [1, NMEL, frames]) })).hidden_states;
     const cross = (await this.cross.run({ encoder_hidden_states: heard })).cross;
     // a budget for the words, as for the other models: speech has no more than eight word-pieces a second
     const budget = Math.min(500, Math.ceil((pcm.length / SR) * 8) + 16);
+    const CACHE = this.cacheSize, { layers, kvHeads } = SPECS[this.kind];
     const cache = new Float32Array((10 + budget) * CACHE);
     const ids: number[] = [];
     let held = 0, sum = 0, steps = 0;
     const step = async (ids: number[]): Promise<Float32Array> => {
       const r = await this.dec.run({
         input_ids: new ort.Tensor('int64', BigInt64Array.from(ids, (v) => BigInt(v)), [1, ids.length]),
-        past: new ort.Tensor('float32', cache.subarray(0, held * CACHE), [held, LAYERS * 2, HEADS, HEAD_DIM]),
+        past: new ort.Tensor('float32', cache.subarray(0, held * CACHE), [held, layers * 2, kvHeads, HEAD_DIM]),
         cross,
       });
       cache.set(r.new.data, held * CACHE);
@@ -230,7 +273,8 @@ export class Flex {
     };
     // no language given: the start of the prompt goes in alone, the model names the language, and the rest follows
     let language = asked, next = flexPrompt(this.vocab, language || 'en', mixed);
-    if (!language) {
+    if (this.kind === 'nano') next = nanoPrompt(this.vocab, language);   // it chooses the language itself
+    else if (!language) {
       language = flexDetect(this.vocab, await step(next.slice(0, 3)));
       next = flexPrompt(this.vocab, language, mixed).slice(3);
     }

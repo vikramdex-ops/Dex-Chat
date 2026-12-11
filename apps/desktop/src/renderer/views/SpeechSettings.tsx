@@ -39,7 +39,7 @@ export function SpeechSettings() {
       {model.multilingual && (
         <div className="setting">
           <Icon name="globe" className="lead" />
-          <div className="txt"><div>Language</div><div className="faint">{model.engine === 'flex' ? 'Detect chooses English, Hindi or Tamil for each sentence. Choose one language if you only ever speak that one.' : 'What you usually speak. Detect works it out each time, a little slower.'}</div></div>
+          <div className="txt"><div>Language</div><div className="faint">{model.engine === 'flex' ? 'Detect chooses English, Hindi or Tamil for each sentence. Choose one language if you only ever speak that one.' : model.engine === 'nano' ? 'Detect works out the language of each sentence. Hindi comes out in English letters; Tamil is not one of its languages.' : 'What you usually speak. Detect works it out each time, a little slower.'}</div></div>
           <select className="input" style={{ width: 'auto' }} value={s?.language ?? ''} onChange={(e) => void window.dex.speech!.setWords(null, e.target.value)}>
             {LANGS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>

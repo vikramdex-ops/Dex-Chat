@@ -12,7 +12,7 @@ import type { OrtLike } from './speech-flex.ts';
 
 type In =
   | { type: 'init'; cacheDir: string; bundledDir: string | null; ortDir?: string }
-  | { type: 'load'; id: number; repo: string; dtype: string; download: boolean; engine?: 'flex'; dir?: string }
+  | { type: 'load'; id: number; repo: string; dtype: string; download: boolean; engine?: 'flex' | 'nano'; dir?: string }
   | { type: 'run'; id: number; pcm: Float32Array; budget: boolean; language: string; multilingual: boolean; sure?: boolean }
   | { type: 'unload'; id: number };
 
@@ -71,10 +71,10 @@ port.on('message', async ({ data: m }) => {
       if (asr?.dispose) await asr.dispose().catch(() => {});
       await flex?.dispose();
       asr = null; flex = null; loadedRepo = '';
-      if (m.engine === 'flex') {
+      if (m.engine) {
         const ort = (await import('onnxruntime-node')) as unknown as OrtLike;
         // the cores, not their second threads: more threads than cores made this model slower
-        flex = await Flex.load(ort, m.dir ?? '', Math.max(1, Math.min(8, Math.floor(os.availableParallelism() / 2))));
+        flex = await Flex.load(ort, m.dir ?? '', Math.max(1, Math.min(8, Math.floor(os.availableParallelism() / 2))), m.engine);
         loadedRepo = m.repo;
         port.postMessage({ type: 'loaded', id: m.id });
         return;
@@ -111,7 +111,7 @@ port.on('message', async ({ data: m }) => {
       const pcm = m.pcm instanceof Float32Array ? m.pcm : new Float32Array(m.pcm as ArrayLike<number>);
       const seconds = pcm.length / 16000;
       if (flex) {
-        // no language chosen: the model picks English, Hindi or Tamil for each stretch. The sureness
+        // no language chosen: the model picks the language for each stretch. The sureness
         // is reported but no line is dropped on it: the bar below was measured for Moonshine.
         const r = await flex.run(pcm, m.language);
         port.postMessage({ type: 'text', id: m.id, text: r.text, sure: r.sure, asked: !!m.sure, dropped: false, seconds });
