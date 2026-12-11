@@ -63,6 +63,7 @@ export function PoliciesAdmin() {
       <DefaultSpaces p={p} save={save} />
       <EmojiAdmin />
       <StickersAdmin />
+      <QuietGroups p={p} save={save} />
       <section className="card">
         <div className="eyebrow">Who adds emoji and stickers</div>
         <div className="setting" style={{ marginTop: 6 }}>
@@ -392,6 +393,30 @@ function StickersAdmin() {
 }
 
 /** Spaces every newly approved person joins. */
+/** Groups gone quiet: their owner is asked (a Desk item) whether to archive. Never archived or deleted by itself. */
+function QuietGroups({ p, save }: { p: OfficePolicy; save: (patch: Partial<OfficePolicy>) => void }) {
+  const [days, setDays] = useState(String(p.quietGroupDays ?? 90));
+  useEffect(() => setDays(String(p.quietGroupDays ?? 90)), [p.quietGroupDays]);
+  const n = Number(days);
+  const ok = Number.isInteger(n) && n >= 30 && n <= 730;
+  return (
+    <section className="card">
+      <div className="eyebrow">Quiet groups</div>
+      <div className="setting" style={{ marginTop: 6 }}>
+        <div className="txt"><div>Ask owners whether to archive a group gone quiet</div><div className="faint">When a group has had no message for the days below, its owner finds “Archive this group?” on their Desk, once. Nothing is archived or deleted by itself; a group they keep is not asked about again for as long. Control room ▸ Groups lists quiet groups either way.</div></div>
+        <Toggle label="Ask owners whether to archive a group gone quiet" checked={p.quietGroupArchive === true} onChange={(v) => save({ quietGroupArchive: v })} />
+      </div>
+      {p.quietGroupArchive === true && (
+        <form className="setting" onSubmit={(e) => { e.preventDefault(); if (ok) save({ quietGroupDays: n }); }}>
+          <div className="txt"><div>Days without a message</div><div className="faint">From 30 to 730.</div></div>
+          <input className="input mono" style={{ width: 80 }} inputMode="numeric" aria-label="Days without a message" aria-invalid={!ok} value={days} onChange={(e) => setDays(e.target.value.replace(/\D/g, ''))} />
+          <button className="btn sm" disabled={!ok || n === (p.quietGroupDays ?? 90)}>Save</button>
+        </form>
+      )}
+    </section>
+  );
+}
+
 function DefaultSpaces({ p, save }: { p: OfficePolicy; save: (patch: Partial<OfficePolicy>) => void }) {
   const conversations = useChat((s) => s.conversations);
   const spaces = [...conversations.values()].filter((c) => c.kind === 'space' && !c.everyone && !c.archived).sort((a, b) => (a.name ?? '').localeCompare(b.name ?? ''));
