@@ -106,6 +106,18 @@ try {
   assert.deepEqual(convs.map((c) => c.name), ['Pipe rack north']);
   step('the guest is in, in the Space of the invite only');
   await ctx.close();
+
+  // the same link on an iPhone, in Safari: the Home Screen guide speaks to a guest, not to staff pairing a phone
+  const ictx = await browser.newContext({ ...pw.devices['iPhone 13'] });
+  const ip = await ictx.newPage();
+  await ip.goto(link);
+  await ip.locator('.wa-guide').waitFor({ timeout: 30000 });
+  const guide = (await ip.locator('.wa-guide').innerText()).replace(/\s+/g, ' ');
+  step(`iPhone guide: ${guide.slice(0, 160)}`);
+  assert.match(guide, /Copy your invite code/, 'the iPhone guide asks a guest to copy the invite code');
+  assert.match(guide, /You join as a guest/);
+  assert.doesNotMatch(guide, /pairing code|signed in as yourself/i, 'no staff pairing wording for a guest');
+  await ictx.close();
   console.log('GUEST LINK E2E PASSED');
 } catch (e) {
   failed = true;

@@ -3,6 +3,7 @@
 // that turns notifications on. iOS only lets a web app show notifications once it is on the Home
 // Screen, and only asks the person from a tap, so both are explained here in plain words.
 import { useEffect, useState } from 'react';
+import { parseSetupCode } from '@dex/core/remote';
 import type { AppState, WebPushState } from '../../shared/bridge.ts';
 import logo from '../app-icon.svg';
 import { Dialog, Icon, sayProblem, useToast } from '../ui.tsx';
@@ -51,11 +52,13 @@ export function InstallGuide({ state }: { state: AppState }) {
   const web = window.dex.web!;
   const toast = useToast();
   const code = web.pendingCode();
+  // a guest's invite link carries the invite in its setup code: the guide speaks to a guest, not to staff pairing a phone
+  const guest = !!code && !!parseSetupCode(code)?.invite;
   const [copied, setCopied] = useState(false);
   const where = web.device === 'ipad' ? 'iPad' : 'iPhone';
   const copy = () => {
     if (!code) return;
-    void navigator.clipboard.writeText(code).then(() => { setCopied(true); toast('Pairing code copied'); }).catch(() => toast('The code could not be copied. Select it and copy it instead.', true));
+    void navigator.clipboard.writeText(code).then(() => { setCopied(true); toast(guest ? 'Invite code copied' : 'Pairing code copied'); }).catch(() => toast('The code could not be copied. Select it and copy it instead.', true));
   };
   if (web.device === 'other') {
     return (
@@ -84,7 +87,7 @@ export function InstallGuide({ state }: { state: AppState }) {
           <li>
             <span className="wa-n mono">1</span>
             <div className="wa-txt">
-              <b>Copy your pairing code</b>
+              <b>{guest ? 'Copy your invite code' : 'Copy your pairing code'}</b>
               <span className="faint">The app on your Home Screen starts fresh, so you paste the code there.</span>
               <button className={`btn ${copied ? '' : 'primary'} sm`} onClick={copy}><Icon name={copied ? 'check' : 'copy'} size={15} />{copied ? 'Copied' : 'Copy the code'}</button>
             </div>
@@ -102,7 +105,7 @@ export function InstallGuide({ state }: { state: AppState }) {
         </li>
         <li>
           <span className="wa-n mono">{code ? 4 : 3}</span>
-          <div className="wa-txt"><b>Open Dexterity Connect from your Home Screen</b><span className="faint">{code ? 'Tap Paste the code. You are signed in as yourself.' : 'Scan the code on your PC or paste it.'}</span></div>
+          <div className="wa-txt"><b>Open Dexterity Connect from your Home Screen</b><span className="faint">{code ? (guest ? 'Tap Paste the code. You join as a guest, in the Spaces you were invited to.' : 'Tap Paste the code. You are signed in as yourself.') : 'Scan the code on your PC or paste it.'}</span></div>
         </li>
       </ol>
       <p className="faint" style={{ fontSize: 12.5, margin: 0 }}>No Add to Home Screen in the list? Open this page in Safari. It needs iOS 16.4 or later for notifications.</p>
