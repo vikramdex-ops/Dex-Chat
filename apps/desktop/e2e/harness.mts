@@ -79,6 +79,51 @@ export function killTree(pid: number | undefined, signal: NodeJS.Signals = 'SIGK
   try { if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore' }); else process.kill(-pid, signal); } catch { /* gone */ }
 }
 
+/**
+ * Avatars under `scope` whose presence ring is cut off. The ring is a box-shadow drawn outside the tile
+ * (up to 5.5 px; the hatched "no interruptions" ring 5 px), so a list that scrolls or clips must leave
+ * room for it. Measured against every ancestor that clips: left and right always; top and bottom only
+ * where the list cannot scroll further that way (a row half scrolled out of view is not a defect).
+ * Returns how many avatars were measured and one line per cut ring, with the pixels cut.
+ */
+export async function clippedAvatars(page: any, scope = 'body'): Promise<{ n: number; cuts: string[]; sample: string | null }> {
+  return page.evaluate((sel: string) => {
+    const cuts: string[] = [];
+    let n = 0;
+    let sample: string | null = null;
+    for (const a of document.querySelectorAll<HTMLElement>(`${sel} .avatar`)) {
+      const r = a.getBoundingClientRect();
+      if (!r.width || !r.height) continue;
+      const spreads = [...getComputedStyle(a).boxShadow.matchAll(/(-?[\d.]+)px(?=\s*(?:,|$|inset))/g)].map((m) => parseFloat(m[1]));
+      const ring = Math.max(5, ...spreads.filter((x) => x > 0));
+      let shown = true;
+      for (let e = a.parentElement; e && e !== document.body; e = e.parentElement) {
+        const cs = getComputedStyle(e);
+        if (cs.overflowX === 'visible' && cs.overflowY === 'visible') continue;
+        const b = e.getBoundingClientRect();
+        const left = b.left + e.clientLeft, top = b.top + e.clientTop, right = left + e.clientWidth, bottom = top + e.clientHeight;
+        if (r.bottom < top || r.top > bottom) { shown = false; break; } // scrolled out of view
+        const cut = {
+          left: left - (r.left - ring), right: r.right + ring - right,
+          top: e.scrollTop <= 0 ? top - (r.top - ring) : 0,
+          bottom: e.scrollTop + e.clientHeight >= e.scrollHeight - 1 ? r.bottom + ring - bottom : 0,
+        };
+        const bad = Object.entries(cut).filter(([, v]) => v > 0.5).map(([k, v]) => `${k} ${v.toFixed(1)} px`);
+        if (bad.length) cuts.push(`${a.title || a.textContent} (${Math.round(r.width)} px tile, ${ring} px ring) cut by ${e.className || e.tagName}: ${bad.join(', ')}`);
+      }
+      if (shown) {
+        n++;
+        if (!sample) {
+          const row = a.parentElement!;
+          const pad = getComputedStyle(row);
+          sample = `tile ${Math.round(r.width)} x ${Math.round(r.height)} px at ${(r.left - row.getBoundingClientRect().left).toFixed(1)} px from its row's edge (row padding ${pad.paddingLeft} / ${pad.paddingRight}); ring ${ring} px`;
+        }
+      }
+    }
+    return { n, cuts, sample };
+  }, scope);
+}
+
 /** A screenshot in the light theme and one in the dark theme. */
 export async function both(page: any, name: string) {
   for (const t of ['light', 'dark']) {

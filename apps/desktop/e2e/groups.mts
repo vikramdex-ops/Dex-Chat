@@ -14,9 +14,10 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import pw from 'playwright-core';
 import { createIdentity } from '../../../packages/core/src/index.ts';
+import { parseSetupCode } from '../../../packages/core/src/remote.ts';
 import { HubClient } from '../../../packages/core/src/hub-client.ts';
 import { appHeaders } from '../../../apps/meet-site/src/app-headers.ts';
-import { OUT, killTree, launch, sleep, startOffice } from './harness.mts';
+import { OUT, clippedAvatars, killTree, launch, sleep, startOffice } from './harness.mts';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const DIST = path.join(ROOT, 'apps/web/dist');
@@ -95,6 +96,13 @@ async function layout(name: string, sel: string): Promise<void> {
   await p.waitForTimeout(250);
   step(`layout ${name}: two columns at 1360 px in light and dark (dark dialog ${bg}), one column at 760 px; text under 11 px: ${small.length ? small.join(', ') : 'none'}; scroll at 760 px wide: ${scroll} px`);
 }
+// every avatar's presence ring shows whole: no list that scrolls cuts it off at its edge
+async function ringsWhole(where: string, scope: string): Promise<void> {
+  const r = await clippedAvatars(p, scope);
+  assert.ok(r.n > 0, `${where}: avatars to measure`);
+  assert.deepEqual(r.cuts, [], `${where}: avatar rings cut off`);
+  step(`${where}: ${r.n} avatar${r.n === 1 ? '' : 's'}, every ring whole (${r.sample})`);
+}
 let failed = false;
 
 try {
@@ -123,6 +131,8 @@ try {
 
   // ------------------------------------------------------------ add, make admin, take it back
   await dialog.getByRole('button', { name: 'Add people', exact: true }).click();
+  await dialog.locator('.picker-row', { hasText: 'Ravi Kumar' }).waitFor({ timeout: 8000 });
+  await ringsWhole('Group details ▸ Add people', '.group-details');
   await dialog.locator('.picker-row', { hasText: 'Ravi Kumar' }).click();
   await dialog.getByRole('button', { name: /^Add \(1\)/ }).click();
   const raviRow = dialog.locator('.group-people .member-row', { hasText: 'Ravi Kumar' });
@@ -143,6 +153,17 @@ try {
   await until('only admins add people', async () => (await conv(made.id)).addPolicy === 'moderators');
   await assert.rejects(ravi.request('conv.addMembers', { convId: made.id, userIds: [owner.session!.me.id] }), /owner and admins/);
   step('"Owner and admins add people": the hub refuses a member who adds someone');
+  // before and after: with the row's old padding (6px 0) put back for a moment, the rings are cut at the list's edge
+  await p.evaluate(() => { const st = document.createElement('style'); st.id = 'old-member-row'; st.textContent = '.member-row { padding: 6px 0 !important; }'; document.head.append(st); });
+  await p.waitForTimeout(150);
+  const before = await clippedAvatars(p, '.group-details .group-people');
+  await dialog.locator('.group-people').screenshot({ path: path.join(OUT, 'groups-people-rings-before.png'), scale: 'css' });
+  await p.evaluate(() => document.getElementById('old-member-row')?.remove());
+  await p.waitForTimeout(150);
+  assert.ok(before.cuts.length > 0, 'the old padding cut the rings (the check can see the fault)');
+  step(`Group details ▸ People with the old row padding: ${before.cuts.length} ring${before.cuts.length === 1 ? '' : 's'} cut: ${before.cuts.join(' | ')}`);
+  await ringsWhole('Group details ▸ People', '.group-details .group-people');
+  await dialog.locator('.group-people').screenshot({ path: path.join(OUT, 'groups-people-rings-after.png'), scale: 'css' });
 
   // ------------------------------------------------------------ invite a client
   // allowed unless the office turned it off. Turned off (Priya is not an administrator), the dialog says who can
@@ -159,19 +180,33 @@ try {
   await p.locator('#guest-email').fill('ana@clientco.example');
   await layout('invite-form', '.guest-form');
   await p.getByRole('button', { name: 'Create invite', exact: true }).click();
-  await p.locator('.guest-code .code.big').waitFor({ timeout: 8000 });
+  await p.locator('.guest-code .guest-link').waitFor({ timeout: 8000 });
   await layout('invite-made', '.guest-made');
-  const code = (await p.locator('.guest-code .code.big').innerText()).trim();
+  const made1 = p.locator('.dialog', { has: p.locator('.guest-made') });
   const link = (await p.locator('.guest-code .guest-link').first().innerText()).trim();
   const mail = await p.locator('a.btn[href^="mailto:"]').getAttribute('href');
-  assert.match(code, /^DEX-[A-Z2-9]{5}-[A-Z2-9]{5}$/);
   assert.ok(link.startsWith(`${gwUrl}/app/#DXC1-`), `a browser link: ${link.slice(0, 60)}`);
+  const code = parseSetupCode(link)?.invite ?? '';
+  assert.match(code, /^DEX-[A-Z2-9]{5}-[A-Z2-9]{5}$/, 'the link carries the invite');
   assert.ok(mail?.startsWith('mailto:ana%40clientco.example?subject='), 'Write an email is addressed to the guest');
-  step(`invite made: code ${code.slice(0, 4)}…, link ${link.slice(0, 40)}…, mailto to ana@clientco.example`);
-  step(`invitation text:\n${(await p.locator('.guest-invitation').innerText()).split('\n').map((l) => `    ${l.slice(0, 110)}`).join('\n')}`);
+  // guests join in their browser only (management ruling, 11 December 2026): no app to install, no code to paste in an app
+  const invitation = (await p.locator('.guest-invitation').innerText()).trim();
+  const shown = await made1.innerText();
+  const body = decodeURIComponent(mail!.split('&body=')[1] ?? '');
+  assert.ok(invitation.includes(link) && body.includes(link), 'the invitation and the email carry the browser link');
+  assert.match(invitation, /Open this link in your browser to join\. There is nothing to install/);
+  for (const [what, t] of [['the invite dialog', shown], ['the invitation', invitation], ['the email', body]] as const) {
+    assert.doesNotMatch(t, /install Dexterity Connect|for Windows|Join as a guest or client|paste this code|code for the app|DexterityConnect-Setup/i, `${what}: nothing about installing the app`);
+    assert.ok(!t.includes(code), `${what}: no short code for the app`);
+  }
+  assert.equal(await made1.locator('.code.big').count(), 0, 'no short code shown');
+  assert.deepEqual((await made1.locator('.dialog-actions .btn').allInnerTexts()).map((x) => x.trim()), ['Copy link', 'Write an email', 'Copy invitation']);
+  step(`invite made: link ${link.slice(0, 40)}… (carries ${code.slice(0, 4)}…), mailto to ana@clientco.example; no install or app-code wording; buttons Copy link, Write an email, Copy invitation`);
+  step(`invitation text:\n${invitation.split('\n').map((l) => `    ${l.slice(0, 110)}`).join('\n')}`);
   await p.locator('.dialog', { has: p.locator('.guest-made') }).getByRole('button', { name: 'Close', exact: true }).click();
   await until('the open invite is listed', async () => /Ana Pereira[\s\S]*Invited/i.test(await dialog.locator('.guest-roster').innerText()));
   step(`roster: ${(await dialog.locator('.guest-roster').innerText()).replace(/\s+/g, ' ')}`);
+  await ringsWhole('Group details ▸ Guests and open invites', '.group-details .guest-roster');
   await layout('group-details', '.group-details');
   await p.screenshot({ path: path.join(OUT, 'groups-details.png') });
 
@@ -276,8 +311,9 @@ try {
   step(`one-to-one invite dialog: talks to ${(await p.locator('.guest-with').innerText()).replace(/\s+/g, ' ').slice(0, 120)}`);
   if (await createBtn.isDisabled()) await p.locator('.guest-with input[type="checkbox"]').first().check();
   await createBtn.click();
-  await p.locator('.guest-code .code.big').waitFor({ timeout: 8000 });
-  const carlCode = (await p.locator('.guest-code .code.big').innerText()).trim();
+  await p.locator('.guest-code .guest-link').waitFor({ timeout: 8000 });
+  // staff testing on the office network: the desktop app's guest path takes the invite the link carries
+  const carlCode = parseSetupCode((await p.locator('.guest-code .guest-link').first().innerText()).trim())?.invite ?? '';
   assert.match(carlCode, /^DEX-[A-Z2-9]{5}-[A-Z2-9]{5}$/);
   step(`one-to-one invite made from New Direct conversation: code ${carlCode.slice(0, 4)}…`);
   for (let i = 0; i < 4 && await p.locator('.dialog').count(); i++) await p.keyboard.press('Escape');
@@ -384,6 +420,15 @@ try {
   await assert.rejects(req('guests.inviteToSpace', { convId: theirs.id, name: 'Nobody', days: 7 }), /Guests are invited by/);
   await p.keyboard.press('Escape');
   step(`plain member's "..." menu in a group she does not run: ${plain.join(' | ')} (no Invite a guest; the hub refuses it too)`);
+
+  // ------------------------------------------------------------ the same avatar in the other people lists
+  await p.locator('.pane-tabs .pane-tab[title="People"]').last().click();
+  await p.locator('aside.side-panel[aria-label="People"] .member-row').first().waitFor({ timeout: 8000 });
+  await ringsWhole('a Space\'s People panel', 'aside.side-panel[aria-label="People"]');
+  await p.locator('.pane-tabs .pane-tab[title="People"]').last().click();
+  await p.locator('nav.lens-bar, .lens-dock').getByRole('button', { name: /^Directory/ }).first().click();
+  await p.waitForTimeout(800);
+  await ringsWhole('Directory', 'main');
 
   console.log('GROUPS E2E PASSED'); // the words run.mjs looks for
 } catch (e) {

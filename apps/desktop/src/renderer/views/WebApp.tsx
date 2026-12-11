@@ -198,15 +198,25 @@ export function WebPushPrompt({ state }: { state: AppState }) {
   );
 }
 
-/** The welcome screen in the app on the Home Screen: paste the code from Safari (iOS shows its own Paste button). */
+/**
+ * What the web app calls the device it runs on, and where a code is copied from: an iPhone or iPad
+ * (Safari), or a computer's browser (a guest's laptop opening the link from their invite).
+ */
+export function webDevice(): { name: 'iPhone' | 'iPad' | 'computer'; browser: string } {
+  const d = window.dex.web?.device;
+  return d === 'iphone' ? { name: 'iPhone', browser: 'Safari' } : d === 'ipad' ? { name: 'iPad', browser: 'Safari' } : { name: 'computer', browser: 'your browser' };
+}
+
+/** The welcome screen in the web app: paste the code (on iPhone, from Safari; iOS shows its own Paste button). */
 export function PasteCode({ onCode }: { onCode: (text: string) => void }) {
   const web = window.dex.web;
   const toast = useToast();
   if (!web) return null;
+  const { browser } = webDevice();
   return (
-    <button type="button" className="pair-scan" onClick={() => void web.pasteCode().then((t) => { if (t) onCode(t); else toast('Nothing to paste. Copy the code in Safari first.', true); })}>
+    <button type="button" className="pair-scan" onClick={() => void web.pasteCode().then((t) => { if (t) onCode(t); else toast(`Nothing to paste. Copy the code in ${browser} first.`, true); })}>
       <span className="ico"><Icon name="copy" size={24} /></span>
-      <span><b>Paste the code</b><span className="faint">Copied in Safari, or sent to yourself</span></span>
+      <span><b>Paste the code</b><span className="faint">{browser === 'Safari' ? 'Copied in Safari, or sent to yourself' : 'Copied from your invite, or sent to yourself'}</span></span>
     </button>
   );
 }

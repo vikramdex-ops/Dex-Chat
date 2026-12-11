@@ -98,41 +98,42 @@ export function InviteGuestDialog({ c, me, staff = [], onClose }: { c?: Conversa
   if (made) {
     const guestName = made.guestName ?? name;
     const names = (made.directWith ?? []).map((id) => people.find((u) => u.id === id)?.displayName).filter((x): x is string => !!x);
-    const text = clientInvitation({ guestName, inviter: me.displayName, office, space: c ? c.name ?? 'project' : null, people: names, code: made.code, codeExpiresAt: made.expiresAt, days: made.accessDays, outside: made.outside });
-    const mail = `mailto:${encodeURIComponent(made.email ?? '')}?subject=${encodeURIComponent(`Your invitation to ${office} on Dexterity Connect`)}&body=${encodeURIComponent(text)}`;
+    // guests join in their browser only (management ruling, 11 December 2026): the link is what they get
+    const link = made.outside?.link ?? null;
+    const text = link ? clientInvitation({ guestName, inviter: me.displayName, office, space: c ? c.name ?? 'project' : null, people: names, link, codeExpiresAt: made.expiresAt, days: made.accessDays }) : null;
+    const mail = text ? `mailto:${encodeURIComponent(made.email ?? '')}?subject=${encodeURIComponent(`Your invitation to ${office} on Dexterity Connect`)}&body=${encodeURIComponent(text)}` : null;
+    const who = made.kind === 'client' ? 'client' : 'guest';
     return (
       <Dialog title={`Invite for ${guestName}`} onClose={onClose}>
         <div className="dialog-cols guest-made">
         <div className="guest-code">
-          <div className="label">Invite code · shown once</div>
-          <div className="code big selectable">{made.code}</div>
-          {made.outside?.link && (
+          {link ? (
             <>
               <div className="label">Browser link · nothing to install</div>
-              <div className="code selectable guest-link">{made.outside.link}</div>
+              <div className="code selectable guest-link">{link}</div>
+              <p className="faint" style={{ fontSize: 12.5, margin: 0 }}>For one {who}, {c ? `to ${c.name} only` : `to talk with ${names.join(', ') || 'you'} only`}. They open it in their browser, from anywhere. It can be used once, until {shortDate(made.expiresAt)}; their {made.accessDays} days start when they join. You can withdraw it before then: it is listed as code …{made.hint}.</p>
             </>
-          )}
-          <p className="faint" style={{ fontSize: 12.5, margin: 0 }}>For one {made.kind === 'client' ? 'client' : 'guest'}, {c ? `to ${c.name} only` : `to talk with ${names.join(', ') || 'you'} only`}. It can be used once, until {shortDate(made.expiresAt)}; their {made.accessDays} days start when they use it. You can withdraw it before then.</p>
-          {made.outside && (
+          ) : (
             <>
-              <div className="label">Code for the app, from anywhere</div>
-              <div className="code selectable guest-link">{made.outside.code}</div>
+              <div className="label">Not usable from outside yet</div>
+              <p className="guest-no-link" style={{ margin: 0 }}>Your office has not set up access from outside, so there is no browser link to send. Guests join only in their browser, with that link: this invite cannot be used from outside the office until an administrator sets it up (Control room ▸ Outside the office), with the office’s meeting site.</p>
+              <p className="faint" style={{ fontSize: 12.5, margin: 0 }}>The invite is listed as code …{made.hint} until {shortDate(made.expiresAt)}. Withdraw it, and make a new one once outside access is set up.</p>
             </>
           )}
-          {!made.outside && <p className="faint" style={{ fontSize: 12.5, margin: 0 }}>This code works on the office network, in the app (“Join as a guest or client” on the welcome screen). For a guest on their own network, an administrator turns on access from outside the office (Control room ▸ Outside the office).</p>}
-          {made.outside && !made.outside.link && <p className="faint" style={{ fontSize: 12.5, margin: 0 }}>There is no browser link yet: the web app is served by your office’s meeting site, which is not set up (Control room ▸ Outside the office). The guest installs the app and pastes the long code.</p>}
         </div>
-        <div>
-        <div className="label">The invitation, ready to send</div>
-        <pre className="guest-invitation selectable">{text}</pre>
-        <p className="faint" style={{ fontSize: 12, margin: 0 }}>Dexterity Connect does not send email itself. “Write an email” opens your own mail app with this invitation written{made.email ? ` to ${made.email}` : ''}; or copy it into any message.</p>
-        </div>
+        {text && (
+          <div>
+          <div className="label">The invitation, ready to send</div>
+          <pre className="guest-invitation selectable">{text}</pre>
+          <p className="faint" style={{ fontSize: 12, margin: 0 }}>Dexterity Connect does not send email itself. “Write an email” opens your own mail app with this invitation written{made.email ? ` to ${made.email}` : ''}; or copy it into any message.</p>
+          </div>
+        )}
         </div>
         <div className="dialog-actions" style={{ justifyContent: 'flex-end', flexWrap: 'wrap' }}>
-          <button className="btn ghost" onClick={() => copy(made.code, 'Code copied')}><Icon name="copy" size={15} />Copy code</button>
-          {made.outside?.link && <button className="btn ghost" onClick={() => copy(made.outside!.link!, 'Link copied')}><Icon name="globe" size={15} />Copy link</button>}
-          <a className="btn ghost" href={mail}><Icon name="mail" size={15} />Write an email</a>
-          <button className="btn primary" onClick={() => copy(text, 'Invitation copied')}><Icon name="copy" size={15} />Copy invitation</button>
+          {link && <button className="btn ghost" onClick={() => copy(link, 'Link copied')}><Icon name="globe" size={15} />Copy link</button>}
+          {mail && <a className="btn ghost" href={mail}><Icon name="mail" size={15} />Write an email</a>}
+          {text ? <button className="btn primary" onClick={() => copy(text, 'Invitation copied')}><Icon name="copy" size={15} />Copy invitation</button>
+            : <button className="btn primary" onClick={onClose}>Close</button>}
         </div>
       </Dialog>
     );
@@ -143,8 +144,8 @@ export function InviteGuestDialog({ c, me, staff = [], onClose }: { c?: Conversa
       <div className="dialog-cols guest-form">
       <div>
       <p className="faint" style={{ margin: 0, fontSize: 12.5 }}>{c
-        ? 'A client or consultant joins this group only: they see its messages and its people, and nothing else in the office. You get a code and an invitation to send them yourself.'
-        : 'A client or consultant gets a Direct conversation with each person you choose, and sees nobody else in the office. You get a code and an invitation to send them yourself.'}</p>
+        ? 'A client or consultant joins this group only: they see its messages and its people, and nothing else in the office. You get a browser link and an invitation to send them yourself.'
+        : 'A client or consultant gets a Direct conversation with each person you choose, and sees nobody else in the office. You get a browser link and an invitation to send them yourself.'}</p>
       {!c && (
         <>
           <label className="label" htmlFor="guest-with">They will talk to</label>

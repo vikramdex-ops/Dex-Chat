@@ -34,22 +34,24 @@ export function GuestsAdmin({ users }: { users: PublicUser[] }) {
     <div className="org-admin">
       <section className="card">
         <div className="eyebrow">Invite a guest</div>
-        <p className="muted" style={{ marginTop: 0 }}>Guests (consultants, client engineers) join with a code. They are approved straight away, see only the Spaces you choose and the people in them, and lose access when their time is up.</p>
+        <p className="muted" style={{ marginTop: 0 }}>Guests (consultants, client engineers) join in their browser, with the link from their invite: nothing to install. They are approved straight away, see only the Spaces you choose and the people in them, and lose access when their time is up.</p>
         {made ? (
           <div className="guest-code">
-            <div className="label">Invite code · shown once</div>
-            <div className="code big selectable">{made.code}</div>
-            {made.outside && !made.outside.link ? (
-              <p className="faint" style={{ fontSize: 12.5, margin: 0 }}>From outside the office, your guest installs Dexterity Connect and pastes the <b>code for the app</b> (it starts DXC1-) on the welcome screen. There is no browser link yet: the web app is served by your office’s meeting site, which is not set up (Control room ▸ Outside the office). In your office, the short code above is enough.</p>
-            ) : made.outside ? (
-              <p className="faint" style={{ fontSize: 12.5, margin: 0 }}>Send your guest the <b>browser link</b>: it opens Dexterity Connect in their browser, from anywhere, with nothing to install. In the app, they paste the <b>code for the app</b> (it starts DXC1-) on the welcome screen. In your office, the short code above is enough: “Join as a guest or client, with an invite code”.</p>
+            {made.outside?.link ? (
+              <>
+                <div className="label">Browser link · nothing to install</div>
+                <div className="code selectable guest-link">{made.outside.link}</div>
+                <p className="faint" style={{ fontSize: 12.5, margin: 0 }}>Send your guest this link. They open it in their browser, from anywhere, and join: there is nothing to install. It is listed below as code …{made.hint}.</p>
+              </>
             ) : (
-              <p className="faint" style={{ fontSize: 12.5, margin: 0 }}>Send this code to your guest. They install Dexterity Connect on your office network, choose “Join as a guest or client, with an invite code” and paste it. To let guests join from anywhere, in a browser too, turn on access from outside (Control room ▸ Outside the office) and “New devices may ask to join from outside”, then make a new code.</p>
+              <>
+                <div className="label">Not usable from outside yet</div>
+                <p className="guest-no-link" style={{ margin: 0 }}>Your office has not set up access from outside, so there is no browser link to send. Guests join only in their browser, with that link: this invite cannot be used from outside the office until it is set up (Control room ▸ Outside the office, with “New devices may ask to join from outside” and the office’s meeting site). Then withdraw this invite and make a new one.</p>
+              </>
             )}
+            <div className="faint guest-office-code" style={{ fontSize: 12.5 }}>For staff testing on the office network only, not for guests: the desktop app’s own code, shown once: <span className="code selectable">{made.code}</span></div>
             <div className="row-actions">
               {made.outside?.link && <button className="btn primary" onClick={() => { void navigator.clipboard.writeText(made.outside!.link!); toast('Browser link copied'); }}><Icon name="copy" size={15} />Copy browser link</button>}
-              {made.outside && <button className="btn ghost" onClick={() => { void navigator.clipboard.writeText(made.outside!.code); toast('Code for the app copied'); }}><Icon name="copy" size={15} />Copy code for the app</button>}
-              <button className={made.outside ? 'btn ghost' : 'btn primary'} onClick={() => { void navigator.clipboard.writeText(made.code); toast('Code copied'); }}><Icon name="copy" size={15} />Copy code</button>
               <button className="btn ghost" onClick={() => setMade(null)}>Done</button>
             </div>
           </div>
@@ -70,7 +72,7 @@ export function GuestsAdmin({ users }: { users: PublicUser[] }) {
                 <select id="g-access" className="input" value={form.accessDays} onChange={(e) => setForm({ ...form, accessDays: Number(e.target.value) })}>
                   {[1, 7, 14, 30, 60, 90, 180, 365].map((d) => <option key={d} value={d}>{d === 1 ? '1 day' : `${d} days`}</option>)}
                 </select></div>
-              <div className="field"><label htmlFor="g-valid">Code works for</label>
+              <div className="field"><label htmlFor="g-valid">Link works for</label>
                 <select id="g-valid" className="input" value={form.validDays} onChange={(e) => setForm({ ...form, validDays: Number(e.target.value) })}>
                   {[1, 3, 7, 14, 30].map((d) => <option key={d} value={d}>{d === 1 ? '1 day' : `${d} days`}</option>)}
                 </select></div>
@@ -82,7 +84,7 @@ export function GuestsAdmin({ users }: { users: PublicUser[] }) {
                 <input id="g-note" className="input" maxLength={120} placeholder="ACME client engineers" value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} /></div>
             </div>
             <div className="row-actions" style={{ justifyContent: 'flex-end' }}>
-              <button className="btn primary" disabled={!form.spaceIds.length} onClick={() => void create()}><Icon name="plus" size={15} />Create invite code</button>
+              <button className="btn primary" disabled={!form.spaceIds.length} onClick={() => void create()}><Icon name="plus" size={15} />Create invite</button>
             </div>
           </>
         )}
