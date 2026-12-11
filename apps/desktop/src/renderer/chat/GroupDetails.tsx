@@ -224,20 +224,21 @@ export function GroupDetailsDialog({ c, users, meId, isAdmin, online, invite = f
                 <span className="faint" style={{ fontSize: 12 }}>Admins also rename the group, remove people and remove messages. Guests are invited by the owner and admins, and never become admins.</span>
               </>
             )}
-            {c.mentionPolicy !== undefined && (
-              <>
-                <Segmented<'everyone' | 'moderators'> label="Who can @everyone" value={c.mentionPolicy} onChange={(v) => void act(window.dex.request('conv.settings', { convId: c.id, mentionPolicy: v }), v === 'moderators' ? 'Only the owner and admins can @everyone now' : 'Anyone here can @everyone')}
-                  options={[{ value: 'everyone', label: 'Anyone @everyone' }, { value: 'moderators', label: 'Owner and admins @everyone' }]} />
-                <span className="faint" style={{ fontSize: 12 }}>@everyone alerts every person here, also those who chose “Mentions and replies only”. New project groups start with the owner and admins.</span>
-              </>
-            )}
-            {c.pinPolicy !== undefined && (
-              <Segmented<'everyone' | 'moderators'> label="Who can pin" value={c.pinPolicy} onChange={(v) => void act(window.dex.request('conv.settings', { convId: c.id, pinPolicy: v }), v === 'moderators' ? 'Only the owner and admins pin and unpin now' : 'Anyone here can pin')}
-                options={[{ value: 'everyone', label: 'Anyone pins' }, { value: 'moderators', label: 'Owner and admins pin' }]} />
-            )}
-            {c.linkPolicy !== undefined && (
-              <Segmented<'everyone' | 'moderators'> label="Who changes the links" value={c.linkPolicy} onChange={(v) => void act(window.dex.request('conv.settings', { convId: c.id, linkPolicy: v }), v === 'moderators' ? 'Only the owner and admins change the links now' : 'Anyone here from the office changes the links')}
-                options={[{ value: 'everyone', label: 'Anyone changes links' }, { value: 'moderators', label: 'Owner and admins' }]} />
+            {c.mentionPolicy !== undefined && c.pinPolicy !== undefined && c.linkPolicy !== undefined && (
+              // three more rules, one line each: the same two choices for each
+              <div className="rule-grid">
+                {([
+                  ['mentionPolicy', 'Who can @everyone', c.mentionPolicy, 'Only the owner and admins can @everyone now', 'Anyone here can @everyone'],
+                  ['pinPolicy', 'Who can pin', c.pinPolicy, 'Only the owner and admins pin and unpin now', 'Anyone here can pin'],
+                  ['linkPolicy', 'Who changes the links', c.linkPolicy, 'Only the owner and admins change the links now', 'Anyone here from the office changes the links'],
+                ] as const).map(([field, label, value, mods, all]) => (
+                  <div key={field} className="rule-row" title={field === 'mentionPolicy' ? '@everyone alerts everyone here, also those set to “Mentions and replies only”. New project groups keep it to the owner and admins.' : undefined}>
+                    <span className="rule-label">{label}</span>
+                    <Segmented<'everyone' | 'moderators'> label={label} value={value} onChange={(v) => void act(window.dex.request('conv.settings', { convId: c.id, [field]: v }), v === 'moderators' ? mods : all)}
+                      options={[{ value: 'everyone', label: 'Anyone' }, { value: 'moderators', label: 'Owner and admins' }]} />
+                  </div>
+                ))}
+              </div>
             )}
             {!c.everyone && !hubNamed && c.links !== undefined && staff && (
               <div className="row-actions" style={{ justifyContent: 'flex-start' }}>

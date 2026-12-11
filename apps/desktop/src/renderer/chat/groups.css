@@ -10,6 +10,11 @@
 .keyword-add { display: flex; gap: 6px; align-items: center; flex: none; }
 .keyword-add .input { width: 150px; }
 
+/* ---- Group details ▸ Admin settings: @everyone, pins, links on one line each */
+.rule-grid { display: grid; gap: 6px; }
+.rule-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.rule-label { font-size: 12.5px; color: var(--text-2); }
+
 /* ---- the links bar under a group's header */
 .group-links { display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 4px 10px 4px 18px; border-bottom: 1px solid var(--stroke); background: var(--card); }
 .group-links-label { flex: none; font-size: 9.5px; letter-spacing: .12em; text-transform: uppercase; color: var(--text-3); }
@@ -39,11 +44,11 @@
 .template-card .faint { font-size: 11.5px; line-height: 1.35; }
 .template-card .template-rules { font: 500 9px/1.4 var(--font-mono); letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); }
 .template-card:hover { border-color: var(--accent); }
-.template-card[aria-pressed='true'] { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
+.template-card[aria-pressed='true'] { border-color: var(--accent); background: var(--accent-soft); }
 .template-card.own { border-style: dashed; }
 .template-card-wrap { position: relative; display: grid; }
 .template-card-wrap .template-x { position: absolute; top: 4px; right: 4px; }
-.project-hint { display: grid; gap: 6px; padding: 10px 12px; border-left: 3px solid var(--accent); background: var(--accent-soft); border-radius: 0 3px 3px 0; font-size: 12.5px; }
+.project-hint { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--accent); background: var(--accent-soft); border-radius: 3px; font-size: 12.5px; }
 .project-hint .row-actions { justify-content: flex-start; flex-wrap: wrap; }
 
 /* ---- Find Spaces ▸ Closed groups; Desk ▸ Groups */
