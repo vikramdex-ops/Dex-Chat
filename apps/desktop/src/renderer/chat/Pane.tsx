@@ -19,7 +19,7 @@ import {
 } from './store.ts';
 import type { AnyMessage, PendingMessage } from './store.ts';
 import { ConvTile, HushItems, convTitle } from './Switchboard.tsx';
-import { mayMentionAll } from './groupRules.ts';
+import { mayMentionAll, mayPin } from './groupRules.ts';
 import { jobCode, kindLabel, meetingSort, spaceKind } from './spaceKind.ts';
 import { callState, hold, holdable, hubHas, joinRoom, setMinimized, startCall, startShare, useCall } from '../rooms/engine.ts';
 import { ScreenPicker } from '../rooms/RoomUi.tsx';
@@ -1315,7 +1315,8 @@ function MessageItemView({ ctx, m, onTrack, activeTrack, inTrack }: ItemProps) {
               )}
               {canFork && <button role="menuitem" onClick={() => close(() => setDialog('fork'))}><Icon name="grid" size={16} />Start a Space from this</button>}
               <div className="menu-label label">Keep</div>
-              {m.pinned ? (
+              {/* a group that keeps pins to its owner and admins: no pin or unpin for anyone else (the hub refuses it) */}
+              {!mayPin(ctx.conv, ctx.users.get(ctx.meId)) ? null : m.pinned ? (
                 <button role="menuitem" onClick={() => close(() => void act(window.dex.request('msg.pin', { messageId: m.id, pinned: false }), 'Unpinned for everyone'))}>
                   <Icon name="pin" size={16} />Unpin for everyone{m.pinnedUntil ? <span className="menu-note mono">{pinEnd(m.pinnedUntil)}</span> : null}
                 </button>

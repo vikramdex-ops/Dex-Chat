@@ -221,6 +221,10 @@ export function GroupDetailsDialog({ c, users, meId, isAdmin, online, invite = f
                 <span className="faint" style={{ fontSize: 12 }}>@everyone alerts every person here, also those who chose “Mentions and replies only”. New project groups start with the owner and admins.</span>
               </>
             )}
+            {c.pinPolicy !== undefined && (
+              <Segmented<'everyone' | 'moderators'> label="Who can pin" value={c.pinPolicy} onChange={(v) => void act(window.dex.request('conv.settings', { convId: c.id, pinPolicy: v }), v === 'moderators' ? 'Only the owner and admins pin and unpin now' : 'Anyone here can pin')}
+                options={[{ value: 'everyone', label: 'Anyone pins' }, { value: 'moderators', label: 'Owner and admins pin' }]} />
+            )}
           </section>
         )}
 
