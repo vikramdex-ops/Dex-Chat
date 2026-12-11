@@ -402,23 +402,39 @@ export function findPerson(name: string, people: NibPerson[], meId?: string): Ni
   return top >= 40 ? best : null;
 }
 
-/** Due dates in words: "by Friday", "kal tak", "EOD", "on 20 Nov", "20/11", "tomorrow". */
+// Weekdays in Hindi (Devanagari and romanised) and Tamil, Sunday first. `\b` does not work on
+// Indian scripts (their vowel signs are not "word" characters): whole words are fenced with
+// letter-and-mark lookarounds instead. A Tamil weekday takes its endings on the word itself
+// ("புதன்கிழமைக்குள்", by Wednesday; "புதனுக்குள்"), so it is matched by its stem.
+const HI_DAYS = ['रविवार|इतवार|ravivar|raviwar|itvar|itwar', 'सोमवार|somvar|somwar', 'मंगलवार|mangalvar|mangalwar', 'बुधवार|budhvar|budhwar',
+  'गुरुवार|बृहस्पतिवार|वीरवार|guruvar|guruwar|veervar|brihaspativar', 'शुक्रवार|shukravar|shukrawar', 'शनिवार|shanivar|shaniwar'];
+const TA_DAYS = ['ஞாயிற', 'திங்க', 'செவ்வா', 'புதன', 'வியாழ', 'வெள்ளி', 'சனி'];
+const NL = '(?<![\\p{L}\\p{M}])', NR = '(?![\\p{L}\\p{M}])';
+const HI_BY = '(?:तक|को|से पहले|tak|ko|se pehle)';
+
+/** Due dates in words: "by Friday", "kal tak", "EOD", "on 20 Nov", "20/11", "tomorrow", "बुधवार तक", "நாளைக்குள்", "… today". */
 export function dueFrom(s: string, today: string): { due: string; from: number; to: number } | null {
   const lower = s.toLowerCase();
+  const weekday = (want: number) => addDays(today, ((want - weekdayOf(today) + 7) % 7) || 7);
   const tests: Array<[RegExp, (m: RegExpExecArray) => string | null]> = [
     [/\b(?:by|till|until|before|on|due)\s+(today|tonight|eod|end of (?:the )?day)\b/, () => today],
     [/\b(eod|today eod|aaj tak|aaj hi)\b/, () => today],
-    [/\b(?:by|till|until|before|on|due)?\s*(tomorrow|tmrw|tmr|kal tak|kal)\b/, () => addDays(today, 1)],
+    [new RegExp(`${NL}(?:आज|aaj)(?:\\s+(?:शाम|रात|sham|raat))?\\s+(?:तक|ही|tak|hi)${NR}`, 'u'), () => today],
+    [new RegExp(`${NL}(?:இன்னைக்கே|இன்றே|இன்னைக்குள்|இன்றைக்குள்|innaikke|innikke)`, 'u'), () => today],
+    [new RegExp(`${NL}(?:परसों|நாளை மறுநாள்|நாளன்னைக்கு)`, 'u'), () => addDays(today, 2)],
+    [new RegExp(`${NL}(?:कल\\s+(?:तक|सुबह|शाम|को)${NR}|நாளை|naalaikku|naalaiku)`, 'u'), () => addDays(today, 1)],
+    [new RegExp(`${NL}(${HI_DAYS.join('|')})\\s+${HI_BY}${NR}`, 'u'), (m) => weekday(HI_DAYS.findIndex((d) => new RegExp(`^(?:${d})$`).test(m[1])))],
+    [new RegExp(`${NL}(${TA_DAYS.join('|')})[\\p{L}\\p{M}]*?(?:குள்|கிழமை)`, 'u'), (m) => weekday(TA_DAYS.indexOf(m[1]))],
+    // the day after tomorrow first: it ends in "tomorrow"
     [/\b(?:by|till|until|before|on|due)?\s*(day after tomorrow|parso|parson)\b/, () => addDays(today, 2)],
-    [/\b(?:by|till|until|before|on|due)\s+(sun|mon|tue|tues|wed|thu|thur|thurs|fri|sat)(?:day|nesday|rsday|urday)?\b/, (m) => {
-      const want = DAYS.findIndex((d) => d.startsWith(m[1].slice(0, 3)));
-      const now = weekdayOf(today);
-      return addDays(today, ((want - now + 7) % 7) || 7);
-    }],
+    [/\b(?:by|till|until|before|on|due)?\s*(tomorrow|tmrw|tmr|kal tak|kal)\b/, () => addDays(today, 1)],
+    [/\b(?:by|till|until|before|on|due)\s+(sun|mon|tue|tues|wed|thu|thur|thurs|fri|sat)(?:day|nesday|rsday|urday)?\b/, (m) => weekday(DAYS.findIndex((d) => d.startsWith(m[1].slice(0, 3))))],
     [/\b(?:by|till|until|before|on|due)\s+(\d{1,2})(?:st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b/, (m) => monthDay(today, Number(m[1]), MONTHS.indexOf(m[2]))],
     [/\b(?:by|till|until|before|on|due)\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+(\d{1,2})(?:st|nd|rd|th)?\b/, (m) => monthDay(today, Number(m[2]), MONTHS.indexOf(m[1]))],
     [/\b(?:by|till|until|before|on|due)\s+(\d{1,2})[/.](\d{1,2})\b/, (m) => monthDay(today, Number(m[1]), Number(m[2]) - 1)],
     [/\b(?:by|before)\s+(\d{1,2})(?::\d{2})?\s*(am|pm)\b/, () => today],
+    // "send it to the client today": "today" said last, with no "by"; not work already done today
+    [/\b(today)(?:\s+itself)?\s*[.!]*\s*$/, () => (/\b(?:done|did|finished|completed|sent|submitted|worked|was|were|had|got)\b/.test(lower) ? null : today)],
   ];
   for (const [re, f] of tests) {
     const m = re.exec(lower);

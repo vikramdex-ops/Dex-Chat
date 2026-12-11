@@ -29,9 +29,11 @@ export interface MinutesPoint {
   status?: 'approved' | 'rejected' | 'deferred';
   proposedBy?: string | null;
   approvedBy?: string | null;
+  /** AI minutes: linked to another line than the model cited ("line"), or no line says it and a person should check ("unsure"). */
+  check?: 'line' | 'unsure';
 }
 export interface MinutesTopic { title: string; from: number; to: number; speakers: string[]; points: MinutesPoint[] }
-export interface MinutesAction { task: string; owner: string | null; due: string | null; at: number; by: string; /** Already in the register (its AP ref). */ logged: string | null; done: boolean }
+export interface MinutesAction { task: string; owner: string | null; due: string | null; at: number; by: string; /** Already in the register (its AP ref). */ logged: string | null; done: boolean; check?: 'line' | 'unsure' }
 export interface Minutes {
   /** An opening line and the meeting's main points. */
   overview: string;
@@ -44,7 +46,7 @@ export interface Minutes {
   /** Nothing was said or typed that minutes could be written from. */
   empty: boolean;
   /** Written by the office's language model (and checked against the transcript), not by the rules. */
-  ai?: { model: string; at: number; checked: number; dropped: number };
+  ai?: { model: string; at: number; checked: number; dropped: number; /** Kept marked "please check": no line says them. */ unsure?: number };
 }
 
 // ---------------------------------------------------------------- words

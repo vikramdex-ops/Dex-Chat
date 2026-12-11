@@ -11,7 +11,8 @@ import './officeai.css';
 
 /** What the benchmark found for each model (docs/MEETINGS.md, "Measured"). */
 const FOUND: Record<string, { line: string; note: string; recommended?: boolean }> = {
-  'qwen3-4b-2507': { line: 'Every decision, owner and date right; nothing invented', note: 'Writes about 5 words a second on an office PC; a meeting\'s minutes in 1–4 minutes', recommended: true },
+  'gemma4-26b-a4b': { line: 'Every decision, action and trap right in all three test meetings; a 1-hour and a 3-hour meeting read whole, their storyline right', note: 'Minutes about 15 minutes after a 1-hour meeting ends, 25 to 30 after 3 hours. Needs about 13.5 GB of the hub\'s memory (14.5 GB for a 3-hour meeting)', recommended: true },
+  'qwen3-4b-2507': { line: 'Missed 3 of 8 decisions and 4 of 6 traps (a turned-down proposal, a person only mentioned)', note: 'Small: 2.5 GB, for a hub with little memory' },
   'phi4-mini': { line: 'Close: one proposer, one owner and one date wrong', note: 'About as fast as Qwen3 4B' },
   'qwen3.5-4b': { line: 'Not measured yet with its thinking turned off', note: 'Newer; about a third slower on a processor' },
   'qwen3.5-2b': { line: 'Not measured yet with its thinking turned off', note: 'The smallest; for a hub with little memory' },
@@ -21,6 +22,7 @@ const gb = (n: number) => `${(n / 1e9).toFixed(1)} GB`;
 export function OfficeAi({ p, save }: { p: OfficePolicy; save: (patch: Partial<OfficePolicy>) => void }) {
   const [s, setS] = useState<AiStatus | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [folder, setFolder] = useState<string | null>(null);
   useEffect(() => {
     void window.dex.request('admin.ai.get', {}).then(setS).catch((e: Error) => setProblem(e.message));
     return window.dex.onHubEvent((name, data) => { if (name === 'admin.ai') setS(data as AiStatus); });
@@ -30,6 +32,8 @@ export function OfficeAi({ p, save }: { p: OfficePolicy; save: (patch: Partial<O
   const dl = s?.downloading ?? null;
   const edl = s?.embed?.downloading ?? null;
   const download = () => void window.dex.request('admin.ai.download', {}).then(setS).catch((e: Error) => setProblem(e.message));
+  const move = (dir: string) => { setProblem(null); void window.dex.request('admin.ai.folder', { dir }).then((r) => { setS(r); setFolder(null); }).catch((e: Error) => setProblem(e.message)); };
+  const mv = s?.moving ?? null;
   const step = (done: boolean, busy: { received: number; total: number } | null, title: string, detail: string) => (
     <li className={`oai-step${done ? ' done' : ''}${busy ? ' busy' : ''}`}>
       <span className="oai-mark" aria-hidden="true">{done ? <Icon name="check" size={12} /> : null}</span>
@@ -67,7 +71,7 @@ export function OfficeAi({ p, save }: { p: OfficePolicy; save: (patch: Partial<O
           </div>
           <ol className="oai-steps" aria-label="What makes it ready">
             {step(s.engine, null, 'The engine beside the hub', s.engine ? 'llama.cpp (llama-server), installed with the hub' : 'Not found beside the hub: reinstall the hub with this version')}
-            {step(s.ready, dl, `${s.models.find((m) => m.id === chosen)?.name ?? 'The model'}`, s.ready ? (s.running ? `Ready · running${s.queued ? ` · ${s.queued} waiting` : ''}` : 'Ready · starts when a meeting ends, stops after 10 minutes unused') : dl ? `Downloading ${gb(dl.total)} from Hugging Face, checked against its SHA-256` : 'Not downloaded yet')}
+            {step(s.ready, dl, `${s.models.find((m) => m.id === chosen)?.name ?? 'The model'}`, s.ready ? (s.running ? `Ready · running${s.queued ? ` · ${s.queued} waiting` : ''}` : 'Ready · reads along while a meeting is written down, writes the minutes when it ends, stops after 10 minutes unused') : dl ? `Downloading ${gb(dl.total)} from Hugging Face, checked against its SHA-256` : 'Not downloaded yet')}
             {step(!!s.embed?.ready, edl, 'Search by meaning', s.embed?.ready ? 'nomic-embed-text v1.5 · Office memory finds subjects said in other words' : edl ? 'Downloading 146 MB' : 'nomic-embed-text v1.5, 146 MB, Apache-2.0 · downloads with the model')}
             {s.ready && step(s.last?.state === 'done', null, 'In use',
               !s.last ? 'No meeting has been written by it yet. It writes when a meeting that was written down ends.'
@@ -77,7 +81,13 @@ export function OfficeAi({ p, save }: { p: OfficePolicy; save: (patch: Partial<O
                       : s.last.state === 'failed' ? `Could not write the minutes of "${s.last.title}": ${s.last.error ?? 'no reason given'}. The rules wrote them.`
                         : `"${s.last.title}" was written by rules: the model was off or not ready when it ended`)}
           </ol>
-          {s.engine && (!s.ready || !s.embed?.ready) && !dl && !edl && (
+          <div className="oai-act">
+            <label className="faint small" htmlFor="oai-folder">Models folder on the hub</label>
+            <input id="oai-folder" className="input mono" style={{ flex: '1 1 260px' }} value={folder ?? s.dir ?? ''} disabled={!!mv || !!dl || !!edl} onChange={(e) => setFolder(e.target.value)} spellCheck={false} />
+            {folder !== null && folder.trim() !== (s.dir ?? '') && <button className="btn" disabled={!!mv || !!dl || !!edl} onClick={() => move(folder)}>Move the models here</button>}
+            {mv && <span className="faint small" role="status">Moving · {Math.round((mv.received / Math.max(1, mv.total)) * 100)}% of {gb(mv.total)}</span>}
+          </div>
+          {s.engine && (!s.ready || !s.embed?.ready) && !dl && !edl && !mv && (
             <div className="oai-act"><button className="btn primary" onClick={download}><Icon name="download" size={14} />{`Download (${gb((s.ready ? 0 : (s.models.find((m) => m.id === chosen)?.size ?? 0)) + (s.embed?.ready ? 0 : 146e6))})`}</button><span className="faint small">Once, to this hub. The office's PCs need nothing.</span></div>
           )}
           {s.error && <p className="oai-problem" role="alert"><Icon name="warning" size={13} /> {s.error}</p>}

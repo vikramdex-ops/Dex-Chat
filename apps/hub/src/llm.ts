@@ -11,11 +11,33 @@ import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
+import { pipeline } from 'node:stream/promises';
 
-export interface LlmModel { id: string; name: string; url: string; file: string; size: number; sha256: string; license: string; ctx: number; params: string }
+/** A file the engine needs: where it comes from, its size and SHA-256. */
+export interface LlmFile { url: string; file: string; size: number; sha256: string }
 
-/** Offered models: open weights under Apache-2.0 or MIT, about 1–3 GB, measured on an office PC's processor. */
+export interface LlmModel extends LlmFile {
+  id: string; name: string; license: string; ctx: number; params: string;
+  /** A small draft head that guesses the next words for the model to check (speculative decoding): faster, same answer. */
+  helper?: LlmFile;
+  /** Processor threads (default: all but one, at most 8). */
+  threads?: number;
+  /** More llama-server flags for this model; the helper's path follows `-md`. */
+  flags?: string[];
+}
+
+/** Offered models: open weights under Apache-2.0 or MIT, measured on an office PC's processor (docs/MEETINGS.md, "Measured"). */
 export const LLM_MODELS: LlmModel[] = [
+  // the benchmark's winner (11 Dec 2026): a mixture of experts, 26B weights with 4B used per word, at
+  // 2.7 bits; its MTP head drafts words the model then checks. Four threads at low priority, flash
+  // attention, no memory lock: the hub's other work keeps the rest of the processor.
+  { id: 'gemma4-26b-a4b', name: 'Gemma 4 26B-A4B', params: '26B (4B active)', license: 'Apache-2.0', ctx: 65536, threads: 4,
+    url: 'https://huggingface.co/unsloth/gemma-4-26B-A4B-it-GGUF/resolve/main/gemma-4-26B-A4B-it-UD-IQ2_M.gguf',
+    file: 'gemma-4-26B-A4B-it-UD-IQ2_M.gguf', size: 10014755296, sha256: '3fe245f4436ab44c103291222e81c514e53ca382871b555df24fea11e36b3c3a',
+    helper: { url: 'https://huggingface.co/unsloth/gemma-4-26B-A4B-it-qat-GGUF/resolve/main/MTP/mtp-gemma-4-26B-A4B-it-Q4_0.gguf',
+      file: 'mtp-gemma-4-26B-A4B-it-Q4_0.gguf', size: 251939328, sha256: '7272d97595f0d4c74bd7b623492b7dbdaafd8b7c72f329a8270ba4eca68f768a' },
+    // no copies of old prompts kept and few checkpoints: 14.5 GB at 52k tokens, not 18.7
+    flags: ['-fa', 'on', '-lm', 'none', '--prio', '-1', '--poll', '0', '--spec-type', 'draft-mtp', '--cache-ram', '0', '--ctx-checkpoints', '8'] },
   { id: 'qwen3-4b-2507', name: 'Qwen3 4B Instruct 2507', params: '4B', license: 'Apache-2.0', ctx: 16384,
     url: 'https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/main/Qwen3-4B-Instruct-2507-Q4_K_M.gguf',
     file: 'Qwen3-4B-Instruct-2507-Q4_K_M.gguf', size: 2497281120, sha256: '3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597' },
@@ -29,7 +51,12 @@ export const LLM_MODELS: LlmModel[] = [
     url: 'https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q4_K_M.gguf',
     file: 'Qwen3.5-2B-Q4_K_M.gguf', size: 1280835840, sha256: 'aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223' },
 ];
-export const DEFAULT_LLM = 'qwen3-4b-2507';
+export const DEFAULT_LLM = 'gemma4-26b-a4b';
+
+/** Everything a model needs on disk: the model, then its helper. */
+export const modelFiles = (m: LlmModel): LlmFile[] => (m.helper ? [m, m.helper] : [m]);
+/** Bytes to download for a model, its helper included. */
+export const modelBytes = (m: LlmModel): number => modelFiles(m).reduce((a, f) => a + f.size, 0);
 
 /** The model that turns text into vectors for searching by meaning (Office memory): small, English, Apache-2.0. */
 export const EMBED_MODELS: LlmModel[] = [
@@ -49,6 +76,10 @@ export interface LlmStatus {
   running: boolean;
   queued: number;
   error: string | null;
+  /** The folder the models are kept in. */
+  dir: string;
+  /** Moving the models to another folder (bytes). */
+  moving: { received: number; total: number } | null;
 }
 
 export interface ChatMessage { role: 'system' | 'user' | 'assistant'; content: string }
@@ -93,7 +124,7 @@ const freePort = () => new Promise<number>((res, rej) => {
 });
 
 export class Llm {
-  private readonly dir: string;
+  private dir: string;
   private modelId: () => string;
   private proc: ChildProcess | null = null;
   private port = 0;
@@ -103,6 +134,7 @@ export class Llm {
   private chain: Promise<unknown> = Promise.resolve();
   private queued = 0;
   private downloading: LlmStatus['downloading'] = null;
+  private moving: LlmStatus['moving'] = null;
   private error: string | null = null;
   private readonly log: (level: 'info' | 'warn', msg: string, extra?: Record<string, unknown>) => void;
   onStatus?: (s: LlmStatus) => void;
@@ -111,8 +143,9 @@ export class Llm {
   private readonly kind: 'chat' | 'embed';
   private readonly catalog: LlmModel[];
 
-  constructor(opts: { dataDir: string; model: () => string; log: Llm['log']; kind?: 'chat' | 'embed' }) {
-    this.dir = path.join(opts.dataDir, 'models');
+  /** `modelsDir`: where the models are kept (default: the hub's data folder, models). */
+  constructor(opts: { dataDir: string; modelsDir?: string | null; model: () => string; log: Llm['log']; kind?: 'chat' | 'embed' }) {
+    this.dir = opts.modelsDir || path.join(opts.dataDir, 'models');
     this.modelId = opts.model;
     this.log = opts.log;
     this.kind = opts.kind ?? 'chat';
@@ -121,12 +154,13 @@ export class Llm {
 
   private pick(): LlmModel { return this.catalog.find((m) => m.id === this.modelId()) ?? this.catalog[0]; }
 
-  private file(m: LlmModel): string { return path.join(this.dir, m.file); }
-  private okFile(m: LlmModel): string { return `${this.file(m)}.ok`; }
+  private file(f: LlmFile): string { return path.join(this.dir, f.file); }
+  private okFile(f: LlmFile): string { return `${this.file(f)}.ok`; }
+  private has(f: LlmFile): boolean { return fs.existsSync(this.okFile(f)) && fs.existsSync(this.file(f)); }
 
   status(): LlmStatus {
     const m = this.pick();
-    return { engine: !!serverBin(), model: m.id, ready: fs.existsSync(this.okFile(m)) && fs.existsSync(this.file(m)), downloading: this.downloading, running: !!this.proc, queued: this.queued, error: this.error };
+    return { engine: !!serverBin(), model: m.id, ready: !this.moving && modelFiles(m).every((f) => this.has(f)), downloading: this.downloading, running: !!this.proc, queued: this.queued, error: this.error, dir: this.dir, moving: this.moving };
   }
 
   /** Usable now: the engine is here and the model is downloaded. */
@@ -134,32 +168,22 @@ export class Llm {
 
   private emit(): void { try { this.onStatus?.(this.status()); } catch { /* listeners only */ } }
 
-  /** Download the chosen model (once), checking its size and SHA-256 as it comes. */
+  /** Download the chosen model and its helper (once), checking each one's size and SHA-256 as it comes. */
   async download(): Promise<void> {
     const m = this.pick();
-    if (this.status().ready || this.downloading) return;
+    if (this.status().ready || this.downloading || this.moving) return;
     fs.mkdirSync(this.dir, { recursive: true });
-    const part = `${this.file(m)}.part`;
-    this.downloading = { received: 0, total: m.size };
+    const files = modelFiles(m).filter((f) => !this.has(f));
+    const total = files.reduce((a, f) => a + f.size, 0);
+    let before = 0;
+    this.downloading = { received: 0, total };
     this.error = null;
     this.emit();
     try {
-      const res = await fetch(m.url, { redirect: 'follow' });
-      if (!res.ok || !res.body) throw new Error(`The model could not be downloaded (${res.status}).`);
-      const hash = crypto.createHash('sha256');
-      const out = fs.createWriteStream(part);
-      let got = 0, last = 0;
-      for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
-        hash.update(chunk);
-        got += chunk.length;
-        if (!out.write(chunk)) await new Promise<void>((r) => out.once('drain', () => r()));
-        if (Date.now() - last > 500) { last = Date.now(); this.downloading = { received: got, total: m.size }; this.emit(); }
+      for (const f of files) {
+        await this.fetchChecked(f, (got) => { this.downloading = { received: before + got, total }; this.emit(); });
+        before += f.size;
       }
-      await new Promise<void>((r, j) => out.end((e?: Error | null) => (e ? j(e) : r())));
-      const sum = hash.digest('hex');
-      if (got !== m.size || sum !== m.sha256) { fs.rmSync(part, { force: true }); throw new Error('The downloaded model did not match its checksum; it was removed.'); }
-      fs.renameSync(part, this.file(m));
-      fs.writeFileSync(this.okFile(m), sum);
       this.log('info', 'language model downloaded', { model: m.id });
     } catch (err) {
       this.error = (err as Error).message;
@@ -171,13 +195,113 @@ export class Llm {
     }
   }
 
-  /** Remove a model's file (another may be chosen). */
+  /**
+   * One file, checked against its size and SHA-256. A download cut off part way (a 10 GB model over
+   * an office line) carries on from where it stopped: what came is hashed again, the rest is asked for.
+   */
+  private async fetchChecked(f: LlmFile, progress: (got: number) => void): Promise<void> {
+    const part = `${this.file(f)}.part`;
+    let hash = crypto.createHash('sha256');
+    let got = 0;
+    if (fs.existsSync(part)) {
+      if (fs.statSync(part).size < f.size) { for await (const c of fs.createReadStream(part)) { hash.update(c as Buffer); got += (c as Buffer).length; } } else fs.rmSync(part, { force: true });
+    }
+    const res = await fetch(f.url, { redirect: 'follow', headers: got ? { range: `bytes=${got}-` } : {} });
+    // the server would not carry on: from the start
+    if (got && res.status !== 206) { got = 0; hash = crypto.createHash('sha256'); fs.rmSync(part, { force: true }); }
+    if (!res.ok || !res.body) throw new Error(`The model could not be downloaded (${res.status}).`);
+    await this.write(f, part, res, hash, got, progress);
+  }
+
+  private async write(f: LlmFile, part: string, res: Response, hash: crypto.Hash, got: number, progress: (got: number) => void): Promise<void> {
+    const out = fs.createWriteStream(part, { flags: got ? 'a' : 'w' });
+    let last = 0;
+    try {
+      for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
+        hash.update(chunk);
+        got += chunk.length;
+        if (!out.write(chunk)) await new Promise<void>((r) => out.once('drain', () => r()));
+        if (Date.now() - last > 500) { last = Date.now(); progress(got); }
+      }
+    } finally {
+      await new Promise<void>((r, j) => out.end((e?: Error | null) => (e ? j(e) : r())));
+    }
+    const sum = hash.digest('hex');
+    if (got !== f.size || sum !== f.sha256) { fs.rmSync(part, { force: true }); throw new Error('The downloaded model did not match its checksum; it was removed.'); }
+    fs.renameSync(part, this.file(f));
+    fs.writeFileSync(this.okFile(f), sum);
+  }
+
+  /** Remove a model's files (another may be chosen). A helper another offered model still uses stays. */
   remove(id: string): void {
     const m = this.catalog.find((x) => x.id === id);
     if (!m) return;
     if (this.loadedFile === this.file(m)) this.stop();
-    for (const f of [this.file(m), this.okFile(m), `${this.file(m)}.part`]) fs.rmSync(f, { force: true });
+    const shared = new Set(this.catalog.filter((x) => x !== m).flatMap((x) => modelFiles(x).map((f) => f.file)));
+    for (const f of modelFiles(m).filter((x) => !shared.has(x.file))) for (const p of [this.file(f), this.okFile(f), `${this.file(f)}.part`]) fs.rmSync(p, { force: true });
     this.emit();
+  }
+
+  /**
+   * Keep the models in another folder (the hub PC's C: is small): waits for the job in hand, stops
+   * the engine, and moves this engine's files there (across drives: all copied, then the old ones
+   * removed). Jobs asked for meanwhile wait for it. When a file cannot be moved, nothing is: the
+   * models stay where they were, and it throws.
+   */
+  moveTo(dir: string): Promise<void> {
+    const to = path.resolve(dir);
+    if (path.relative(this.dir, to) === '') return Promise.resolve();
+    if (this.downloading) return Promise.reject(new Error('A model is downloading; move the folder when it is done.'));
+    this.queued++;
+    const run = this.chain.then(async () => {
+      this.stop();
+      fs.mkdirSync(to, { recursive: true });
+      const names = this.catalog.flatMap((m) => modelFiles(m)).flatMap((f) => [f.file, `${f.file}.ok`, `${f.file}.part`]);
+      const files = [...new Set(names)].filter((n) => fs.existsSync(path.join(this.dir, n)));
+      const total = files.reduce((a, n) => a + fs.statSync(path.join(this.dir, n)).size, 0);
+      const free = (() => { try { const st = fs.statfsSync(to); return st.bavail * st.bsize; } catch { return Infinity; } })();
+      const sameDrive = path.parse(to).root.toLowerCase() === path.parse(this.dir).root.toLowerCase();
+      if (!sameDrive && total > free) {
+        this.error = `The models were not moved: that drive has ${(free / 1e9).toFixed(1)} GB free and they need ${(total / 1e9).toFixed(1)} GB.`;
+        this.emit();
+        throw new Error(this.error);
+      }
+      this.moving = { received: 0, total };
+      this.error = null;
+      this.emit();
+      const from = (n: string) => path.join(this.dir, n), dest = (n: string) => path.join(to, n);
+      const renamed: string[] = [];
+      try {
+        if (sameDrive) {
+          for (const n of files) { fs.renameSync(from(n), dest(n)); renamed.push(n); }
+        } else {
+          // another drive: every file is copied first, and the old ones go only once all are there
+          let done = 0;
+          for (const n of files) {
+            let got = 0, last = 0;
+            const src = fs.createReadStream(from(n));
+            src.on('data', (c) => { got += c.length; if (Date.now() - last > 500) { last = Date.now(); this.moving = { received: done + got, total }; this.emit(); } });
+            await pipeline(src, fs.createWriteStream(`${dest(n)}.moving`));
+            done += got;
+          }
+          for (const n of files) fs.renameSync(`${dest(n)}.moving`, dest(n));
+          for (const n of files) fs.rmSync(from(n), { force: true });
+        }
+        this.log('info', 'language models moved', { from: this.dir, to, files: files.length });
+        this.dir = to;
+      } catch (err) {
+        // nothing half moved: the files stay in the old folder
+        for (const n of renamed) { try { fs.renameSync(dest(n), from(n)); } catch { /* left where it is */ } }
+        for (const n of files) fs.rmSync(`${dest(n)}.moving`, { force: true });
+        this.error = `The models could not be moved: ${(err as Error).message}`;
+        throw new Error(this.error);
+      } finally {
+        this.moving = null;
+        this.emit();
+      }
+    });
+    this.chain = run.catch(() => {}).finally(() => { this.queued--; this.emit(); });
+    return run;
   }
 
   private async start(): Promise<void> {
@@ -188,9 +312,10 @@ export class Llm {
     if (this.proc && this.loadedFile === this.file(m)) return;
     this.stop();
     this.port = await freePort();
-    const threads = Math.max(1, Math.min(8, (await import('node:os')).availableParallelism() - 1));
+    const threads = m.threads ?? Math.max(1, Math.min(8, (await import('node:os')).availableParallelism() - 1));
     const args = ['-m', this.file(m), '--host', '127.0.0.1', '--port', String(this.port), '-c', String(m.ctx), '-t', String(threads), '-np', '1', '--no-webui', '-ngl', '0',
-      ...(this.kind === 'embed' ? ['--embedding', '--pooling', 'mean', '-b', '2048', '-ub', '2048'] : ['--jinja'])];
+      ...(this.kind === 'embed' ? ['--embedding', '--pooling', 'mean', '-b', '2048', '-ub', '2048'] : ['--jinja']),
+      ...(m.flags ?? []), ...(m.helper ? ['-md', this.file(m.helper)] : [])];
     const p = spawn(bin, args, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true, cwd: path.dirname(bin) });
     this.proc = p;
     this.loadedFile = this.file(m);
@@ -201,7 +326,7 @@ export class Llm {
       if (code) this.log('warn', 'llama-server stopped', { code, tail: tail.slice(-400) });
       this.emit();
     });
-    // ready when /health says so (loading a 2–3 GB model takes a while on a slow disk)
+    // ready when /health says so (loading a 10 GB model takes a while on a slow disk)
     for (let i = 0; i < 600; i++) {
       if (!this.proc) throw new Error(`The language model engine stopped while starting: ${tail.slice(-200)}`);
       const ok = await fetch(`http://127.0.0.1:${this.port}/health`).then((r) => r.ok, () => false);
@@ -240,12 +365,12 @@ export class Llm {
    * when needed and stops after ten minutes unused.
    */
   json<T>(messages: ChatMessage[], schema: Record<string, unknown>, opts: { maxTokens?: number; timeoutMs?: number } = {}): Promise<T> {
-    this.queued++;
-    this.emit();
-    const run = this.chain.then(async () => {
-      if (this.idle) { clearTimeout(this.idle); this.idle = null; }
-      this.starting ??= this.start().finally(() => { this.starting = null; });
-      await this.starting;
+    return this.answer<T>(messages, schema, opts).then((r) => r.value);
+  }
+
+  /** The same, with the answer's text as the model wrote it (to hand back to it word for word, so its cache still matches). */
+  answer<T>(messages: ChatMessage[], schema: Record<string, unknown>, opts: { maxTokens?: number; timeoutMs?: number } = {}): Promise<{ value: T; text: string }> {
+    return this.job(async () => {
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? 20 * 60_000);
       try {
@@ -257,10 +382,51 @@ export class Llm {
         if (res.status !== 200) throw new Error(`The language model answered ${res.status}: ${res.text.slice(0, 200)}`);
         const body = JSON.parse(res.text) as { choices?: Array<{ message?: { content?: string } }> };
         const text = body.choices?.[0]?.message?.content ?? '';
-        return JSON.parse(text.replace(/^[^{[]*/, '').replace(/[^}\]]*$/, '')) as T;
+        return { value: JSON.parse(text.replace(/^[^{[]*/, '').replace(/[^}\]]*$/, '')) as T, text };
       } finally {
         clearTimeout(timer);
       }
+    });
+  }
+
+  /**
+   * Read `messages` into the engine's cache without answering (one token), so a later question that
+   * starts with them reads only what was added (listening along to a meeting). Waits its turn like
+   * any job; skipped (false) when the model is not ready.
+   */
+  prefill(messages: ChatMessage[], timeoutMs = 10 * 60_000): Promise<boolean> {
+    if (!this.available()) return Promise.resolve(false);
+    return this.job(async () => {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+      try {
+        const res = await postJson(this.port, '/v1/chat/completions', { messages, temperature: 0, max_tokens: 1, chat_template_kwargs: { enable_thinking: false } }, ctrl.signal);
+        if (res.status !== 200) throw new Error(`The language model answered ${res.status}: ${res.text.slice(0, 200)}`);
+        return true;
+      } finally {
+        clearTimeout(timer);
+      }
+    });
+  }
+
+  /** Tokens in a text by the loaded model's own tokenizer (starts the engine). */
+  tokens(text: string): Promise<number> {
+    return this.job(async () => {
+      const res = await postJson(this.port, '/tokenize', { content: text });
+      if (res.status !== 200) throw new Error(`The language model answered ${res.status}: ${res.text.slice(0, 200)}`);
+      return ((JSON.parse(res.text) as { tokens?: unknown[] }).tokens ?? []).length;
+    });
+  }
+
+  /** One job after the others: the engine started, and stopped after ten minutes unused. */
+  private job<T>(work: () => Promise<T>): Promise<T> {
+    this.queued++;
+    this.emit();
+    const run = this.chain.then(async () => {
+      if (this.idle) { clearTimeout(this.idle); this.idle = null; }
+      this.starting ??= this.start().finally(() => { this.starting = null; });
+      await this.starting;
+      return work();
     });
     this.chain = run.catch(() => {}).finally(() => {
       this.queued--;

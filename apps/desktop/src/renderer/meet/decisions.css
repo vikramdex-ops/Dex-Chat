@@ -31,6 +31,7 @@
 .recap-minutes .rm-ai { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 12px; color: var(--text-2); }
 .recap-minutes .rm-ai .tag { color: var(--accent-ink); border-color: var(--accent); }
 .rm-status { margin-left: 6px; font-size: 11px; color: var(--text-3); }
+.rm-status.rm-unsure { color: var(--amber-ink); font-weight: 600; }
 @keyframes dna-in { from { opacity: 0; transform: scale(.96); filter: blur(3px); } to { opacity: 1; transform: none; filter: none; } }
 @media (max-width: 640px) { .dna-row { grid-template-columns: 1fr; } .dna-link-row { grid-template-columns: auto 1fr; } }
 @media (prefers-reduced-motion: reduce) { .dna-draft { animation: none; } }

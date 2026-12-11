@@ -9,8 +9,14 @@ import { confirmAction } from '../confirm.tsx';
 
 const hm = (t: number) => formatTime(t);
 
+/** AI minutes: an item linked to another line than the model cited, or one no line says. */
+function Check({ c }: { c?: 'line' | 'unsure' }) {
+  return c === 'line' ? <span className="rm-status" title="The model cited another line; this is the line that says it">line corrected</span>
+    : c === 'unsure' ? <span className="rm-status rm-unsure" title="No line in the transcript says this where the model cited it: check it against the transcript">please check</span> : null;
+}
+
 function Points({ list }: { list: MinutesPoint[] }) {
-  return <ul>{list.map((p, i) => <li key={i} translate="no">{p.text}{p.status && p.status !== 'approved' ? <span className="rm-status">{p.status === 'rejected' ? 'turned down' : 'not settled'}</span> : null}{p.proposedBy ? <span className="rm-status">{`proposed by ${p.proposedBy}${p.approvedBy ? `, ${p.status === 'rejected' ? 'turned down' : 'approved'} by ${p.approvedBy}` : ''}`}</span> : null}{p.at ? <span className="mono">{hm(p.at)}</span> : null}</li>)}</ul>;
+  return <ul>{list.map((p, i) => <li key={i} translate="no">{p.text}{p.status && p.status !== 'approved' && p.check !== 'unsure' ? <span className="rm-status">{p.status === 'rejected' ? 'turned down' : 'not settled'}</span> : null}{p.proposedBy ? <span className="rm-status">{`proposed by ${p.proposedBy}${p.approvedBy ? `, ${p.status === 'rejected' ? 'turned down' : 'approved'} by ${p.approvedBy}` : ''}`}</span> : null}<Check c={p.check} />{p.at ? <span className="mono">{hm(p.at)}</span> : null}</li>)}</ul>;
 }
 
 export function MinutesView({ m, written, aiState, aiError, onRules, showingRules, onRedo }: { m: Minutes; written: boolean; aiState?: AiMinutesState; aiError?: string | null; onRules?: () => void; showingRules?: boolean; onRedo?: () => void }) {
@@ -19,7 +25,7 @@ export function MinutesView({ m, written, aiState, aiError, onRules, showingRule
       {m.ai ? <span className="tag mono">OFFICE MODEL · {m.ai.model}</span> : aiState === 'queued' || aiState === 'running' ? <span><span className="spinner" style={{ width: 11, height: 11 }} /> The office model is writing the minutes. These are the rule-written ones until then.</span>
         : aiState === 'failed' ? <><span className="tag mono">WRITTEN BY RULES</span><span>{`The office model could not write these${aiError ? `: ${aiError}` : '.'}`}</span></>
         : aiState === 'off' && written ? <><span className="tag mono">WRITTEN BY RULES</span><span>The office language model is off or not downloaded on the hub.</span></> : null}
-      {m.ai && <span>{`${m.ai.checked - m.ai.dropped} points checked against the transcript${m.ai.dropped ? ` · ${m.ai.dropped} left out for want of support` : ''}`}</span>}
+      {m.ai && <span>{`${m.ai.checked - m.ai.dropped} points checked against the transcript${m.ai.dropped ? ` · ${m.ai.dropped} left out for want of support` : ''}${m.ai.unsure ? ` · ${m.ai.unsure} to check by hand` : ''}`}</span>}
       {onRules && <button className="link sm" onClick={onRules}>{showingRules ? 'Show the office model\'s minutes' : 'Show the rule-written minutes'}</button>}
       {onRedo && aiState !== 'queued' && aiState !== 'running' && <button className="link sm" onClick={onRedo}>Write them again</button>}
     </div>
@@ -47,7 +53,7 @@ export function MinutesView({ m, written, aiState, aiError, onRules, showingRule
       {heard.length > 0 && (
         <>
           <h4>Action points heard</h4>
-          <ul>{heard.map((a, i) => <li key={i} translate="no">{a.task}{a.owner ? ` · ${a.owner}` : ''}{a.due ? ` · due ${a.due}` : ''}{a.at ? <span className="mono">{hm(a.at)}</span> : null}</li>)}</ul>
+          <ul>{heard.map((a, i) => <li key={i} translate="no">{a.task}{a.owner ? ` · ${a.owner}` : ''}{a.due ? ` · due ${a.due}` : ''}<Check c={a.check} />{a.at ? <span className="mono">{hm(a.at)}</span> : null}</li>)}</ul>
         </>
       )}
       {m.questions.length > 0 && <><h4>Open questions</h4><Points list={m.questions} /></>}
