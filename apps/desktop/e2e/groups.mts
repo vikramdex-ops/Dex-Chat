@@ -175,6 +175,36 @@ try {
   await layout('group-details', '.group-details');
   await p.screenshot({ path: path.join(OUT, 'groups-details.png') });
 
+  // ------------------------------------------------------------ the two shortcuts straight to the invite form
+  // Both open Group details and the invite form in one go: the form must be on top, not hidden under Group details.
+  const topDialog = () => p.locator('[role="dialog"]').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label') ?? ''));
+  const inviteOnTop = async (how: string) => {
+    await p.locator('#guest-name').waitFor({ state: 'visible', timeout: 8000 });
+    const order = await topDialog();
+    assert.match(order[order.length - 1], /^Invite a guest/, `${how}: the invite form is the topmost dialog (dialogs: ${order.join(' | ')})`);
+    assert.ok(order.some((l) => /details/i.test(l)), `${how}: Group details is open under it`);
+    const hit = await p.locator('#guest-name').evaluate((el) => { const r = el.getBoundingClientRect(); const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return at === el || el.contains(at); });
+    assert.ok(hit, `${how}: the name field is not covered by another dialog`);
+    await p.keyboard.press('Escape');
+    await until(`${how}: Escape closes the invite form first`, async () => (await p.locator('#guest-name').count()) === 0);
+    assert.ok(await dialog.isVisible(), `${how}: Group details stays open after Escape`);
+    step(`${how}: invite form on top (dialogs: ${order.join(' | ')}); Escape closed it and Group details stayed`);
+  };
+  await p.keyboard.press('Escape');
+  await until('Group details closes', async () => (await dialog.count()) === 0);
+  // from the People panel
+  await p.locator('.pane-tab[title="People"]').click();
+  const peoplePanel = p.locator('.side-panel[aria-label="People"]');
+  await peoplePanel.getByRole('button', { name: 'Invite a guest', exact: true }).click({ timeout: 8000 });
+  await inviteOnTop('People panel "Invite a guest"');
+  await p.keyboard.press('Escape');
+  await until('Group details closes', async () => (await dialog.count()) === 0);
+  await peoplePanel.getByRole('button', { name: 'Close', exact: true }).click();
+  // from the group's "..." menu; Group details stays open for the rest of the walk
+  await p.locator('.pane-head .head-more').click();
+  await p.getByRole('menuitem', { name: 'Invite a guest…' }).click();
+  await inviteOnTop('"..." menu "Invite a guest…"');
+
   // ------------------------------------------------------------ the client, in a browser
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   const g = await ctx.newPage();
