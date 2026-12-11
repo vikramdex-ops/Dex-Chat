@@ -90,6 +90,7 @@ import { WebPush, makeVapidKeys } from './webpush.ts';
 import { Nib, NibError } from './nib.ts';
 import { ToolLeaveReads } from './toolleave.ts';
 import { Waiting } from './waiting.ts';
+import { Groups } from './groups.ts';
 import { Holidays, HolidaysError } from './holidays.ts';
 import { NoticeBoard, NoticeError } from './notices.ts';
 import { Seating, SeatingError } from './seating.ts';
@@ -263,6 +264,8 @@ export class Hub {
   /** Office tools reading who is on leave, when an administrator allows it (toolleave.ts). */
   readonly toolLeave: ToolLeaveReads;
   readonly waiting: Waiting;
+  /** Links bars, templates, join requests, the Control room's group list, quiet-group suggestions, keywords (groups.ts). */
+  readonly groups: Groups;
   /** Meeting threads, action points and recaps (meet-threads.ts). */
   readonly meetThreads: MeetThreads;
   readonly transcripts: MeetTranscripts;
@@ -346,6 +349,8 @@ export class Hub {
     this.pairing = new Pairing(this.store);
     this.system = new SystemBot(this.store, this.messaging);
     this.missed = new MissedNotices(this.store.db, () => this.store.activeUsers(), (id) => this.files.forMessage(id).map((f) => f.name));
+    this.groups = new Groups({ db: this.store.db, messaging: this.messaging, users: () => this.store.activeUsers(), deliver: (userIds, name, data) => this.deliver(userIds, name, data), policy: () => this.policies.get() });
+    this.missed.keywordsOf = (userId) => this.groups.keywordsOf(userId);
     this.webPush = new WebPush({
       db: this.store.db, missed: this.missed,
       keys: () => JSON.parse(this.store.meta('vapid_keys', () => JSON.stringify(makeVapidKeys()))),
@@ -1076,6 +1081,7 @@ export class Hub {
       try { this.hubUpdate?.tick(); } catch (err) { this.log('error', 'hub update timer failed', { error: (err as Error).message }); }
       try { this.nib.oneSyncDue(); this.nib.tick(); } catch (err) { this.log('error', 'nib timer failed', { error: (err as Error).message }); }
       try { this.waiting.tick(); } catch (err) { this.log('error', 'waiting timer failed', { error: (err as Error).message }); }
+      try { this.groups.quietTick(); } catch (err) { this.log('error', 'quiet group timer failed', { error: (err as Error).message }); }
       try { this.meetThreads.tick(); } catch (err) { this.log('error', 'meeting thread timer failed', { error: (err as Error).message }); }
       try { this.notices.tick(); } catch (err) { this.log('error', 'notice board timer failed', { error: (err as Error).message }); }
       try { this.seating.tick(); } catch (err) { this.log('error', 'seating timer failed', { error: (err as Error).message }); }
@@ -2662,6 +2668,16 @@ export class Hub {
           const me = this.store.userById(conn.userId!)!;
           try {
             const result = this.desk.handle(op, me, d);
+            if (result !== undefined) return result;
+          } catch (err) {
+            if (err instanceof MsgError) throw new OpError(err.message);
+            throw err;
+          }
+        }
+        if (typeof op === 'string' && /^(group\.|admin\.groups\.|notify\.keywords\.)/.test(op)) {
+          const me = this.store.userById(conn.userId!)!;
+          try {
+            const result = this.groups.handle(op, me, d);
             if (result !== undefined) return result;
           } catch (err) {
             if (err instanceof MsgError) throw new OpError(err.message);
