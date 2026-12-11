@@ -229,8 +229,11 @@ class WebApp {
     s.on('state', (st: ClientState) => {
       if (st.kind === 'ready' || st.kind === 'pending') { this.config.hub = { ...st.target, host: '', port: 0 }; void this.save(); }
       if (st.kind === 'ready' || st.kind === 'rejected') s.setPair('');
-      // the hub has answered this device: what vouched for it is used (or refused), and is not sent again from a saved office
-      if ((st.kind === 'ready' || st.kind === 'pending' || st.kind === 'rejected') && this.config.joinWith) { this.config.joinWith = null; void this.save(); }
+      // the hub has answered this device: what vouched for it is used (or refused), and is not sent again, on a
+      // reconnect from this page or from a saved office; a hub with the wrong certificate gets nothing more either
+      const answered = st.kind === 'ready' || st.kind === 'pending' || st.kind === 'rejected' || st.kind === 'identity-mismatch';
+      if (answered) s.setInvite('');
+      if (answered && this.config.joinWith) { this.config.joinWith = null; void this.save(); }
       if (st.kind === 'ready') {
         void this.e2e.ready(st.session.me.id, st.session.users.filter((u) => u.role === 'bot').map((u) => u.id)).catch(() => {});
         void this.refreshPush().catch(() => {});
