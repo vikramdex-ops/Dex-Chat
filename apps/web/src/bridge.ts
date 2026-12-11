@@ -60,6 +60,13 @@ interface WebConfig {
   lastRunVersion?: string;
   otherHubs?: HubTarget[];
   push?: boolean;
+  /**
+   * The pairing token or guest invite of a join the hub has not answered yet. Kept with the office so a
+   * page opened again before the first try got through (a dropped connection, a reload on "Connecting…")
+   * still brings it: without it the hub sees a new device with nothing to vouch for it and queues it for
+   * an administrator, as a staff device.
+   */
+  joinWith?: { invite?: string; pair?: string } | null;
 }
 
 const DEFAULTS: WebConfig = {
@@ -127,7 +134,11 @@ class WebApp {
     void persist();
 
     this.session = this.newSession();
-    if (this.config.hub) this.session.connect(this.config.hub);
+    if (this.config.hub) {
+      this.session.setPair(this.config.joinWith?.pair ?? '');
+      this.session.setInvite(this.config.joinWith?.invite ?? '');
+      this.session.connect(this.config.hub);
+    }
     void this.registerWorker();
     document.addEventListener('visibilitychange', () => this.onVisibility());
     // a link to the app opened while it runs (a notification's, or a new pairing code)
@@ -218,6 +229,11 @@ class WebApp {
     s.on('state', (st: ClientState) => {
       if (st.kind === 'ready' || st.kind === 'pending') { this.config.hub = { ...st.target, host: '', port: 0 }; void this.save(); }
       if (st.kind === 'ready' || st.kind === 'rejected') s.setPair('');
+      // the hub has answered this device: what vouched for it is used (or refused), and is not sent again, on a
+      // reconnect from this page or from a saved office; a hub with the wrong certificate gets nothing more either
+      const answered = st.kind === 'ready' || st.kind === 'pending' || st.kind === 'rejected' || st.kind === 'identity-mismatch';
+      if (answered) s.setInvite('');
+      if (answered && this.config.joinWith) { this.config.joinWith = null; void this.save(); }
       if (st.kind === 'ready') {
         void this.e2e.ready(st.session.me.id, st.session.users.filter((u) => u.role === 'bot').map((u) => u.id)).catch(() => {});
         void this.refreshPush().catch(() => {});
@@ -434,10 +450,12 @@ class WebApp {
         const code = req.pairCode ?? req.setupCode;
         if (!code) throw new Error('Join with a code: from your PC (Preferences → Your devices → Add my phone), or, for a guest, the code from your invite.');
         const { target, pairToken, invite } = webTarget(code);
+        const guestInvite = req.invite?.trim().toUpperCase() || invite || '';
         this.session.setPair(pairToken ?? '');
         // a guest invite, typed or carried in the setup code, approves this browser at once as a guest
-        this.session.setInvite(req.invite?.trim().toUpperCase() || invite || '');
+        this.session.setInvite(guestInvite);
         this.config.hub = target;
+        this.config.joinWith = pairToken || guestInvite ? { ...(pairToken ? { pair: pairToken } : {}), ...(guestInvite ? { invite: guestInvite } : {}) } : null;
         this.pending = null;
         await this.save();
         this.session.setAccount(this.account);
@@ -447,6 +465,7 @@ class WebApp {
         this.stashOffice();
         this.session.disconnect();
         this.config.hub = null;
+        this.config.joinWith = null;
         await this.save();
         this.push();
       },
@@ -456,8 +475,11 @@ class WebApp {
         this.stashOffice();
         this.config.otherHubs = (this.config.otherHubs ?? []).filter((h) => h.hubId !== hubId);
         this.config.hub = next;
+        this.config.joinWith = null;
         await this.save();
         this.e2e.reset();
+        this.session.setPair('');
+        this.session.setInvite('');
         this.session.connect(next);
       },
       removeOffice: async (hubId: string) => {
@@ -469,6 +491,7 @@ class WebApp {
         if (this.config.push) await this.bridgeWeb.disablePush().catch(() => {});
         this.session.disconnect();
         this.config.hub = null;
+        this.config.joinWith = null;
         await this.save();
         this.push();
       },
