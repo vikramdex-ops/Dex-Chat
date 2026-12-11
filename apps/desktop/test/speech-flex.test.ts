@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { flexDetect, flexFeatures, flexLoop, flexPieces, flexPrompt, flexText } from '../src/main/speech-flex.ts';
-import { SPEECH_MODELS, DEFAULT_SPEECH_MODEL, hubModelPath } from '../src/shared/speech-models.ts';
+import { flexDetect, flexFeatures, flexLoop, flexPieces, flexPrompt, flexText, nanoPrompt } from '../src/main/speech-flex.ts';
+import { SPEECH_MODELS, DEFAULT_SPEECH_MODEL, HUB_SPEECH_MODEL, hubModelPath, speechModel } from '../src/shared/speech-models.ts';
 
 const tone = (seconds: number, hz = 440, amp = 0.3) => Float32Array.from({ length: Math.round(seconds * 16000) }, (_, i) => amp * Math.sin((2 * Math.PI * hz * i) / 16000));
 
@@ -80,4 +80,34 @@ test('Detect takes the likeliest of English, Hindi and Tamil, never a language o
   logits[185] = 8;
   assert.equal(flexDetect(vocab, logits), 'ta');
   assert.equal(flexDetect(vocab, logits, ['en']), 'en');
+});
+
+test('Nano: the audio is padded with quiet and only whole frames are kept', () => {
+  const zero = flexFeatures(tone(2), true), mirror = flexFeatures(tone(2));
+  assert.equal(zero.frames, 200);
+  assert.equal(mirror.frames, 201);
+  assert.ok(zero.mel.every(Number.isFinite));
+});
+
+test("Nano's prompt: punctuation, verbatim, and the language, or unknown for one it does not know", () => {
+  const vocab = Array.from({ length: 14000 }, (_, i) => `t${i}`);
+  Object.assign(vocab, { 13764: '▁', 7: '<|startofcontext|>', 4: '<|startoftranscript|>', 5: '<|pnc|>', 221: '<|verbatim|>', 222: '<|clean|>', 62: '<|en|>', 21: '<|unklang|>' });
+  assert.deepEqual(nanoPrompt(vocab, 'en'), [13764, 7, 4, 5, 221, 62]);
+  assert.deepEqual(nanoPrompt(vocab, ''), [13764, 7, 4, 5, 221, 21]);
+  assert.deepEqual(nanoPrompt(vocab, 'hi'), [13764, 7, 4, 5, 221, 21]);
+  assert.deepEqual(nanoPrompt(vocab, 'en', true), [13764, 7, 4, 5, 222, 62]);
+});
+
+test('text: byte pieces come back as letters, and the model\'s own marks are left out', () => {
+  const vocab = ['▁pump', '<0xE0>', '<0xA4>', '<0xAA>', '<|en|>', '<unk>', '▁skid'];
+  assert.equal(flexText(vocab, [0, 4, 6, 5]), 'pump skid');
+  assert.equal(flexText(vocab, [0, 1, 2, 3, 6]), 'pumpप skid');
+});
+
+test('Nano is the model PCs take from the hub by itself; the one that ships with the app stays the fallback', () => {
+  const nano = speechModel(HUB_SPEECH_MODEL);
+  assert.equal(nano.id, 'cohere-nano');
+  assert.ok(nano.fromHub && nano.engine === 'nano' && nano.credit && nano.recommended);
+  assert.equal(SPEECH_MODELS.filter((m) => m.recommended).length, 1);
+  assert.equal(DEFAULT_SPEECH_MODEL, 'moonshine-base');
 });

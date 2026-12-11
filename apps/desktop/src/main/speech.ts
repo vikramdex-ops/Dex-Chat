@@ -10,7 +10,7 @@ import os from 'node:os';
 import { app, BrowserWindow, ipcMain, utilityProcess } from 'electron';
 import type { UtilityProcess } from 'electron';
 import { httpGet, downloadVerified, HttpError } from '@dex/core/updates';
-import { DEFAULT_SPEECH_MODEL, SPEECH_MODELS, hubModelPath, speechModel } from '../shared/speech-models.ts';
+import { DEFAULT_SPEECH_MODEL, HUB_SPEECH_MODEL, SPEECH_MODELS, hubModelPath, speechModel } from '../shared/speech-models.ts';
 import type { SpeechModel, SpeechState } from '../shared/speech-models.ts';
 import { FLEX_FILES } from './speech-flex.ts';
 import { appLog } from './applog.ts';
@@ -33,6 +33,8 @@ function nodePath(): string {
 
 /** Where a model's files are kept on this PC. */
 const modelDir = (m: SpeechModel) => path.join(cacheDir(), ...m.repo.split('/'));
+/** The smallest PC that takes the hub's model by itself (Nano at 8 bits: about 1 GB of memory while it writes). */
+const BACKGROUND_MIN_MEMORY = 5.5e9, BACKGROUND_MIN_THREADS = 4;
 
 function load(): Saved {
   try {
@@ -156,19 +158,32 @@ export class Speech {
 
   /**
    * The app, on its own, once the office's hub is reached on the office network: take the hub's
-   * speech model (Indic Transcribe Flex) quietly, and use it from then on unless the person chose
-   * a model themself. A hub that does not hold it, a PC too small for it (under 8 GB of memory or
-   * 4 processor threads) or a failed download changes nothing; the next connection tries again.
+   * speech model (HUB_SPEECH_MODEL, Cohere Transcribe 2 Nano) quietly, and use it from then on
+   * unless the person chose a model themself. A model the app took the same way before and nobody
+   * chose (Indic Transcribe Flex, 1.2 GB) is removed once the new one is in use. A hub that does
+   * not hold it, a PC too small for it or a failed download changes nothing; the next connection
+   * tries again.
    */
   async background(): Promise<void> {
-    const m = SPEECH_MODELS.find((x) => x.fromHub);
-    // somebody who chose their model (or removed this one) is left alone
-    if (!m || this.saved.picked || this.hubJob || this.downloading || !this.hub() || this.saved.installed.includes(m.id)) return;
-    if (os.totalmem() < 7.5e9 || os.availableParallelism() < 4) return;
+    const m = speechModel(HUB_SPEECH_MODEL);
+    // somebody who chose their model (or removed one) is left alone
+    if (this.saved.picked || this.hubJob || this.downloading || !this.hub()) return;
+    if (this.saved.model === m.id && this.saved.installed.includes(m.id)) return;
+    if (os.totalmem() < BACKGROUND_MIN_MEMORY || os.availableParallelism() < BACKGROUND_MIN_THREADS) return;
     try {
-      await this.fromHub(m);
-      if (!this.saved.installed.includes(m.id)) this.saved.installed.push(m.id);
-      if (!this.saved.picked) this.saved.model = m.id;   // they may have chosen while it came
+      if (!this.saved.installed.includes(m.id)) {
+        await this.fromHub(m);
+        if (!this.saved.installed.includes(m.id)) this.saved.installed.push(m.id);
+      }
+      if (!this.saved.picked) {   // they may have chosen while it came
+        this.saved.model = m.id;
+        for (const old of SPEECH_MODELS) {
+          if (!old.fromHub || old.id === m.id || !this.saved.installed.includes(old.id)) continue;
+          if (this.loaded === old.id) { await this.ask({ type: 'unload' }).catch(() => {}); this.loaded = ''; }
+          try { fs.rmSync(modelDir(old), { recursive: true, force: true }); this.saved.installed = this.saved.installed.filter((x) => x !== old.id); }
+          catch (err) { appLog.info('main', 'an earlier speech model was not removed', { model: old.id, error: (err as Error).message }); }
+        }
+      }
       this.save();
       appLog.info('main', 'speech model taken from the hub in the background', { model: m.id, inUse: this.saved.model === m.id });
       this.emit();

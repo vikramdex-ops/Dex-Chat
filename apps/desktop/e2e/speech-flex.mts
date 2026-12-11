@@ -1,5 +1,5 @@
-// Indic Transcribe Flex with the real model, the whole way: the hub holds the files; the app, with
-// nobody pressing anything, takes them from the hub (checked against the hub's list) and starts
+// Indic Transcribe Flex with the real model, the whole way: the hub holds the files; chosen in the
+// chooser, the app takes them from the hub (checked against the hub's list) and starts
 // using the model; the speech process loads it on the ONNX runtime and writes real speech down,
 // choosing the language itself. Not part of `npm run e2e`: it needs the 1.2 GB model.
 //
@@ -30,20 +30,19 @@ const held = path.join(dir, 'speech-models', 'indic-flex');
 fs.mkdirSync(held, { recursive: true });
 for (const f of fs.readdirSync(MODEL)) { try { fs.linkSync(path.join(MODEL, f), path.join(held, f)); } catch { fs.copyFileSync(path.join(MODEL, f), path.join(held, f)); } }
 
-const { app, page } = await launch('priya', 'Priya Raman', { env: { DEX_SPEECH_FETCH_MS: '1500' } });
+const { app, page } = await launch('priya', 'Priya Raman');
 try {
   const before = await page.evaluate(() => (window as any).dex.speech.state());
   assert.ok(!before.installed.includes('indic-flex'), 'not on this PC yet');
   assert.equal(before.model, 'moonshine-base');
   assert.equal(before.language, '', 'the language is on Detect');
-  // nobody presses anything: the app takes the model from the hub and starts using it
+  // chosen in the chooser: the files come from the hub, checked, and the model is loaded
   const t0 = Date.now();
-  let now = before;
-  while (now.model !== 'indic-flex' && Date.now() - t0 < 180_000) { await sleep(1000); now = await page.evaluate(() => (window as any).dex.speech.state()); }
-  console.log(`taken from the hub in the background in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
-  assert.equal(now.model, 'indic-flex', 'in use without being chosen');
-  assert.ok(now.installed.includes('indic-flex'));
-  assert.equal(now.downloading, null, 'a background download shows no progress bar');
+  const now = await page.evaluate(() => (window as any).dex.speech.choose('indic-flex'));
+  console.log(`taken from the hub and loaded in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+  assert.equal(now.model, 'indic-flex');
+  assert.ok(now.installed.includes('indic-flex') && now.ready);
+  assert.equal(now.downloading, null);
 
   const pcm = samples(WAV);
   const t1 = Date.now();
