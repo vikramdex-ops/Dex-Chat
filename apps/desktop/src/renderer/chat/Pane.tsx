@@ -19,6 +19,7 @@ import {
 } from './store.ts';
 import type { AnyMessage, PendingMessage } from './store.ts';
 import { ConvTile, HushItems, convTitle } from './Switchboard.tsx';
+import { mayMentionAll } from './groupRules.ts';
 import { jobCode, kindLabel, meetingSort, spaceKind } from './spaceKind.ts';
 import { callState, hold, holdable, hubHas, joinRoom, setMinimized, startCall, startShare, useCall } from '../rooms/engine.ts';
 import { ScreenPicker } from '../rooms/RoomUi.tsx';
@@ -1387,7 +1388,8 @@ function EditBox({ m, ctx, onDone }: { m: AnyMessage; ctx: Ctx; onDone: () => vo
   useAutoGrow(ref, text);
   useEffect(() => { const el = ref.current; if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } }, []);
   const save = async () => {
-    const body = toWire(text, ctx.users, ctx.conv, refs);
+    // an @everyone the message already had stays (the hub lets an edit keep it)
+    const body = toWire(text, ctx.users, ctx.conv, refs, ctx.meId, m.body.includes('<@all>'));
     if (!body.trim()) return;
     if (body === m.body) { onDone(); return; }
     try { await window.dex.request('msg.edit', { messageId: m.id, body }); onDone(); } catch (e) { toast((e as Error).message, true); }
@@ -1424,7 +1426,7 @@ function toEditable(body: string, users: Map<string, PublicUser>): string {
     .replace(SPACE_REF_RE, (x, id: string) => { const n = spaceName(id); return n ? `#${n}` : x; });
 }
 
-function toWire(text: string, users: Map<string, PublicUser>, conv: Conversation, spaces: Array<{ id: string; name: string }> = []): string {
+function toWire(text: string, users: Map<string, PublicUser>, conv: Conversation, spaces: Array<{ id: string; name: string }> = [], meId = '', keepAll = false): string {
   let out = text;
   // Spaces chosen from the # list (longest names first, so "Site team (Jamnagar)" wins over "Site team")
   for (const sp of [...spaces].sort((a, b) => b.name.length - a.name.length)) out = out.split(`#${sp.name}`).join(`<#${sp.id}>`);
@@ -1433,7 +1435,8 @@ function toWire(text: string, users: Map<string, PublicUser>, conv: Conversation
   for (const u of members.sort((a, b) => b.displayName.length - a.displayName.length)) {
     out = out.split(`@${u.displayName}`).join(`<@${u.id}>`);
   }
-  if (conv.kind === 'space') out = out.replace(/@everyone\b/g, '<@all>');
+  // a group that keeps @everyone to its owner and admins: from anyone else it stays plain words, nobody is pinged
+  if (conv.kind === 'space' && (keepAll || mayMentionAll(conv, users.get(meId)))) out = out.replace(/@everyone\b/g, '<@all>');
   // this PC's mapped drive letters become the share's UNC path, the same for every reader
   return toShareable(out).trim();
 }
@@ -1597,7 +1600,7 @@ function Dock({ convId, parentId, ctx, live, placeholder, direct = false }: { co
     const list: Array<{ id: string; label: string; user?: PublicUser }> = people
       .filter((u) => u.displayName.toLowerCase().includes(q) || u.account.toLowerCase().includes(q))
       .slice(0, 6).map((u) => ({ id: u.id, label: u.displayName, user: u }));
-    if (ctx.conv.kind === 'space' && 'everyone'.startsWith(q)) list.push({ id: 'all', label: 'everyone' });
+    if (mayMentionAll(ctx.conv, ctx.users.get(ctx.meId)) && 'everyone'.startsWith(q)) list.push({ id: 'all', label: 'everyone' });
     return list;
   }, [mention, ctx]);
 
@@ -1624,7 +1627,7 @@ function Dock({ convId, parentId, ctx, live, placeholder, direct = false }: { co
     caretTo.current = hash!.start + ins.length + 1;
   };
   /** The draft as sent: @names and chosen #Spaces become references. */
-  const wire = () => toWire(text, ctx.users, ctx.conv, picked.current);
+  const wire = () => toWire(text, ctx.users, ctx.conv, picked.current, ctx.meId);
 
   const pick = (c: { label: string }) => {
     const el = ref.current!;

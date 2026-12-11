@@ -214,6 +214,13 @@ export function GroupDetailsDialog({ c, users, meId, isAdmin, online, invite = f
                 <span className="faint" style={{ fontSize: 12 }}>Admins also rename the group, remove people and remove messages. Guests are invited by the owner and admins, and never become admins.</span>
               </>
             )}
+            {c.mentionPolicy !== undefined && (
+              <>
+                <Segmented<'everyone' | 'moderators'> label="Who can @everyone" value={c.mentionPolicy} onChange={(v) => void act(window.dex.request('conv.settings', { convId: c.id, mentionPolicy: v }), v === 'moderators' ? 'Only the owner and admins can @everyone now' : 'Anyone here can @everyone')}
+                  options={[{ value: 'everyone', label: 'Anyone @everyone' }, { value: 'moderators', label: 'Owner and admins @everyone' }]} />
+                <span className="faint" style={{ fontSize: 12 }}>@everyone alerts every person here, also those who chose “Mentions and replies only”. New project groups start with the owner and admins.</span>
+              </>
+            )}
           </section>
         )}
 
