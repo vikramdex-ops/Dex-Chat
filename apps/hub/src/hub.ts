@@ -54,7 +54,7 @@ import { KnockError, MeetLobby } from './meet-lobby.ts';
 import { MeetReports, ReportError } from './meet-reports.ts';
 import { MeetThreads, ThreadError } from './meet-threads.ts';
 import { MeetTranscripts, linesForAi } from './meet-transcript.ts';
-import { DEFAULT_LLM, EMBED_MODELS, LLM_MODELS, Llm, modelBytes } from './llm.ts';
+import { DEFAULT_LLM, EMBED_MODELS, LLM_MODELS, Llm, llmModel, modelBytes } from './llm.ts';
 import { MeetAi } from './meet-ai.ts';
 import { FollowUpError, FollowUps } from './meet-followup.ts';
 import { OfficeGraph } from './office-graph.ts';
@@ -780,6 +780,7 @@ export class Hub {
       },
       tell: (occ, state, error) => this.deliver(this.messaging.members(occ.convId), 'meet.minutesState', () => ({ occurrenceId: occ.id, title: occ.title, state, error })),
       log: (level, msg, extra) => this.log(level, msg, extra),
+      context: () => llmModel(this.policies.get().aiModel).ctx,
     });
     this.followUps = new FollowUps({
       db: this.store.db,
@@ -811,7 +812,12 @@ export class Hub {
     });
     this.meetThreads.onEnded = (occId) => this.meetAi.queue(occId);
     this.meetAi.onChange = () => this.llm.onStatus?.(this.llm.status());
-    this.transcripts.onSaved = (roomId, line) => this.rooms.caption(roomId, line);
+    this.transcripts.onSaved = (roomId, line) => {
+      this.rooms.caption(roomId, line);
+      // the office model listens along, so the minutes are quick when the meeting ends
+      const occId = this.meetThreads.occurrenceOf(roomId);
+      if (occId) this.meetAi.heard(occId);
+    };
     this.transcripts.onLinesDeleted = (occId, ids) => { this.dna.forgetLines(occId, ids); if (this.meetThreads.occurrence(occId)?.state === 'ended') this.meetAi.queue(occId, true); };
     this.meetings.occurrenceOf = (roomId) => this.meetThreads.occurrenceOf(roomId);
     this.nib.onMeetingItem = (itemId, status, by) => this.meetThreads.nibChanged(itemId, status, by);

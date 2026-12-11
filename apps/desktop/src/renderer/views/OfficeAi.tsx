@@ -71,7 +71,7 @@ export function OfficeAi({ p, save }: { p: OfficePolicy; save: (patch: Partial<O
           </div>
           <ol className="oai-steps" aria-label="What makes it ready">
             {step(s.engine, null, 'The engine beside the hub', s.engine ? 'llama.cpp (llama-server), installed with the hub' : 'Not found beside the hub: reinstall the hub with this version')}
-            {step(s.ready, dl, `${s.models.find((m) => m.id === chosen)?.name ?? 'The model'}`, s.ready ? (s.running ? `Ready · running${s.queued ? ` · ${s.queued} waiting` : ''}` : 'Ready · starts when a meeting ends, stops after 10 minutes unused') : dl ? `Downloading ${gb(dl.total)} from Hugging Face, checked against its SHA-256` : 'Not downloaded yet')}
+            {step(s.ready, dl, `${s.models.find((m) => m.id === chosen)?.name ?? 'The model'}`, s.ready ? (s.running ? `Ready · running${s.queued ? ` · ${s.queued} waiting` : ''}` : 'Ready · reads along while a meeting is written down, writes the minutes when it ends, stops after 10 minutes unused') : dl ? `Downloading ${gb(dl.total)} from Hugging Face, checked against its SHA-256` : 'Not downloaded yet')}
             {step(!!s.embed?.ready, edl, 'Search by meaning', s.embed?.ready ? 'nomic-embed-text v1.5 · Office memory finds subjects said in other words' : edl ? 'Downloading 146 MB' : 'nomic-embed-text v1.5, 146 MB, Apache-2.0 · downloads with the model')}
             {s.ready && step(s.last?.state === 'done', null, 'In use',
               !s.last ? 'No meeting has been written by it yet. It writes when a meeting that was written down ends.'

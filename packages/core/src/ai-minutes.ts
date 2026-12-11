@@ -229,6 +229,12 @@ export function checkAiDraft(drafts: AiDraft[], ctx: CheckContext, meta: { model
   };
 }
 
+/**
+ * The check pass after a whole-meeting answer: the model reads its own minutes against the whole
+ * transcript once more, for what was changed, reversed or qualified later in the meeting.
+ */
+export const AI_VERIFY_PROMPT = 'Check your minutes against the whole transcript above, item by item. For every decision and action point: was it later changed, reversed, cancelled or qualified in the meeting? If so, correct it: a cancelled or replaced decision is not shown as approved. Was anything important said later left out, such as a date that cannot be met or a problem still open? Add it. Keep only what the transcript supports, and cite lines as before; when something is unclear, put it under open questions instead of guessing. Give the complete corrected minutes in the same format.';
+
 /** For a long meeting written in parts: one opening line and summary from the parts' own. */
 export const AI_MERGE_SCHEMA = {
   type: 'object',

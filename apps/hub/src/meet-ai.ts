@@ -1,12 +1,15 @@
-// AI minutes on the hub: when a meeting written down ends, the office's language model (llm.ts)
-// writes its minutes from the numbered transcript and meeting chat, part by part for a long one,
-// and every point is checked against the lines it cites (core/ai-minutes.ts) before it is kept.
-// The decisions in them become Decision DNA drafts. Without the model (off, not downloaded, or it
-// failed) the rule-written minutes stand and their decisions become the drafts instead.
+// AI minutes on the hub: the office's language model (llm.ts) writes a meeting's minutes from its
+// numbered transcript and meeting chat, and every point is checked against the lines it cites
+// (core/ai-minutes.ts) before it is kept. It listens along: while the meeting runs, the transcript
+// so far is read into the model's cache every few minutes, so when it ends only the last lines are
+// left to read. Then one answer for the whole meeting, and a check pass over it ("was anything
+// changed, reversed or qualified later?"). A meeting too long for the model's context is written
+// part by part instead. The decisions become Decision DNA drafts. Without the model (off, not
+// downloaded, or it failed) the rule-written minutes stand and their decisions become the drafts.
 import type { DatabaseSync } from 'node:sqlite';
-import { AI_MERGE_SCHEMA, AI_MINUTES_SCHEMA, AI_MINUTES_SYSTEM, aiMergePrompt, aiMinutesPrompt, checkAiDraft, chunkLines, labelDecisionPeople } from '@dex/core';
+import { AI_MERGE_SCHEMA, AI_MINUTES_SCHEMA, AI_MINUTES_SYSTEM, AI_VERIFY_PROMPT, aiMergePrompt, aiMinutesPrompt, checkAiDraft, chunkLines, estimateTokens, labelDecisionPeople } from '@dex/core';
 import type { AiDraft, AiLine, MeetOccurrence, Minutes, NibPerson, PublicUser } from '@dex/core';
-import type { Llm } from './llm.ts';
+import type { ChatMessage, Llm } from './llm.ts';
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meet_ai_minutes (
@@ -34,13 +37,27 @@ export interface MeetAiDeps {
   tell?(occ: MeetOccurrence, state: 'running' | 'done' | 'failed', error: string | null): void;
   log(level: 'info' | 'warn', msg: string, extra?: Record<string, unknown>): void;
   now?(): number;
+  /** The chosen model's context, in tokens (whole meetings up to it are written in one answer). */
+  context(): number;
 }
+
+/** The answer's length: a whole meeting's minutes, and the check pass's corrected copy. */
+const ANSWER_TOKENS = 4000;
+/** Listening along: lines heard more than this long ago are settled (late lines from a slow PC sort in before them). */
+const SETTLE_MS = 30_000;
+/** Read the transcript in after this many new lines, or after this long with any. */
+const FEED_LINES = 40;
+const FEED_MS = 3 * 60_000;
+/** The system prompt, the check question and the chat template's own tokens. */
+const OVERHEAD_TOKENS = 900;
 
 const localDate = (t: number) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 
 export class MeetAi {
   private readonly d: MeetAiDeps;
   private running: Promise<void> = Promise.resolve();
+  /** The one meeting being listened to (the engine has one cache): how many lines were read in, and when. */
+  private listening: { occId: string; fed: number; at: number; timer: ReturnType<typeof setTimeout> | null } | null = null;
 
   constructor(d: MeetAiDeps) {
     this.d = d;
@@ -74,8 +91,67 @@ export class MeetAi {
     try { return JSON.parse(r.json) as Minutes; } catch { return null; }
   }
 
+  /** Transcript lines a whole-meeting answer can take: the context less the answer, its check, and the prompt's own. */
+  private budget(): number { return this.d.context() - 2 * ANSWER_TOKENS - OVERHEAD_TOKENS; }
+
+  /** The people named at the top of the prompt: those in the meeting, and anyone else who spoke. */
+  private names(occId: string, lines: AiLine[]): string[] {
+    const people = this.d.people(occId);
+    // a guest is listed with the position they gave ("Asha Rao (Piping Lead, guest)"); a speaker listed so is not listed again by name alone
+    const listed = new Set(people.map((p) => p.name));
+    return [...new Set([...people.map((p) => p.label ?? p.name), ...lines.map((l) => l.speaker).filter((n) => !listed.has(n))])];
+  }
+
+  /** The question for a whole meeting, the same while listening and at the end, so the engine's cache holds. */
+  private whole(occ: MeetOccurrence, lines: AiLine[]): ChatMessage[] {
+    return [{ role: 'system', content: AI_MINUTES_SYSTEM }, { role: 'user', content: aiMinutesPrompt(occ.title, this.names(occ.id, lines), lines) }];
+  }
+
+  /**
+   * A line of a running meeting was written down: every few minutes the transcript so far is read
+   * into the model, so the minutes take only the last lines' reading when it ends. One meeting at a
+   * time; it stops when the meeting outgrows one answer (it is then written in parts).
+   */
+  heard(occId: string): void {
+    if (!this.d.enabled() || !this.d.llm.available()) return;
+    if (this.listening && this.listening.occId !== occId) {
+      // the one listened to has ended: this one may take its place
+      if (this.d.occurrence(this.listening.occId)?.state !== 'ended') return;
+      this.stopListening();
+    }
+    this.listening ??= { occId, fed: 0, at: this.now(), timer: null };
+    if (this.listening.timer) return;
+    this.listening.timer = setTimeout(() => void this.feed(occId), 60_000);
+    this.listening.timer.unref?.();
+  }
+
+  private stopListening(): void {
+    if (this.listening?.timer) clearTimeout(this.listening.timer);
+    this.listening = null;
+  }
+
+  private async feed(occId: string): Promise<void> {
+    const l = this.listening;
+    if (!l || l.occId !== occId) return;
+    l.timer = null;
+    const occ = this.d.occurrence(occId);
+    if (!occ || occ.state === 'ended' || !this.d.enabled() || !this.d.llm.available()) return;
+    const settled = this.d.lines(occId).filter((x) => x.at <= this.now() - SETTLE_MS);
+    if (settled.length > l.fed && (settled.length - l.fed >= FEED_LINES || this.now() - l.at >= FEED_MS)) {
+      const msgs = this.whole(occ, settled);
+      if (estimateTokens(msgs[1].content) > this.budget()) { this.d.log('info', 'listening along stopped: the meeting is longer than one answer takes', { occ: occId, lines: settled.length }); this.stopListening(); return; }
+      try {
+        await this.d.llm.prefill(msgs);
+        l.fed = settled.length; l.at = this.now();
+      } catch (err) { this.d.log('warn', 'listening along: the transcript was not read in', { occ: occId, error: (err as Error).message.slice(0, 200) }); }
+    }
+    // more is heard: the next look in a minute
+    if (this.listening === l && !l.timer) { l.timer = setTimeout(() => void this.feed(occId), 60_000); l.timer.unref?.(); }
+  }
+
   /** A meeting ended (or its organiser asked again): write its minutes. `fresh`: lines were deleted, so minutes written from them are not kept. */
   queue(occId: string, fresh = false): void {
+    if (this.listening?.occId === occId) this.stopListening();
     const t = this.now();
     this.d.db.prepare(`INSERT INTO meet_ai_minutes (occ_id, state, queued_at) VALUES (?, 'queued', ?) ON CONFLICT(occ_id) DO UPDATE SET state = 'queued', error = NULL, queued_at = excluded.queued_at`).run(occId, t);
     if (fresh) this.d.db.prepare('UPDATE meet_ai_minutes SET json = NULL WHERE occ_id = ?').run(occId);
@@ -108,29 +184,44 @@ export class MeetAi {
     tell('running');
     try {
       const people = this.d.people(occId);
-      // a guest is listed with the position they gave ("Asha Rao (Piping Lead, guest)"); a speaker listed so is not listed again by name alone
-      const listed = new Set(people.map((p) => p.name));
-      const names = [...new Set([...people.map((p) => p.label ?? p.name), ...lines.map((l) => l.speaker).filter((n) => !listed.has(n))])];
-      const parts = chunkLines(lines);
       const drafts: AiDraft[] = [];
-      for (let i = 0; i < parts.length; i++) {
-        drafts.push(await this.d.llm.json<AiDraft>([
-          { role: 'system', content: AI_MINUTES_SYSTEM },
-          { role: 'user', content: aiMinutesPrompt(occ.title, names, parts[i], { n: i + 1, of: parts.length }) },
-        ], AI_MINUTES_SCHEMA as unknown as Record<string, unknown>, { maxTokens: 1800 }));
-      }
-      // a long meeting: one opening line and summary for the whole
-      if (drafts.length > 1) {
-        const merged = await this.d.llm.json<{ overview: string; summary: AiDraft['summary'] }>([
-          { role: 'system', content: AI_MINUTES_SYSTEM }, { role: 'user', content: aiMergePrompt(occ.title, drafts) },
-        ], AI_MERGE_SCHEMA as unknown as Record<string, unknown>, { maxTokens: 900 });
-        drafts.unshift({ overview: merged.overview, summary: merged.summary, topics: [], decisions: [], actions: [], open_questions: [] });
-        for (const d of drafts.slice(1)) { d.overview = ''; d.summary = []; }
+      const msgs = this.whole(occ, lines);
+      // the whole meeting in one answer when it fits (exact count by the model's own tokenizer), then a check pass over it
+      let parts = 1;
+      if (await this.d.llm.tokens(msgs[1].content) <= this.budget()) {
+        const first = await this.d.llm.answer<AiDraft>(msgs, AI_MINUTES_SCHEMA as unknown as Record<string, unknown>, { maxTokens: ANSWER_TOKENS, timeoutMs: 60 * 60_000 });
+        try {
+          drafts.push(await this.d.llm.json<AiDraft>([...msgs, { role: 'assistant', content: first.text }, { role: 'user', content: AI_VERIFY_PROMPT }],
+            AI_MINUTES_SCHEMA as unknown as Record<string, unknown>, { maxTokens: ANSWER_TOKENS, timeoutMs: 60 * 60_000 }));
+        } catch (err) {
+          // the check pass failed: the first answer stands (the hub's own checks still run on it)
+          this.d.log('warn', 'AI minutes: the check pass failed; the first answer is used', { occ: occId, error: (err as Error).message.slice(0, 200) });
+          drafts.push(first.value);
+        }
+      } else {
+        // longer than one answer takes: part by part, each part a little over the last
+        const names = this.names(occId, lines);
+        const chunks = chunkLines(lines, Math.min(4_500, this.budget()));
+        parts = chunks.length;
+        for (let i = 0; i < chunks.length; i++) {
+          drafts.push(await this.d.llm.json<AiDraft>([
+            { role: 'system', content: AI_MINUTES_SYSTEM },
+            { role: 'user', content: aiMinutesPrompt(occ.title, names, chunks[i], { n: i + 1, of: chunks.length }) },
+          ], AI_MINUTES_SCHEMA as unknown as Record<string, unknown>, { maxTokens: 1800 }));
+        }
+        // one opening line and summary for the whole
+        if (drafts.length > 1) {
+          const merged = await this.d.llm.json<{ overview: string; summary: AiDraft['summary'] }>([
+            { role: 'system', content: AI_MINUTES_SYSTEM }, { role: 'user', content: aiMergePrompt(occ.title, drafts) },
+          ], AI_MERGE_SCHEMA as unknown as Record<string, unknown>, { maxTokens: 900 });
+          drafts.unshift({ overview: merged.overview, summary: merged.summary, topics: [], decisions: [], actions: [], open_questions: [] });
+          for (const d of drafts.slice(1)) { d.overview = ''; d.summary = []; }
+        }
       }
       const m = labelDecisionPeople(checkAiDraft(drafts, { lines, people, today: localDate(occ.startedAt) }, { model: this.d.modelId(), at: this.now(), speakers: rules.speakers }), people);
       if (m.empty) { await fallback('The model found nothing it could support from the transcript.'); tell('failed', 'The model found nothing it could support from the transcript.'); return; }
       this.d.db.prepare(`UPDATE meet_ai_minutes SET state = 'done', json = ?, done_at = ?, error = NULL WHERE occ_id = ?`).run(JSON.stringify(m), this.now(), occId);
-      this.d.log('info', 'AI minutes written', { occ: occId, parts: parts.length, kept: m.ai?.checked, dropped: m.ai?.dropped });
+      this.d.log('info', 'AI minutes written', { occ: occId, parts, kept: m.ai?.checked, dropped: m.ai?.dropped });
       // the minutes are written and kept; trouble making drafts from them must not throw them away
       try { await this.d.written(occ, m, lines, 'ai'); } catch (err) { this.d.log('warn', 'decision drafts not made from the minutes', { occ: occId, error: (err as Error).message.slice(0, 300) }); }
       tell('done');

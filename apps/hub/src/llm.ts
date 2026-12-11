@@ -364,12 +364,12 @@ export class Llm {
    * when needed and stops after ten minutes unused.
    */
   json<T>(messages: ChatMessage[], schema: Record<string, unknown>, opts: { maxTokens?: number; timeoutMs?: number } = {}): Promise<T> {
-    this.queued++;
-    this.emit();
-    const run = this.chain.then(async () => {
-      if (this.idle) { clearTimeout(this.idle); this.idle = null; }
-      this.starting ??= this.start().finally(() => { this.starting = null; });
-      await this.starting;
+    return this.answer<T>(messages, schema, opts).then((r) => r.value);
+  }
+
+  /** The same, with the answer's text as the model wrote it (to hand back to it word for word, so its cache still matches). */
+  answer<T>(messages: ChatMessage[], schema: Record<string, unknown>, opts: { maxTokens?: number; timeoutMs?: number } = {}): Promise<{ value: T; text: string }> {
+    return this.job(async () => {
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? 20 * 60_000);
       try {
@@ -381,10 +381,51 @@ export class Llm {
         if (res.status !== 200) throw new Error(`The language model answered ${res.status}: ${res.text.slice(0, 200)}`);
         const body = JSON.parse(res.text) as { choices?: Array<{ message?: { content?: string } }> };
         const text = body.choices?.[0]?.message?.content ?? '';
-        return JSON.parse(text.replace(/^[^{[]*/, '').replace(/[^}\]]*$/, '')) as T;
+        return { value: JSON.parse(text.replace(/^[^{[]*/, '').replace(/[^}\]]*$/, '')) as T, text };
       } finally {
         clearTimeout(timer);
       }
+    });
+  }
+
+  /**
+   * Read `messages` into the engine's cache without answering (one token), so a later question that
+   * starts with them reads only what was added (listening along to a meeting). Waits its turn like
+   * any job; skipped (false) when the model is not ready.
+   */
+  prefill(messages: ChatMessage[], timeoutMs = 10 * 60_000): Promise<boolean> {
+    if (!this.available()) return Promise.resolve(false);
+    return this.job(async () => {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+      try {
+        const res = await postJson(this.port, '/v1/chat/completions', { messages, temperature: 0, max_tokens: 1, chat_template_kwargs: { enable_thinking: false } }, ctrl.signal);
+        if (res.status !== 200) throw new Error(`The language model answered ${res.status}: ${res.text.slice(0, 200)}`);
+        return true;
+      } finally {
+        clearTimeout(timer);
+      }
+    });
+  }
+
+  /** Tokens in a text by the loaded model's own tokenizer (starts the engine). */
+  tokens(text: string): Promise<number> {
+    return this.job(async () => {
+      const res = await postJson(this.port, '/tokenize', { content: text });
+      if (res.status !== 200) throw new Error(`The language model answered ${res.status}: ${res.text.slice(0, 200)}`);
+      return ((JSON.parse(res.text) as { tokens?: unknown[] }).tokens ?? []).length;
+    });
+  }
+
+  /** One job after the others: the engine started, and stopped after ten minutes unused. */
+  private job<T>(work: () => Promise<T>): Promise<T> {
+    this.queued++;
+    this.emit();
+    const run = this.chain.then(async () => {
+      if (this.idle) { clearTimeout(this.idle); this.idle = null; }
+      this.starting ??= this.start().finally(() => { this.starting = null; });
+      await this.starting;
+      return work();
     });
     this.chain = run.catch(() => {}).finally(() => {
       this.queued--;
