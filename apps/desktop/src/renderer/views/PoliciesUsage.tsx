@@ -403,7 +403,7 @@ function QuietGroups({ p, save }: { p: OfficePolicy; save: (patch: Partial<Offic
     <section className="card">
       <div className="eyebrow">Quiet groups</div>
       <div className="setting" style={{ marginTop: 6 }}>
-        <div className="txt"><div>Ask owners whether to archive a group gone quiet</div><div className="faint">When a group has had no message for the days below, its owner finds “Archive this group?” on their Desk, once. Nothing is archived or deleted by itself; a group they keep is not asked about again for as long. Control room ▸ Groups lists quiet groups either way.</div></div>
+        <div className="txt"><div>Ask owners whether to archive a group gone quiet</div><div className="faint">When a group has had no message for the days below, its owner finds “Archive this group?” on their Desk, once. Nothing is archived or deleted by itself; a group they keep is not asked about again for as long. Quiet groups are listed either way, in Control room ▸ Groups.</div></div>
         <Toggle label="Ask owners whether to archive a group gone quiet" checked={p.quietGroupArchive === true} onChange={(v) => save({ quietGroupArchive: v })} />
       </div>
       {p.quietGroupArchive === true && (
