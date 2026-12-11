@@ -19,7 +19,8 @@ import {
 } from './store.ts';
 import type { AnyMessage, PendingMessage } from './store.ts';
 import { ConvTile, HushItems, convTitle } from './Switchboard.tsx';
-import { mayMentionAll, mayPin } from './groupRules.ts';
+import { mayEditLinks, mayMentionAll, mayPin } from './groupRules.ts';
+import { GroupLinksBar, GroupLinksDialog } from './GroupLinks.tsx';
 import { jobCode, kindLabel, meetingSort, spaceKind } from './spaceKind.ts';
 import { callState, hold, holdable, hubHas, joinRoom, setMinimized, startCall, startShare, useCall } from '../rooms/engine.ts';
 import { ScreenPicker } from '../rooms/RoomUi.tsx';
@@ -185,6 +186,7 @@ export function Pane({ convId, users, meId, isAdmin, online, live, onBack, sessi
   const [viewer, setViewer] = useState<{ file: FileInfo; all: FileInfo[] } | null>(null);
   const [selected, setSelected] = useState<Set<string> | null>(null);
   const [datePick, setDatePick] = useState(false);
+  const [linksOpen, setLinksOpen] = useState(false);
   const [fwdMany, setFwdMany] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
   const narrow = useNarrow();
@@ -382,6 +384,7 @@ export function Pane({ convId, users, meId, isAdmin, online, live, onBack, sessi
               {live && session?.me.role !== 'guest' && <button role="menuitem" onClick={() => { setHeadMenu(false); window.dispatchEvent(new CustomEvent('dex-add-tool', { detail: conv.id })); }}><Icon name="grid" size={16} />Add a tool…</button>}
               {conv.kind === 'space' && <button role="menuitem" onClick={() => { setHeadMenu(false); setDetails('details'); }}><Icon name="people" size={16} />{spaceKind(conv) === 'meeting' ? 'Chat details…' : 'Group details…'}</button>}
               {offersGuestInvite(conv, session?.me ?? users.get(meId)) && <button role="menuitem" onClick={() => { setHeadMenu(false); setDetails('invite'); }}><Icon name="globe" size={16} />Invite a guest…</button>}
+              {(mayEditLinks(conv, session?.me ?? users.get(meId)) || (conv.links?.length ?? 0) > 0) && <button role="menuitem" onClick={() => { setHeadMenu(false); setLinksOpen(true); }}><Icon name="reference" size={16} />{mayEditLinks(conv, session?.me ?? users.get(meId)) ? 'Group links…' : 'All group links…'}</button>}
               <button role="menuitem" onClick={() => { setHeadMenu(false); window.dispatchEvent(new CustomEvent('dex-search', { detail: conv.id })); }}><Icon name="search" size={16} />Search this conversation</button>
               <button role="menuitem" onClick={() => { setHeadMenu(false); setDatePick(true); }}><Icon name="history" size={16} />Jump to a date…</button>
               {session?.me.role !== 'guest' && <button role="menuitem" onClick={() => { setHeadMenu(false); window.dispatchEvent(new CustomEvent('dex-automations', { detail: conv.id })); }}><Icon name="repeat" size={16} />Automations…</button>}
@@ -412,6 +415,8 @@ export function Pane({ convId, users, meId, isAdmin, online, live, onBack, sessi
             </Popover>
           )}
         </header>
+        <GroupLinksBar c={conv} me={session?.me ?? users.get(meId)} meId={meId} onManage={() => setLinksOpen(true)} />
+        {linksOpen && <GroupLinksDialog c={conv} me={session?.me ?? users.get(meId)} meId={meId} onClose={() => setLinksOpen(false)} />}
         {direct && (
           <div className="direct-banner" role="status">
             <Icon name="wifi" size={15} />
