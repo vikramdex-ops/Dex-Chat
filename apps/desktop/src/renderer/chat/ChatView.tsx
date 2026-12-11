@@ -1,7 +1,7 @@
 // The Direct and Spaces lenses share one view: the Switchboard (narrowed by lens chips) and up to
 // three Panes side by side. With a Pane open the Switchboard folds to a strip of tiles.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { Conversation, GroupTemplate, PublicUser, Session } from '@dex/core';
+import type { Conversation, GroupTemplate, Ops, PublicUser, Session } from '@dex/core';
 import type { AppState } from '../../shared/bridge.ts';
 import { Dialog, Icon, Segmented, Toggle, useToast } from '../ui.tsx';
 import { Pane, PeoplePicker } from './Pane.tsx';
@@ -123,6 +123,25 @@ function NewConversation({ kind, users, me, online, onClose, onCreated }: {
   const [templates, reloadTemplates] = useTemplates(mode === 'space' && !!me && me.role !== 'guest');
   const [tpl, setTpl] = useState<GroupTemplate | null>(null);
   const pickTemplate = (t: GroupTemplate | null) => { setTpl(t); if (t) setPriv(t.private); };
+  // a project number: the groups that already have it (open one instead) and their people as a starting list
+  const staffMe = !!me && me.role !== 'guest' && me.role !== 'bot';
+  const [found, setFound] = useState<Ops['group.forProject']['res'] | null>(null);
+  const [team, setTeam] = useState<string[] | null>(null);
+  useEffect(() => {
+    setFound(null);
+    setTeam(null);
+    if (mode !== 'space' || !code || !codeOk || !staffMe) return;
+    let live = true;
+    const t = setTimeout(() => { void window.dex.request('group.forProject', { project: code }).then((r) => { if (live) setFound(r); }).catch(() => undefined); }, 350);
+    return () => { live = false; clearTimeout(t); };
+  }, [code, codeOk, mode, staffMe]);
+  const goTo = (id: string, how: 'open' | 'join' | 'ask') => {
+    if (how === 'open') { openInPane(id); onClose(); return; }
+    if (how === 'join') { void window.dex.request('conv.join', { convId: id }).then((c) => onCreated(c)).catch((e: Error) => toast(e.message, true)); return; }
+    void window.dex.request('group.join.ask', { convId: id }).then(() => { toast('Asked: its owner and admins answer from their Desk'); setFound((f) => f && { ...f, groups: f.groups.filter((g) => g.id !== id) }); }).catch((e: Error) => toast(e.message, true));
+  };
+  const known = new Set(users.map((u) => u.id));
+  const teamPeople = (found?.people ?? []).filter((id) => known.has(id));
 
   const create = async (members: string[]) => {
     try {
@@ -168,6 +187,28 @@ function NewConversation({ kind, users, me, online, onClose, onCreated }: {
             </p></div>
           <div className="field"><label htmlFor="sp-job">Project number (optional)</label>
             <input id="sp-job" className="input mono" maxLength={10} placeholder="e.g. P-12513" aria-invalid={!codeOk} aria-describedby="sp-kind-hint" value={job ?? jobCodeIn(name) ?? ''} onChange={(e) => setJob(e.target.value)} /></div>
+          {found && (found.groups.length > 0 || teamPeople.length > 0) && (
+            <div className="project-hint" role="status" aria-label={`Groups with ${code}`}>
+              {found.groups.length > 0 && <span><b className="mono" translate="no">{code}</b> already has {found.groups.length === 1 ? 'a group' : `${found.groups.length} groups`}. Open {found.groups.length === 1 ? 'it' : 'one'} instead of starting another?</span>}
+              {found.groups.length > 0 && (
+                <div className="row-actions">
+                  {found.groups.map((g) => (
+                    <button key={g.id} type="button" className="btn sm" onClick={() => goTo(g.id, g.joined ? 'open' : g.private ? 'ask' : 'join')}>
+                      <Icon name={g.joined ? 'open' : g.private ? 'lock' : 'plus'} size={14} /><span translate="no">{g.name}</span>{g.joined ? '' : g.private ? ' · Ask to join' : ' · Join'}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {teamPeople.length > 0 && (
+                <div className="row-actions">
+                  <button type="button" className={`btn sm${team ? ' primary' : ''}`} aria-pressed={!!team} onClick={() => setTeam(team ? null : teamPeople)}>
+                    <Icon name={team ? 'check' : 'people'} size={14} />{team ? `Starting with ${team.length} people` : `Start with the ${teamPeople.length} people on ${code}`}
+                  </button>
+                  <span className="faint">From the groups with this number you can see. You choose on the next step.</span>
+                </div>
+              )}
+            </div>
+          )}
           <div className="field"><label htmlFor="sp-topic">What is it for? (optional)</label>
             <input id="sp-topic" className="input" maxLength={240} placeholder="Isometrics, MTOs and site queries" value={topic} onChange={(e) => setTopic(e.target.value)} /></div>
           <div className="setting" style={{ padding: '10px 12px' }}>
@@ -184,7 +225,7 @@ function NewConversation({ kind, users, me, online, onClose, onCreated }: {
       {mode === 'space' && step === 'people' && (
         <>
           <p className="muted">Add people now, or skip and share the Space later.</p>
-          <PeoplePicker users={users} online={online} cta="Create Space" onDone={(ids) => void create(ids)} />
+          <PeoplePicker users={users} online={online} cta="Create Space" initial={team ?? []} onDone={(ids) => void create(ids)} />
           <button className="link" onClick={() => void create([])}>Create without adding anyone</button>
         </>
       )}
