@@ -359,6 +359,8 @@ export function Pane({ convId, users, meId, isAdmin, online, live, onBack, sessi
               )}
               {sheetNo && sheetNo.of > 1 && <span className="sheet-no mono">Sheet {sheetNo.n}/{sheetNo.of}</span>}
               {conv.muted && <span className="sheet-no mono hushed">Hushed</span>}
+              {!conv.muted && conv.notify === 'mentions' && <span className="sheet-no mono hushed" title="Only @ you, replies to you and your keywords notify you here">@ only</span>}
+              {!conv.muted && conv.notify === 'none' && <span className="sheet-no mono hushed" title="Nothing here notifies you; unread counts still show">No alerts</span>}
               {!botHead && kindLabel(conv) && (
                 <span className="kind-chip">{kindLabel(conv)}{spaceKind(conv) === 'project' && <>{' · '}<span className="code" translate="no">{jobCode(conv)}</span></>}</span>
               )}
