@@ -12,6 +12,7 @@
 //                             this version (the macOS ones come later), and sign it again
 //   --replace                 with --add-to: also in the place of other ones that are already in it
 //   --sums-only               SHA256SUMS.txt only (GitHub's build: the key never goes there)
+//   --passphrase-stdin        the key's passphrase is on standard input (else it is asked for)
 //   --trust <public key>      tests only: the key the result is checked against
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -23,7 +24,7 @@ const { values: a } = parseArgs({
     dir: { type: 'string' }, channel: { type: 'string' }, version: { type: 'string' },
     'base-url': { type: 'string' }, 'notes-file': { type: 'string' }, out: { type: 'string' },
     mandatory: { type: 'boolean', default: false }, 'min-version': { type: 'string' },
-    'key-file': { type: 'string' }, 'add-to': { type: 'string' }, 'sums-only': { type: 'boolean', default: false }, replace: { type: 'boolean', default: false }, trust: { type: 'string' },
+    'key-file': { type: 'string' }, 'add-to': { type: 'string' }, 'sums-only': { type: 'boolean', default: false }, replace: { type: 'boolean', default: false }, 'passphrase-stdin': { type: 'boolean', default: false }, trust: { type: 'string' },
   },
 });
 for (const k of a['sums-only'] ? ['dir'] : ['dir', 'channel', 'version', 'base-url', 'out', 'key-file']) if (!a[k]) throw new Error(`--${k} is required`);
@@ -67,10 +68,13 @@ if (a['sums-only']) { writeSums(); console.log(`SHA256SUMS.txt: ${sums.length} f
 if (!assets.length) throw new Error(`no installers found in ${a.dir}`);
 // loaded only now: --sums-only runs on GitHub before anything is installed
 const { MAX_FEED_NOTES, parseFeed } = await import('../../packages/core/src/feed.ts');
-const { signFeed } = await import('../../packages/core/src/feed-sign.ts');
+const { keyIsLocked, signFeed } = await import('../../packages/core/src/feed-sign.ts');
+const { readPassphrase } = await import('./passphrase.mjs');
+const signingKey = fs.readFileSync(a['key-file'], 'utf8');
+const passphrase = keyIsLocked(signingKey) ? await readPassphrase('Passphrase of the update signing key: ', a['passphrase-stdin']) : undefined;
 /** Sign it, check it as an installed app would, and only then write it. */
 function writeFeed(feed) {
-  const signed = signFeed(feed, fs.readFileSync(a['key-file'], 'utf8'));
+  const signed = signFeed(feed, signingKey, passphrase);
   if (!parseFeed(JSON.parse(JSON.stringify(signed)), trusted)) throw new Error('installed apps would refuse this feed: the signing key is not one they trust (UPDATE_KEYS in packages/core/src/feed.ts), or something in the feed is not valid');
   fs.mkdirSync(path.dirname(a.out), { recursive: true });
   fs.writeFileSync(a.out, `${JSON.stringify(signed, null, 2)}\n`);

@@ -7,13 +7,15 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { newUpdateKey, parseFeed } from '@dex/core/updates';
+import { pathToFileURL } from 'node:url';
+import { newUpdateKey, parseFeed, publicKeyOf } from '@dex/core/updates';
 
 const dirs: string[] = [];
 after(() => { for (const d of dirs) fs.rmSync(d, { recursive: true, force: true }); });
 const tmp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'dexrelfeed-')); dirs.push(d); return d; };
 const script = (name: string) => path.resolve(import.meta.dirname, '../../../scripts/release', name);
-const run = (name: string, args: string[]) => { const r = spawnSync(process.execPath, [script(name), ...args], { encoding: 'utf8' }); return { code: r.status, out: r.stdout + r.stderr }; };
+/** `typed`: what goes in on standard input, as Build-Release.ps1 sends the passphrase. */
+const run = (name: string, args: string[], typed = '') => { const r = spawnSync(process.execPath, [script(name), ...args], { encoding: 'utf8', input: typed }); return { code: r.status, out: r.stdout + r.stderr }; };
 
 const key = newUpdateKey();
 const V = '0.1.300';
@@ -139,21 +141,24 @@ test('GitHub makes the checksums without a key, and no feed', () => {
   assert.ok(!fs.existsSync(out));
 });
 
-test('the key script writes a key once, for this user only, and prints only the public half', () => {
+const PASS = 'correct horse battery staple é';
+
+test('the key script writes a key once, locked with a passphrase, for this user only, and prints only the public half', () => {
   const file = path.join(tmp(), 'sub', 'update.key');
-  const first = run('make-update-key.mjs', ['--out', file]);
+  assert.match(run('make-update-key.mjs', ['--out', file]).out, /terminal window/, 'no passphrase, no key');
+  assert.match(run('make-update-key.mjs', ['--out', file, '--passphrase-stdin'], 'too short\n').out, /at least 14 characters/);
+  assert.ok(!fs.existsSync(file));
+  const first = run('make-update-key.mjs', ['--out', file, '--passphrase-stdin'], `${PASS}\n`);
   assert.equal(first.code, 0, first.out);
   const pem = fs.readFileSync(file, 'utf8');
-  assert.match(pem, /^-----BEGIN PRIVATE KEY-----/);
-  assert.ok(!first.out.includes(pem.split('\n')[1]), 'the private key is not printed');
-  assert.match(first.out, /Public key: [A-Za-z0-9+/]{43}=/);
-  if (process.platform === 'win32') {
-    const acl = spawnSync('icacls', [file], { encoding: 'utf8' }).stdout;
-    const entries = acl.split(/\r?\n/).filter((l) => /:\(/.test(l));
-    assert.equal(entries.length, 1, acl);
-    assert.ok(entries[0].toLowerCase().includes(os.userInfo().username.toLowerCase()));
-  }
-  const again = run('make-update-key.mjs', ['--out', file]);
+  assert.match(pem, /^-----BEGIN ENCRYPTED PRIVATE KEY-----/);
+  assert.ok(!first.out.includes(pem.split('\n')[1]) && !first.out.includes(PASS), 'neither the key nor the passphrase is printed');
+  const pub = /Public key: ([A-Za-z0-9+/]{43}=)/.exec(first.out)![1];
+  assert.equal(publicKeyOf(pem, PASS), pub);
+  // the file's own passphrase step is quick to guess against: what opens it is made slowly from what was typed
+  assert.throws(() => crypto.createPrivateKey({ key: pem, passphrase: PASS }));
+  onlyMine(file);
+  const again = run('make-update-key.mjs', ['--out', file, '--passphrase-stdin'], `${PASS}\n`);
   assert.equal(again.code, 1);
   assert.match(again.out, /already exists/);
   assert.equal(fs.readFileSync(file, 'utf8'), pem, 'the key there is kept');
@@ -162,3 +167,67 @@ test('the key script writes a key once, for this user only, and prints only the 
   assert.match(run('make-update-key.mjs', ['--out', inside]).out, /inside a Git repository/);
   assert.ok(!fs.existsSync(inside));
 });
+
+test('--protect puts a passphrase on the key that is there: the same key, and no open copy left', () => {
+  const dir = tmp();
+  const file = path.join(dir, 'update.key');
+  fs.writeFileSync(file, key.privateKey);
+  fs.writeFileSync(`${file}.new`, 'left by a run that was cut off');
+  assert.equal(run('make-update-key.mjs', ['--protect', '--out', file, '--passphrase-stdin'], 'short\n').code, 1);
+  assert.equal(fs.readFileSync(file, 'utf8'), key.privateKey, 'refused: left as it was');
+  const r = run('make-update-key.mjs', ['--protect', '--out', file, '--passphrase-stdin'], `${PASS}\n`);
+  assert.equal(r.code, 0, r.out);
+  const pem = fs.readFileSync(file, 'utf8');
+  assert.match(pem, /^-----BEGIN ENCRYPTED PRIVATE KEY-----/);
+  assert.equal(publicKeyOf(pem, PASS), key.publicKey, 'installed apps still trust it');
+  assert.deepEqual(fs.readdirSync(dir), ['update.key'], 'nothing left beside it');
+  onlyMine(file);
+  const twice = run('make-update-key.mjs', ['--protect', '--out', file, '--passphrase-stdin'], `${PASS}\n`);
+  assert.match(twice.out, /already has a passphrase/);
+  assert.equal(fs.readFileSync(file, 'utf8'), pem);
+  assert.match(run('make-update-key.mjs', ['--protect', '--out', path.join(dir, 'none.key'), '--passphrase-stdin'], `${PASS}\n`).out, /no update signing key/);
+});
+
+test('a feed is signed with a locked key only with its passphrase, which is never shown', () => {
+  const { keyFile, out, base } = release();
+  assert.equal(run('make-update-key.mjs', ['--protect', '--out', keyFile, '--passphrase-stdin'], `${PASS}\n`).code, 0);
+  const args = [...base, '--key-file', keyFile, '--trust', key.publicKey];
+  assert.match(run('make-feed.mjs', args).out, /terminal window/, 'nobody there to type it');
+  const wrong = run('make-feed.mjs', [...args, '--passphrase-stdin'], 'not the passphrase at all\n');
+  assert.equal(wrong.code, 1);
+  assert.match(wrong.out, /passphrase is not right/);
+  assert.ok(!wrong.out.includes('not the passphrase at all') && !fs.existsSync(out));
+  const r = run('make-feed.mjs', [...args, '--passphrase-stdin'], `${PASS}\r\n`);
+  assert.equal(r.code, 0, r.out);
+  assert.ok(read(out));
+  assert.ok(!r.out.includes(PASS));
+  // what Build-Release.ps1 asks before it starts a long build
+  assert.equal(run('make-update-key.mjs', ['--check', '--out', keyFile, '--passphrase-stdin'], `${PASS}\n`).code, 0);
+  assert.match(run('make-update-key.mjs', ['--check', '--out', keyFile, '--passphrase-stdin'], 'wrong wrong wrong wrong\n').out, /passphrase is not right/);
+});
+
+test('typed in a terminal, the passphrase is not shown, and Backspace and Ctrl+C work', () => {
+  // a child whose standard input says it is a terminal; what is typed arrives key by key
+  const code = `
+    import { PassThrough } from 'node:stream';
+    const tty = Object.assign(new PassThrough(), { isTTY: true, raw: [], setRawMode(on) { this.raw.push(on); } });
+    Object.defineProperty(process, 'stdin', { value: tty });
+    const { readPassphrase } = await import(${JSON.stringify(pathToFileURL(script('passphrase.mjs')).href)});
+    const type = async (...keys) => { for (const k of keys) { await new Promise((r) => setTimeout(r, 5)); tty.write(k); } };
+    const got = [];
+    for (const keys of [['ab', 'x', '\\u007f', '\\u001b[D', 'c é', '\\r'], ['second one', '\\r\\n']]) { const p = readPassphrase('Type: '); await type(...keys); got.push(await p); }
+    const p = readPassphrase('Type: ').catch((e) => got.push(e.message)); await type('abc', '\\u0003'); await p;
+    console.log(JSON.stringify({ got, raw: tty.raw }));`;
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(JSON.parse(r.stdout), { got: ['abc é', 'second one', 'cancelled'], raw: [true, false, true, false, true, false] });
+  assert.equal(r.stderr.replace(/\n/g, ''), 'Type: Type: Type: ', 'nothing typed is echoed');
+});
+
+function onlyMine(file: string): void {
+  if (process.platform !== 'win32') return;
+  const acl = spawnSync('icacls', [file], { encoding: 'utf8' }).stdout;
+  const entries = acl.split(/\r?\n/).filter((l) => /:\(/.test(l));
+  assert.equal(entries.length, 1, acl);
+  assert.ok(entries[0].toLowerCase().includes(os.userInfo().username.toLowerCase()));
+}

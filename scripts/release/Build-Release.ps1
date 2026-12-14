@@ -15,7 +15,8 @@
   installed NSIS (winget install NSIS.NSIS).
   For -Publish: the GitHub CLI (gh), signed in with access to the public release repository, and the
   update signing key: installed apps refuse a feed that is not signed with it, so without the key
-  nothing is published. The key stays on this PC; it is never printed, copied or sent anywhere.
+  nothing is published. Its passphrase is typed at the start. The key stays on this PC; neither is
+  ever printed, copied or sent anywhere.
   See docs/RELEASING.md for the one-time setup.
 #>
 [CmdletBinding()]
@@ -35,6 +36,8 @@ param(
   [string] $PublicRepo = 'dexterity-admin/dexterity-connect'
 )
 $ErrorActionPreference = 'Stop'
+# what is piped to node (the passphrase): UTF-8. Windows PowerShell reads only the global one here.
+$global:OutputEncoding = New-Object System.Text.UTF8Encoding $false
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 Set-Location $root
 
@@ -43,6 +46,11 @@ function Fail($text) { Write-Host ""; Write-Host "STOPPED: $text" -ForegroundCol
 function Run($exe, [string[]] $argv) {
   & $exe @argv
   if ($LASTEXITCODE -ne 0) { Fail "$exe $($argv -join ' ') failed (exit $LASTEXITCODE)" }
+}
+# Sign a feed: make-feed.mjs gets the passphrase on its standard input, so no other program of the build sees it.
+function Sign([string[]] $argv) {
+  [Net.NetworkCredential]::new('', $script:passphrase).Password | & node scripts/release/make-feed.mjs @argv --passphrase-stdin
+  if ($LASTEXITCODE -ne 0) { Fail "The update feed was not signed (exit $LASTEXITCODE)" }
 }
 function Have($cmd) { return [bool](Get-Command $cmd -ErrorAction SilentlyContinue) }
 
@@ -78,6 +86,23 @@ if (-not $Channel) { $Channel = if ($branch -eq 'main') { 'stable' } else { 'bet
 
 $haveKey = Test-Path -LiteralPath $UpdateKey -PathType Leaf
 if (($Publish -or $AddMac) -and -not $haveKey) { Fail "The update signing key is not on this PC ($UpdateKey). Installed apps refuse a feed that is not signed with it, so nothing is published. See 'The update signing key' in docs/RELEASING.md." }
+# the key's passphrase is asked for now, so that a long build does not stop for it at the end
+$passphrase = $null
+if ($haveKey) {
+  if ((Get-Content -LiteralPath $UpdateKey -TotalCount 1) -ne '-----BEGIN ENCRYPTED PRIVATE KEY-----') {
+    if ($Publish -or $AddMac) { Fail 'The update signing key has no passphrase yet. Put one on it, then run this again:  node scripts/release/make-update-key.mjs --protect' }
+    Write-Host 'The update signing key has no passphrase yet, so this build gets no update feed.' -ForegroundColor Yellow
+    $haveKey = $false
+  } elseif ([Console]::IsInputRedirected) {
+    if ($Publish -or $AddMac) { Fail 'The passphrase of the update signing key has to be typed. Run this in a terminal window.' }
+    Write-Host 'Nobody is here to type the passphrase of the update signing key, so this build gets no update feed.' -ForegroundColor Yellow
+    $haveKey = $false
+  } else {
+    $passphrase = Read-Host -AsSecureString 'Passphrase of the update signing key'
+    [Net.NetworkCredential]::new('', $passphrase).Password | & node scripts/release/make-update-key.mjs --check --out $UpdateKey --passphrase-stdin
+    if ($LASTEXITCODE -ne 0) { Fail 'The update signing key was not opened. Run this again with the right passphrase.' }
+  }
+}
 
 $android = -not $SkipAndroid -and -not $AddMac
 if ($android) {
@@ -159,7 +184,7 @@ if ($AddMac) {
   Get-Feed $macFeed
   $feedFile = Join-Path $macFeed "$Channel.json"
   $replace = if ($ReplaceMac) { @('--replace') } else { @() }
-  Run node (@('scripts/release/make-feed.mjs', '--add-to', $feedFile, '--dir', $macDir, '--channel', $Channel, '--version', $Version,
+  Sign (@('--add-to', $feedFile, '--dir', $macDir, '--channel', $Channel, '--version', $Version,
     '--base-url', "https://github.com/$PublicRepo/releases/download/v$Version", '--key-file', $UpdateKey, '--out', $feedFile) + $replace)
   git -C $macFeed add "$Channel.json"
   git -C $macFeed diff --cached --quiet
@@ -269,11 +294,11 @@ $feedDir = Join-Path $dest 'feed'
 New-Item -ItemType Directory -Force $feedDir | Out-Null
 Set-Content -LiteralPath (Join-Path $feedDir 'commit.txt') -Value (git rev-parse HEAD).Trim() -Encoding ascii
 if ($haveKey) {
-  Run node @('scripts/release/make-feed.mjs', '--dir', $dest, '--channel', $Channel, '--version', $Version,
+  Sign @('--dir', $dest, '--channel', $Channel, '--version', $Version,
     '--base-url', "https://github.com/$PublicRepo/releases/download/v$Version", '--notes-file', $notes, '--key-file', $UpdateKey, '--out', (Join-Path $feedDir "$Channel.json"))
 } else {
   Run node @('scripts/release/make-feed.mjs', '--dir', $dest, '--sums-only')
-  Write-Host "No update feed was written: the update signing key is not on this PC ($UpdateKey). The files can be tried, but not published from here." -ForegroundColor Yellow
+  Write-Host "No update feed was written: it was not signed with the update signing key ($UpdateKey). The files can be tried, but not published from here." -ForegroundColor Yellow
 }
 
 Write-Host ""

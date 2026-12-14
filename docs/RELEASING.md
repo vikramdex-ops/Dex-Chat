@@ -127,12 +127,20 @@ apps, in the hub's mirror and in the hub's own updates. No setting turns this of
 - **Where it is.** `%USERPROFILE%\.dexterity-connect-build\update-signing.key` on the release PC, readable
   by that Windows user only. The public half is in `UPDATE_KEYS` in `packages/core/src/feed.ts`. The private
   key never goes into this repository (it is public), to GitHub, into a chat or an e-mail.
-- **Back it up, offline.** Copy the file to a USB stick (or print it) and lock that away, away from
-  this PC. Do it once, before the first signed release.
-- **Making it** (done once): `node scripts/release/make-update-key.mjs`. It prints the public key only, and
-  never replaces a key that is already there.
+- **Its passphrase.** The file opens only with a passphrase, so a program that reads the file cannot sign with
+  it. A person types it at the start of each release; it is not saved anywhere, and is never put in a
+  command, a variable or a script. `Build-Release.ps1` therefore publishes only from a terminal window.
+- **Putting the passphrase on it** (done once, for the key made on 13 Dec 2026): in a terminal window, from the
+  repository folder, `node scripts/release/make-update-key.mjs --protect`. It is typed twice, at least 14
+  characters. The key stays the same one, so nothing changes for installed apps.
+- **Back it up, offline.** After that, copy the file to a USB stick and lock that away, away from this PC,
+  and keep the passphrase somewhere else. Destroy any copy made before: it opens without the passphrase.
+  Do it once, before the first signed release.
+- **Making it** (done once): `node scripts/release/make-update-key.mjs`. It asks for a passphrase, prints the
+  public key only, and never replaces a key that is already there.
 - **What the scripts do.** `make-feed.mjs` signs the feed and reads it back as the apps do.
-  `Build-Release.ps1 -Publish` stops at the start when the key is missing, and checks the signed feed with
+  `Build-Release.ps1 -Publish` stops at the start when the key is missing, has no passphrase or the
+  passphrase is wrong, and checks the signed feed with
   `verify-feed.mjs` (the apps' own check and keys) just before it pushes it. Without the key a build is
   still made, but no feed. The hand-run GitHub workflow publishes the files only, never a feed.
 
@@ -144,7 +152,7 @@ apps, in the hub's mirror and in the hub's own updates. No setting turns this of
 3. When everyone has that release, sign with the new key, and remove the old public key from `UPDATE_KEYS`.
    An app still on an older version then has to be installed by hand once.
 
-**If the key is lost** and there is no backup, the installed apps and hubs cannot be updated over the
+**If the key or its passphrase is lost** and there is no backup, the installed apps and hubs cannot be updated over the
 feed any more; they go on working as they are. Make a new key, put it in `UPDATE_KEYS` in place of the old one,
 publish, and have everyone install that release once by hand from the release page (and run the hub setup on
 the hub PC). Updates work by themselves again after that.
