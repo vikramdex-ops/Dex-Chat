@@ -83,7 +83,7 @@ export class Pointers {
         if (!s.viewers.has(deviceId) && s.viewers.size >= MAX_VIEWERS) throw new PointerError(`Up to ${MAX_VIEWERS} people can look together.`);
         s.viewers.set(deviceId, me.id);
         // ask the conversation to look too (a file: only people who can open it hear about it)
-        if (d.invite === true && typeof d.convId === 'string' && this.host.messaging.isMember(d.convId, me.id)) {
+        if (d.invite === true && typeof d.convId === 'string' && this.host.messaging.isMember(d.convId, me.id) && !this.host.messaging.guestsApart(d.convId, me.id)) {
           const key = `${s.id}:${me.id}`;
           const last = this.invited.get(key) ?? 0;
           if (Date.now() - last > 30_000) {

@@ -60,7 +60,7 @@ test('a group the office made with both companies works while someone from the o
   await o.priya.request('conv.leave', { convId: group.id });
   await assert.rejects(send(ana, group.id, 'now alone'), NO);
   await assert.rejects(ana.request('msg.edit', { messageId: m.id, body: 'now alone' }), NO);
-  await assert.rejects(ana.request('room.start', { convId: group.id }), NO);
+  await assert.rejects(ana.request('room.start', { convId: group.id, video: false }), NO);
 });
 
 test('a Direct two companies already had is closed for sending, forwarding and calling; it can still be read', async () => {
@@ -72,8 +72,36 @@ test('a Direct two companies already had is closed for sending, forwarding and c
   for (const u of [me(ana), me(bo)]) db.prepare('INSERT INTO conv_members (conv_id, user_id, joined_at) VALUES (?, ?, ?)').run('old-direct', u, now);
   assert.equal((await direct(bo, me(ana))).id, 'old-direct');
   await assert.rejects(send(bo, 'old-direct', 'hi'), NO);
-  await assert.rejects(bo.request('room.start', { convId: 'old-direct' }), NO);
+  await assert.rejects(bo.request('room.start', { convId: 'old-direct', video: false }), NO);
   const m = await send(bo, sp.id, 'in the Space');
   await assert.rejects(bo.request('msg.forward', { messageId: m.id, convIds: ['old-direct'] }), NO);
   assert.equal((await bo.request('msg.list', { convId: 'old-direct' })).messages.length, 0);
+});
+
+test('nor through a note, a whiteboard, a pointer or a call that was already running there', async () => {
+  const { o, ana, bo } = await setting();
+  const group = await direct(o.priya, me(ana), me(bo));
+  const note = await ana.request('note.save', { convId: group.id, title: 'Shared', body: 'with the office here' });
+  const board = await ana.request('board.create', { convId: group.id, title: 'Sketch' });
+  const text = { t: 'text' as const, id: 'x1', color: '#000000', x: 1, y: 1, size: 16, text: 'hi' };
+  await ana.request('board.draw', { boardId: board.id, op: text });
+  const room = await ana.request('room.start', { convId: group.id, video: false });
+  await o.priya.request('conv.leave', { convId: group.id });
+
+  await assert.rejects(bo.request('note.save', { id: note.id, title: 'Shared', body: 'alone now' }), NO);
+  await assert.rejects(bo.request('note.save', { convId: group.id, title: 'New', body: 'alone now' }), NO);
+  await assert.rejects(bo.request('board.create', { convId: group.id, title: 'alone now' }), NO);
+  await assert.rejects(bo.request('board.rename', { boardId: board.id, title: 'alone now' }), NO);
+  await assert.rejects(bo.request('board.draw', { boardId: board.id, op: { ...text, id: 'x2' } }), NO);
+  await assert.rejects(bo.request('room.join', { roomId: room.id }), NO);
+  await assert.rejects(bo.request('room.start', { convId: group.id, video: false }), NO);
+  const asked: unknown[] = [];
+  ana.on('event', (name: string, data: unknown) => { if (name === 'point.invite') asked.push(data); });
+  await bo.request('point.join', { surface: `board:${board.id}`, convId: group.id, invite: true, name: 'alone now' });
+  await bo.request('ping'); // the hub has answered after it
+  await new Promise((r) => setTimeout(r, 100));
+  assert.deepEqual(asked, []);
+  // still readable, and a note of their own is theirs
+  assert.equal((await bo.request('note.get', { id: note.id })).body, 'with the office here');
+  await bo.request('note.save', { title: 'Mine', body: 'private' });
 });

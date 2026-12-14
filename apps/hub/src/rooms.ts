@@ -663,11 +663,11 @@ export class Rooms {
         const convId = String(d.convId ?? '');
         const members = this.host.members(convId);
         if (!members.includes(me.id)) throw new RoomError('Conversation not found.');
-        const apart = this.host.apart?.(convId, me.id);
-        if (apart) throw new RoomError(apart);
         // one Room per conversation: starting again joins the running one
         const running = [...this.rooms.values()].find((r) => r.convId === convId && !r.parentId && !r.purpose);
         if (running) return this.handleOp('room.join', me, deviceId, { roomId: running.id, fromOutside });
+        const apart = this.host.apart?.(convId, me.id);
+        if (apart) throw new RoomError(apart);
         const meeting = this.host.meetings ? this.host.meetings.forConv(convId, me.id) : null;
         const ownSpace = meeting && (meeting.kind === 'instant' || meeting.kind === 'personal');
         if (members.length < 2 && !ownSpace) throw new RoomError('There is no one else here to call.');
@@ -711,6 +711,8 @@ export class Rooms {
         const r = this.get(d.roomId, me);
         if (r.participants.some((p) => p.deviceId === deviceId)) return this.view(r, this.isHost(r, me.id));
         if (r.parentId) throw new RoomError('A host moves people into breakout rooms. Join the meeting itself.');
+        const apart = this.host.apart?.(r.convId, me.id);
+        if (apart) throw new RoomError(apart);
         if (r.purpose) throw new RoomError(r.purpose.kind === 'lounge' ? 'Come into a lounge from its Space.' : 'Join a support session from its ticket.');
         if (r.locked && !this.isHost(r, me.id)) throw new RoomError('The host has locked this meeting. Ask them to unlock it.');
         if (this.mustWait(r, me)) throw new RoomError('This meeting has a lobby: join it with its meeting ID so the host can let you in.');
