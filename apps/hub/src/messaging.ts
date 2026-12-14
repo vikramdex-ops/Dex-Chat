@@ -147,6 +147,7 @@ const POLICY_FIELDS = ['postPolicy', 'addPolicy', 'mentionPolicy', 'pinPolicy', 
 const POLICY_COLUMN: Record<(typeof POLICY_FIELDS)[number], string> = { postPolicy: 'post_policy', addPolicy: 'add_policy', mentionPolicy: 'mention_policy', pinPolicy: 'pin_policy', linkPolicy: 'link_policy' };
 
 const MAX_BODY = 8000;
+const OTHER_COMPANY = 'Guests cannot message or call guests of another company here. Write in the Space you share, or ask someone from the office to start a group chat.';
 /** An end-to-end encrypted message is larger than its text (base64 and a key per device). */
 const MAX_SEALED = 96_000;
 const EMOJI_RE = /^[\p{Extended_Pictographic}\p{Emoji_Component}‍️]{1,16}$/u;
@@ -422,6 +423,26 @@ export class Messaging {
     // asked of the table itself: a guest whose devices are all signed out is still a guest
     const guests = new Set((this.db.prepare("SELECT id FROM users WHERE role = 'guest'").all() as Array<{ id: string }>).map((u) => u.id));
     return ids.filter((u) => guests.has(u));
+  }
+
+  /**
+   * Guests of different companies meet only where the office brought them together. Is one of these people a guest
+   * of another company than `guestId`? Companies are what their invites say; no company is never the same one.
+   */
+  private otherCompany(guestId: string, ids: string[]): boolean {
+    const company = new Map((this.db.prepare("SELECT id, guest_company AS c FROM users WHERE role = 'guest'").all() as Array<{ id: string; c: string | null }>)
+      .map((u) => [u.id, (u.c ?? '').trim().replace(/\s+/g, ' ').toLowerCase()]));
+    const own = company.get(guestId);
+    return ids.some((u) => u !== guestId && company.has(u) && (!own || company.get(u) !== own));
+  }
+
+  /** Why a guest may not write or call in this Direct: guests of another company are in it, and nobody from the office. Null when they may. */
+  guestsApart(convId: string, userId: string): string | null {
+    if (this.conv(convId)?.kind !== 'direct' || !this.guestsAmong([userId]).length) return null;
+    const members = this.members(convId);
+    if (!this.otherCompany(userId, members)) return null;
+    const staff = this.db.prepare("SELECT 1 FROM users WHERE id = ? AND role NOT IN ('guest', 'bot')");
+    return members.some((u) => staff.get(u)) ? null : OTHER_COMPANY;
   }
 
   /**
@@ -1070,6 +1091,7 @@ export class Messaging {
           // a guest taken out of it does not open it again (its last line would come with it); only a new invite does that
           if (existing && me.role === 'guest' && !this.inNow(existing.id, me.id)) throw new MsgError('Your access to this conversation has ended.');
           if (existing) return this.view(existing, me.id);
+          if (me.role === 'guest' && this.otherCompany(me.id, others)) throw new MsgError(OTHER_COMPANY);
           // someone from the office starting a conversation with a guest in it: as for inviting a guest to a one-to-one
           const directGuests = me.role === 'guest' ? [] : this.guestsAmong(others);
           const no = directGuests.length ? this.guestEntry?.error('direct', me, directGuests) : null;
@@ -1781,6 +1803,8 @@ export class Messaging {
         if (!msg || msg.deleted) throw new MsgError('Message not found.');
         this.requireMember(msg.conv_id, me.id);
         if (msg.author_id !== me.id) throw new MsgError('You can only edit your own messages.');
+        const apart = me.role === 'guest' ? this.guestsApart(msg.conv_id, me.id) : null;
+        if (apart) throw new MsgError(apart);
         if (msg.ref) throw new MsgError('A reference cannot be edited. Delete it and share it again.');
         this.checkWindow(msg, 'edited');
         const raw = typeof d.body === 'string' ? d.body.replace(/\r\n/g, '\n').trim() : '';
@@ -1974,6 +1998,8 @@ export class Messaging {
     body = this.guardText(body, c.id);
     const plain = extra.poll || extra.ref ? null : this.plainReason(me, c, body, fileIds.length > 0);
     if (c.everyone && me.role === 'guest') throw new MsgError('Guests cannot post in the Office space.');
+    const apart = me.role === 'guest' ? this.guestsApart(c.id, me.id) : null;
+    if (apart) throw new MsgError(apart);
     if (c.deleted_at) throw new MsgError('This Space was deleted.');
     if (c.archived) throw new MsgError('This Space is archived. Restore it to post again.');
     // announcement Spaces: only moderators start new messages (everyone can still reply in side-tracks)

@@ -61,6 +61,8 @@ export interface RoomsCore {
 
 export interface RoomHost {
   members(convId: string): string[];
+  /** Why a guest may not call in this conversation (guests of another company, and nobody from the office); null when they may. */
+  apart?(convId: string, userId: string): string | null;
   /** A conversation's kind (a call in a Direct one is never written down, unless everyone in it agrees to make it a meeting). */
   convKind?(convId: string): 'direct' | 'space' | null;
   deliverToUsers(userIds: string[], name: EventName, data: unknown): void;
@@ -661,6 +663,8 @@ export class Rooms {
         const convId = String(d.convId ?? '');
         const members = this.host.members(convId);
         if (!members.includes(me.id)) throw new RoomError('Conversation not found.');
+        const apart = this.host.apart?.(convId, me.id);
+        if (apart) throw new RoomError(apart);
         // one Room per conversation: starting again joins the running one
         const running = [...this.rooms.values()].find((r) => r.convId === convId && !r.parentId && !r.purpose);
         if (running) return this.handleOp('room.join', me, deviceId, { roomId: running.id, fromOutside });

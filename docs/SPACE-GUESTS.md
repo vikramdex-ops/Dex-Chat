@@ -129,6 +129,11 @@ conversation an invite covers. Each grant has its own end date and its own invit
   the guest's longest access runs. *Extend* there lengthens every access they hold now.
 - **Adding a guest to another group** (*Add people*) makes a grant of its own, by whoever added them,
   ending when the guest's longest access does at that moment.
+- **Guests of two companies** in one group read each other there, and that is all: a guest cannot start a
+  one-to-one or a group chat with a guest of another company, nor write or call in one from before this
+  rule (it can still be read). The company is what the invite says, in any capitals or spacing; a guest
+  with none counts as another company. A group chat the office started with both works while someone from
+  the office is in it.
 - **Restoring a deleted group** does not bring back a guest whose access to it ended or ran out
   meanwhile. Someone from the office who was made a guest while the group was deleted comes back in it
   as a guest: not as its admin, and a group they owned passes on (as when an owner becomes a guest).

@@ -448,6 +448,7 @@ export class Hub {
     this.meetings.pageUrl = (meetingId) => this.meetPublic.pageUrl(meetingId);
     this.rooms = new Rooms({
       members: (convId) => this.messaging.members(convId),
+      apart: (convId, userId) => this.messaging.guestsApart(convId, userId),
       convKind: (convId) => this.messaging.convKind(convId),
       deliverToUsers: (userIds, name, data) => {
         // browser guests are not connections of the hub: their events go through the gateway
