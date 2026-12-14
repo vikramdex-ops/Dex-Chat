@@ -5,7 +5,7 @@ import type { Conversation, Message, PublicUser, RepeatRule } from '@dex/core';
 import { Dialog, Icon, ToggleRow, colorFor, useToast } from '../ui.tsx';
 import { REPEAT_LABEL, describeWhen, toLocalInput, whenPresets } from '../desk/store.ts';
 import { plainPreview, renderBody } from './format.tsx';
-import { holdUnread, useChat } from './store.ts';
+import { amGuest, holdUnread, useChat } from './store.ts';
 import { ConvTile, convTitle } from './Switchboard.tsx';
 import { kindLabel } from './spaceKind.ts';
 
@@ -125,8 +125,8 @@ export function RemindDialog({ message, users, meId, onClose }: {
   const [repeat, setRepeat] = useState<RepeatRule>('none');
   const [forUser, setForUser] = useState(meId);
   const [busy, setBusy] = useState(false);
-  // for a message, only people who can see it; otherwise anyone
-  const people = [...users.values()].filter((u) => u.role !== 'bot' && (!conv || conv.members.includes(u.id)))
+  // for a message, only people who can see it; otherwise anyone. A guest reminds only themselves
+  const people = [...users.values()].filter((u) => u.role !== 'bot' && (!conv || conv.members.includes(u.id)) && (u.id === meId || !amGuest()))
     .sort((a, b) => (a.id === meId ? -1 : b.id === meId ? 1 : a.displayName.localeCompare(b.displayName)));
   const save = async () => {
     if (!at) return;

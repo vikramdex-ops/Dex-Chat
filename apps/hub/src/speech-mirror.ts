@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { sendFile } from './send-file.ts';
 
 const ROUTE = /^\/speech-models\/([a-z0-9-]{1,40})\/([\w.\-]{1,80})$/;
 /** What a model folder may hold for the PCs: the graphs, the word list, and the licence texts. */
@@ -66,21 +67,8 @@ export class SpeechMirror {
         .catch((err) => { this.log('warn', 'speech model not listed', { model: id, error: (err as Error).message }); send(500, { error: 'the model could not be read' }); });
       return true;
     }
-    const file = path.join(this.dir, id, name);
-    if (!SERVED.test(name) || !fs.existsSync(file)) { send(404, { error: 'not found' }); return true; }
-    const size = fs.statSync(file).size;
-    const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '');
-    const headers = { 'content-type': 'application/octet-stream', 'accept-ranges': 'bytes', 'cache-control': 'no-store' };
-    if (range) {
-      const start = Number(range[1]);
-      const end = range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
-      if (start >= size || start > end) { res.writeHead(416, { 'content-range': `bytes */${size}` }); res.end(); return true; }
-      res.writeHead(206, { ...headers, 'content-length': end - start + 1, 'content-range': `bytes ${start}-${end}/${size}` });
-      if (req.method === 'HEAD') res.end(); else fs.createReadStream(file, { start, end }).pipe(res);
-    } else {
-      res.writeHead(200, { ...headers, 'content-length': size });
-      if (req.method === 'HEAD') res.end(); else fs.createReadStream(file).pipe(res);
-    }
+    if (!SERVED.test(name)) { send(404, { error: 'not found' }); return true; }
+    void sendFile(req, res, path.join(this.dir, id, name), { headers: { 'content-type': 'application/octet-stream', 'cache-control': 'no-store' }, log: this.log });
     return true;
   }
 }

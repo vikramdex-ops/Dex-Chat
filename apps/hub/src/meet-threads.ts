@@ -10,7 +10,7 @@ import {
   ACTION_TEXT_MAX, AGENDA_MAX, RESUME_MS, SLOT_EARLY_MS, SLOT_LATE_MS, actionTrigger, apRef, inWorkingHours, isWebGuest, mayChangeAction, occurrenceNo, ulid,
 } from '@dex/core';
 import type {
-  ActionChange, ActionPoint, ActionSource, ActionStatus, AgendaItem, Conversation, MeetCard, MeetLine, MeetOccurrence, MeetRecap, Message, MeetingKind,
+  EventName, ActionChange, ActionPoint, ActionSource, ActionStatus, AgendaItem, Conversation, MeetCard, MeetLine, MeetOccurrence, MeetRecap, Message, MeetingKind,
   PublicUser, RecapDecision, RecapFile, RecapLine, RecapNote, RecapPerson, RecapPoll, RecordingInfo, RoomChatLine, RoomInfo,
 } from '@dex/core';
 import { expand } from './calendar.ts';
@@ -85,7 +85,9 @@ export interface ThreadDeps {
   messaging: Messaging;
   userById(id: string): PublicUser | null;
   activeUsers(): PublicUser[];
-  deliver(userIds: string[], name: string, data: (uid: string) => unknown): void;
+  /** Guests who were on a Calendar meeting at that moment and were taken off it since. */
+  wereOn?(eventId: string, at: number): string[];
+  deliver(userIds: string[], name: EventName, data: (uid: string) => unknown): void;
   /** The account that posts the thread's cards (the system bot). */
   cardAuthor(): PublicUser | null;
   /** A short Direct message to someone (overdue reminders). */
@@ -228,7 +230,19 @@ export class MeetThreads {
       WHERE o.conv_id = ? AND a.user_id = ? LIMIT 1`).get(convId, userId);
   }
 
+  /**
+   * Someone who was in this occurrence reads it afterwards without being in its thread. Not a guest who was in the
+   * thread and left it or was taken out: their access to the conversation, its meetings included, is over.
+   */
   private attendedOcc(occId: string, userId: string): boolean {
+    return this.cameTo(occId, userId) && !this.endedFor(occId, userId);
+  }
+
+  private endedFor(occId: string, userId: string): boolean {
+    return this.d.userById(userId)?.role === 'guest' && this.d.messaging.wasTakenOut(this.occ(occId)?.conv_id ?? '', userId);
+  }
+
+  private cameTo(occId: string, userId: string): boolean {
     return !!this.db.prepare('SELECT 1 FROM meeting_attendance a JOIN meet_occ_rooms r ON r.room_id = a.room_id WHERE r.occ_id = ? AND a.user_id = ? LIMIT 1').get(occId, userId);
   }
 
@@ -801,7 +815,8 @@ export class MeetThreads {
     const live = o ?? this.currentOcc(convId);
     const all = this.db.prepare(`SELECT a.* FROM action_points a JOIN messages m ON m.id = a.message_id WHERE a.conv_id = ? AND m.deleted = 0 AND a.status != 'dropped' ORDER BY a.n`).all(convId) as unknown as ApRow[];
     if (!live) return { actions: all.map((r) => this.apView(r)), next };
-    const before = all.filter((r) => r.occ_id !== live.id && r.created_at < live.started_at && (r.status === 'open' || (r.done_at ?? 0) >= live.started_at));
+    // a guest reads the points of the meeting, not what is open from others
+    const before = o && me.role === 'guest' ? [] : all.filter((r) => r.occ_id !== live.id && r.created_at < live.started_at && (r.status === 'open' || (r.done_at ?? 0) >= live.started_at));
     const mine = all.filter((r) => r.occ_id === live.id);
     return { actions: [...before.map((r) => this.apView(r, null, true)), ...mine.map((r) => this.apView(r))], next };
   }
@@ -906,7 +921,7 @@ export class MeetThreads {
   }
 
   private mayRead(o: OccRow, me: PublicUser): boolean {
-    return this.d.messaging.isMember(o.conv_id, me.id) || this.attendedOcc(o.id, me.id) || o.host_id === me.id;
+    return this.d.messaging.isMember(o.conv_id, me.id) || this.attendedOcc(o.id, me.id) || (o.host_id === me.id && !this.endedFor(o.id, me.id));
   }
 
   recap(me: PublicUser, occurrenceId: unknown): MeetRecap {
@@ -926,7 +941,7 @@ export class MeetThreads {
       return { userId, name: guestNames.get(userId) ?? this.d.userById(userId)?.displayName ?? list[list.length - 1].name, guest: !!list[0].guest, position: list.find((s) => s.position)?.position ?? null, firstJoin: Math.min(...spans.map((x) => x[0])), lastLeave: Math.max(...spans.map((x) => x[1])), totalMs: total, joins };
     }).sort((a, b) => a.firstJoin - b.firstJoin);
     const came = new Set(attendance.map((p) => p.userId));
-    const invited = o.event_id ? this.attendees(o.event_id) : this.isOwn(o.conv_id) ? this.d.messaging.members(o.conv_id) : [];
+    const invited = o.event_id ? [...new Set([...this.attendees(o.event_id), ...(this.d.wereOn?.(o.event_id, o.started_at) ?? [])])] : this.isOwn(o.conv_id) ? this.d.messaging.members(o.conv_id) : [];
     const absent = invited.filter((u) => !came.has(u) && this.active(u));
     // what was shared while it ran; someone who is not in the thread sees only the meeting chat's part
     const inWindow = member
@@ -952,7 +967,8 @@ export class MeetThreads {
       const voters = (this.db.prepare('SELECT COUNT(DISTINCT user_id) AS n FROM poll_votes WHERE message_id = ?').get(p.message_id) as { n: number }).n;
       return { messageId: p.message_id, question: p.question, options: texts.map((text, i) => ({ text, votes: votes.find((v) => v.option === i)?.n ?? 0 })), voters };
     }) : [];
-    const decisions: RecapDecision[] = member ? (this.db.prepare(`SELECT d.message_id, d.tree, m.author_id, m.created_at FROM decisions d JOIN messages m ON m.id = d.message_id WHERE m.conv_id = ? AND m.created_at BETWEEN ? AND ? AND m.deleted = 0 ORDER BY m.created_at`)
+    // the office's decisions are its own (dec.* is refused to a guest)
+    const decisions: RecapDecision[] = member && me.role !== 'guest' ? (this.db.prepare(`SELECT d.message_id, d.tree, m.author_id, m.created_at FROM decisions d JOIN messages m ON m.id = d.message_id WHERE m.conv_id = ? AND m.created_at BETWEEN ? AND ? AND m.deleted = 0 ORDER BY m.created_at`)
       .all(o.conv_id, o.started_at, end) as Array<{ message_id: string; tree: string; author_id: string; created_at: number }>).map((x) => {
       let question = 'Decision';
       try { question = String((JSON.parse(x.tree) as { prompt?: string }).prompt ?? question); } catch { /* keep */ }
@@ -978,8 +994,8 @@ export class MeetThreads {
 
   /** A file said in the meeting chat opens for those who attended that occurrence, even outside the thread. */
   mayReadFile(userId: string, fileId: string): boolean {
-    return !!this.db.prepare(`SELECT 1 FROM meet_lines l JOIN meet_occ_rooms r ON r.occ_id = l.occ_id JOIN meeting_attendance a ON a.room_id = r.room_id
-      WHERE l.file_id = ? AND a.user_id = ? LIMIT 1`).get(fileId, userId);
+    return (this.db.prepare(`SELECT DISTINCT l.occ_id FROM meet_lines l JOIN meet_occ_rooms r ON r.occ_id = l.occ_id JOIN meeting_attendance a ON a.room_id = r.room_id
+      WHERE l.file_id = ? AND a.user_id = ?`).all(fileId, userId) as Array<{ occ_id: string }>).some((r) => !this.endedFor(r.occ_id, userId));
   }
 
   private nameOf(userId: string, occId: string): string {

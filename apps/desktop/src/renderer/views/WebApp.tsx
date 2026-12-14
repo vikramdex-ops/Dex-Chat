@@ -7,6 +7,8 @@ import { parseSetupCode } from '@dex/core/remote';
 import type { AppState, WebPushState } from '../../shared/bridge.ts';
 import logo from '../app-icon.svg';
 import { Dialog, Icon, sayProblem, useToast } from '../ui.tsx';
+import { deviceWord, pushLines, pushWords } from '../web-device.ts';
+import type { DeviceWord } from '../web-device.ts';
 import './webapp.css';
 
 const ASKED_KEY = 'dex-push-asked';
@@ -67,7 +69,7 @@ export function InstallGuide({ state }: { state: AppState }) {
           <img className="mark" src={logo} alt="" />
           <span className="wa-caption mono">Dexterity Connect · for iPhone</span>
           <h1 className="balance">This is the iPhone app</h1>
-          <p className="lede">Open this page on your iPhone: point its camera at the code on your PC. On an Android phone, install the app from the download page instead; on a PC, use the desktop app.</p>
+          <p className="lede">Open this page on your iPhone: point its camera at the code on your PC. On an Android phone, install the app from the download page instead; on a PC, use the desktop app. Here as a guest? Open the link from your invite: it works in this browser, with nothing to install.</p>
         </div>
         <button className="btn ghost" onClick={() => web.continueInBrowser()}>Use it in this browser</button>
         <p className="faint" style={{ fontSize: 12.5, margin: 0 }}>In a browser it works while the page is open. Notifications need the iPhone app on the Home Screen.</p>
@@ -117,21 +119,15 @@ export function InstallGuide({ state }: { state: AppState }) {
   );
 }
 
-const PUSH_LINE: Record<WebPushState, string> = {
-  unsupported: 'This browser cannot show notifications from web apps. On an iPhone they need iOS 16.4 or later (Settings ▸ General ▸ Software Update).',
-  'not-installed': 'Add Dexterity Connect to your Home Screen first: an iPhone shows notifications only for apps there.',
-  off: 'Off. Messages reach you while the app is open.',
-  denied: 'Blocked for Dexterity Connect. Turn them on in the iPhone\'s Settings ▸ Notifications ▸ Dexterity.',
-  on: 'On. Your office sends them through Apple\'s push service, encrypted so only this iPhone can read them.',
-};
-
-/** Preferences ▸ Notifications on this iPhone. */
+/** Preferences ▸ Notifications on this device (an iPhone, or whatever the browser runs on). */
 export function WebPushSettings({ state }: { state: AppState }) {
   const web = window.dex.web;
   const toast = useToast();
   const [st, setSt] = useState<WebPushState | null>(null);
   const [busy, setBusy] = useState(false);
   const [guide, setGuide] = useState(false);
+  const word = deviceWord(web?.device, navigator.userAgent);
+  const words = pushWords(word);
   useEffect(() => { void web?.pushState().then(setSt).catch(() => setSt('unsupported')); }, [web, state.phase]);
   if (!web || !st) return null;
   const act = async (fn: () => Promise<unknown>) => {
@@ -142,10 +138,10 @@ export function WebPushSettings({ state }: { state: AppState }) {
   };
   return (
     <section>
-      <h3>{web.device === 'ipad' ? 'On this iPad' : 'On this iPhone'}</h3>
+      <h3>{words.heading}</h3>
       <div className="setting">
         <Icon name="bell" className="lead" />
-        <div className="txt"><div>Notifications</div><div className="faint">{PUSH_LINE[st]}</div></div>
+        <div className="txt"><div>Notifications</div><div className="faint">{pushLines(word)[st]}</div></div>
         {st === 'off' ? <button className="btn primary" disabled={busy || state.phase !== 'ready'} onClick={() => void act(() => web.enablePush())}>Turn on</button>
           : st === 'on' ? <button className="btn" disabled={busy} onClick={() => void act(() => web.disablePush())}>Turn off</button>
           : st === 'not-installed' ? <button className="btn" onClick={() => setGuide(true)}><Icon name="add-box" size={15} />How to add it</button>
@@ -154,15 +150,15 @@ export function WebPushSettings({ state }: { state: AppState }) {
       {st === 'on' && (
         <div className="setting">
           <Icon name="send" className="lead" />
-          <div className="txt"><div>Test notification</div><div className="faint">Your office sends one to this iPhone now.</div></div>
+          <div className="txt"><div>Test notification</div><div className="faint">{words.test}</div></div>
           <button className="btn" disabled={busy} onClick={() => void act(async () => { const r = await web.testPush(); toast(r.ok ? 'Test notification sent' : r.error ?? 'The test did not go through.', !r.ok); })}>Send a test</button>
         </div>
       )}
       <div className="setting">
         <Icon name="info" className="lead" />
         <div className="txt">
-          <div>What works differently on iPhone</div>
-          <div className="faint">Calls ring only while the app is open: iPhone does not let web apps ring in the background. Messages to an end-to-end encrypted conversation say only "New encrypted message" until you open the app. Screen sharing needs the desktop app.</div>
+          <div>{words.differs}</div>
+          <div className="faint">{words.how}</div>
         </div>
       </div>
       {guide && <Dialog title="Add to Home Screen" onClose={() => setGuide(false)}><InstallGuide state={state} /></Dialog>}
@@ -192,7 +188,7 @@ export function WebPushPrompt({ state }: { state: AppState }) {
       </div>
       <div className="row-actions">
         <button className="btn ghost sm" onClick={done}>Not now</button>
-        <button className="btn primary sm" disabled={busy} onClick={() => { setBusy(true); void web.enablePush().then((st) => { if (st !== 'on') sayProblem(PUSH_LINE[st] ?? 'Notifications were not turned on.'); }, sayProblem).finally(done); }}>Turn on</button>
+        <button className="btn primary sm" disabled={busy} onClick={() => { setBusy(true); void web.enablePush().then((st) => { if (st !== 'on') sayProblem(pushLines(deviceWord(web.device, navigator.userAgent))[st] ?? 'Notifications were not turned on.'); }, sayProblem).finally(done); }}>Turn on</button>
       </div>
     </div>
   );
@@ -202,9 +198,9 @@ export function WebPushPrompt({ state }: { state: AppState }) {
  * What the web app calls the device it runs on, and where a code is copied from: an iPhone or iPad
  * (Safari), or a computer's browser (a guest's laptop opening the link from their invite).
  */
-export function webDevice(): { name: 'iPhone' | 'iPad' | 'computer'; browser: string } {
-  const d = window.dex.web?.device;
-  return d === 'iphone' ? { name: 'iPhone', browser: 'Safari' } : d === 'ipad' ? { name: 'iPad', browser: 'Safari' } : { name: 'computer', browser: 'your browser' };
+export function webDevice(): { name: DeviceWord; browser: string } {
+  const name = deviceWord(window.dex.web?.device, navigator.userAgent);
+  return { name, browser: name === 'iPhone' || name === 'iPad' ? 'Safari' : 'your browser' };
 }
 
 /** The welcome screen in the web app: paste the code (on iPhone, from Safari; iOS shows its own Paste button). */

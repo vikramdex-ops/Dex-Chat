@@ -6,11 +6,16 @@
     Build-Release.cmd -Publish                build, then publish to the release page and the update feed
     Build-Release.cmd -Channel beta -Publish  publish to the beta channel (people who opted in)
     Build-Release.cmd -SkipAndroid            Windows app and hub only
+    Build-Release.cmd -AddMac -Version <v> -Channel stable
+                                              add the macOS installers GitHub built to the update feed, once
+                                              they match what the mac workflow's own run recorded
 
   Needs: Node.js 22, Git. For the Android APK: JDK 21 and the Android SDK (ANDROID_HOME).
   The hub setup is built with NSIS: the copy the Windows app's build downloads is used, or an
   installed NSIS (winget install NSIS.NSIS).
-  For -Publish: the GitHub CLI (gh), signed in with access to the public release repository.
+  For -Publish: the GitHub CLI (gh), signed in with access to the public release repository, and the
+  update signing key: installed apps refuse a feed that is not signed with it, so without the key
+  nothing is published. The key stays on this PC; it is never printed, copied or sent anywhere.
   See docs/RELEASING.md for the one-time setup.
 #>
 [CmdletBinding()]
@@ -21,6 +26,12 @@ param(
   [switch] $Publish,
   [switch] $SkipAndroid,
   [switch] $SkipTests,
+  [switch] $AddMac,
+  # with -AddMac: the commit the release was built from, when this PC did not build it
+  [string] $Commit = '',
+  # with -AddMac: put these in the place of other macOS installers already in the signed feed
+  [switch] $ReplaceMac,
+  [string] $UpdateKey = (Join-Path $env:USERPROFILE '.dexterity-connect-build\update-signing.key'),
   [string] $PublicRepo = 'dexterity-admin/dexterity-connect'
 )
 $ErrorActionPreference = 'Stop'
@@ -35,6 +46,23 @@ function Run($exe, [string[]] $argv) {
 }
 function Have($cmd) { return [bool](Get-Command $cmd -ErrorAction SilentlyContinue) }
 
+# The update feed installed apps read: the branch update-feed of the public repository.
+function Get-Feed($dir) {
+  Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue
+  Run gh @('auth', 'setup-git')
+  git clone --quiet --depth 1 --branch update-feed "https://github.com/$PublicRepo.git" $dir
+  if ($LASTEXITCODE -ne 0) { Fail 'Could not fetch the update feed branch (update-feed).' }
+}
+function Push-Feed($dir, $message) {
+  # the last thing before it goes out: the same check, with the same built-in keys, as the installed apps make
+  Run node @('scripts/release/verify-feed.mjs', '--feed', (Join-Path $dir "$Channel.json"), '--channel', $Channel, '--version', $Version)
+  Push-Location $dir
+  Run git @('add', "$Channel.json")
+  Run git @('-c', 'user.name=Dexterity Connect release', '-c', 'user.email=noreply@users.noreply.github.com', 'commit', '-q', '-m', $message)
+  Run git @('push', '-q', 'origin', 'update-feed')
+  Pop-Location
+}
+
 # ------------------------------------------------------------------ checks
 Step 'Checking this PC'
 if (-not (Have node)) { Fail 'Node.js is not installed. Install Node.js 22 LTS from https://nodejs.org and run this again.' }
@@ -45,10 +73,13 @@ if ($root -match '^[Cc]:') { Write-Host "Note: the repository is on drive C: ($r
 $dirty = git status --porcelain
 if ($dirty) { Write-Host 'Note: there are uncommitted changes; they go into this build.' -ForegroundColor Yellow }
 $branch = (git rev-parse --abbrev-ref HEAD).Trim()
-$commit = (git rev-parse --short HEAD).Trim()
+$shortCommit = (git rev-parse --short HEAD).Trim()
 if (-not $Channel) { $Channel = if ($branch -eq 'main') { 'stable' } else { 'beta' } }
 
-$android = -not $SkipAndroid
+$haveKey = Test-Path -LiteralPath $UpdateKey -PathType Leaf
+if (($Publish -or $AddMac) -and -not $haveKey) { Fail "The update signing key is not on this PC ($UpdateKey). Installed apps refuse a feed that is not signed with it, so nothing is published. See 'The update signing key' in docs/RELEASING.md." }
+
+$android = -not $SkipAndroid -and -not $AddMac
 if ($android) {
   # the Android SDK: this shell's ANDROID_HOME, or the user's (a shell opened before it was set has none)
   $sdk = $env:ANDROID_HOME; if (-not $sdk) { $sdk = $env:ANDROID_SDK_ROOT }
@@ -75,10 +106,69 @@ if ($android) {
     Write-Host "Android: SDK $sdk, JDK $jdk"
   }
 }
-if ($Publish -and -not (Have gh)) { Fail 'Publishing needs the GitHub CLI: install it from https://cli.github.com, run "gh auth login", then run this again.' }
-if ($Publish) {
+if (($Publish -or $AddMac) -and -not (Have gh)) { Fail 'Publishing needs the GitHub CLI: install it from https://cli.github.com, run "gh auth login", then run this again.' }
+if ($Publish -or $AddMac) {
   gh auth status 2>$null | Out-Null
   if ($LASTEXITCODE -ne 0) { Fail 'The GitHub CLI is not signed in. Run "gh auth login" and run this again.' }
+}
+
+# ------------------------------------------------------------------ -AddMac: the macOS installers
+# GitHub builds them after a release is out (.github/workflows/mac.yml), but cannot put them in the
+# feed: the feed is signed, and the key is only here. This adds them and signs the feed again.
+if ($AddMac) {
+  if (-not $Version) { Fail 'Which release? Add -Version <version> (and -Channel beta for a beta).' }
+  if (-not (Test-Path 'node_modules\@noble\curves')) { Run npm @('ci') }
+  Step "Adding the macOS installers of $Version to the $Channel feed"
+  $macDir = Join-Path $env:TEMP "dexconnect-mac-$Version"
+  Remove-Item -Recurse -Force $macDir -ErrorAction SilentlyContinue
+  New-Item -ItemType Directory -Force $macDir | Out-Null
+  Run gh @('release', 'download', "v$Version", '--repo', $PublicRepo, '--dir', $macDir, '-p', "DexterityConnect-$Version-mac-arm64.dmg", '-p', "DexterityConnect-$Version-mac-x64.dmg")
+  foreach ($cpu in 'arm64', 'x64') { if (-not (Test-Path (Join-Path $macDir "DexterityConnect-$Version-mac-$cpu.dmg"))) { Fail "The release has no macOS installer for $cpu yet. Wait for the mac workflow to finish (Actions -> mac)." } }
+
+  # The release page is not proof of what they are: anyone who can write to it can swap a file. The mac
+  # workflow's own run in the source repository recorded their SHA-256 (artifact mac-sha256), so they must
+  # match that, from a run of the workflow on main, for the commit this release was built from. The workflow
+  # itself must be the one in this checkout: otherwise whoever can push to main could have it record anything.
+  Step 'Checking them against the run that built them'
+  $recorded = Join-Path $Out "$Version\feed\commit.txt"
+  if (-not $Commit -and (Test-Path -LiteralPath $recorded)) { $Commit = (Get-Content -LiteralPath $recorded -Raw).Trim() }
+  if ($Commit -notmatch '^[0-9a-f]{40}$') { Fail "Which commit was $Version built from? This PC has no record of it ($recorded). Add -Commit <the full 40-character commit>, from the PC that built it." }
+  if ((git config --get remote.origin.url) -notmatch 'github\.com[:/]([^/]+/[^/]+?)(\.git)?/?$') { Fail 'The source repository (git remote origin) is not on GitHub, so the mac workflow cannot be checked.' }
+  $source = $Matches[1]
+  Run git @('fetch', '-q', 'origin', '+refs/heads/main:refs/remotes/origin/main')
+  $json = gh run list --repo $source --workflow mac.yml --branch main --event workflow_dispatch --status success --limit 100 --json 'databaseId,displayTitle,headSha'
+  if ($LASTEXITCODE -ne 0) { Fail "Could not read the workflow runs of $source. The GitHub CLI must be signed in as an account that can read it." }
+  $macRunId = $null; $changed = $false
+  foreach ($r in ($json | Out-String | ConvertFrom-Json)) {
+    if ($r.displayTitle -cne "mac $Version" -or $r.headSha -notmatch '^[0-9a-f]{40}$') { continue }
+    git merge-base --is-ancestor $r.headSha refs/remotes/origin/main
+    if ($LASTEXITCODE -ne 0) { continue }
+    git diff --quiet $r.headSha HEAD -- .github/workflows/mac.yml
+    if ($LASTEXITCODE -eq 0) { $macRunId = $r.databaseId; break }
+    $changed = $true
+  }
+  if (-not $macRunId -and $changed) { Fail "The mac workflow that built $Version is not the one in this checkout (.github/workflows/mac.yml). See what changed on main, update this checkout when it is right, and run this again." }
+  if (-not $macRunId) { Fail "No finished run of the mac workflow for $Version was found in $source (Actions -> mac). Run it again for this release:  gh workflow run mac.yml --ref main -f version=$Version -f channel=$Channel -f commit=$Commit" }
+  $recordDir = Join-Path $env:TEMP "dexconnect-mac-record-$Version"
+  Remove-Item -Recurse -Force $recordDir -ErrorAction SilentlyContinue
+  gh run download $macRunId --repo $source -n mac-sha256 --dir $recordDir
+  if ($LASTEXITCODE -ne 0) { Fail "Run $macRunId has no record of what it built (GitHub keeps it for 90 days). Run the mac workflow again for $Version, then this." }
+  Run node @('scripts/release/check-mac.mjs', '--record', (Join-Path $recordDir 'mac-sha256.json'), '--dir', $macDir, '--version', $Version, '--commit', $Commit)
+
+  $macFeed = Join-Path $env:TEMP "dexconnect-feed-$Version"
+  Get-Feed $macFeed
+  $feedFile = Join-Path $macFeed "$Channel.json"
+  $replace = if ($ReplaceMac) { @('--replace') } else { @() }
+  Run node (@('scripts/release/make-feed.mjs', '--add-to', $feedFile, '--dir', $macDir, '--channel', $Channel, '--version', $Version,
+    '--base-url', "https://github.com/$PublicRepo/releases/download/v$Version", '--key-file', $UpdateKey, '--out', $feedFile) + $replace)
+  git -C $macFeed add "$Channel.json"
+  git -C $macFeed diff --cached --quiet
+  if ($LASTEXITCODE -eq 0) { Write-Host 'The feed already has them.' -ForegroundColor Green; exit 0 }
+  Push-Feed $macFeed "${Channel}: $Version macOS installers"
+  # jsDelivr keeps the feed for up to 12 hours: ask it to fetch it again (best effort)
+  try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 20 "https://purge.jsdelivr.net/gh/$PublicRepo@update-feed/$Channel.json" | Out-Null } catch { }
+  Write-Host "Macs now update themselves to $Version." -ForegroundColor Green
+  exit 0
 }
 
 # version: major.minor from the app, then the date and hour, so every build is newer than the last
@@ -89,7 +179,7 @@ if (-not $Version) {
 $build = [int]($Version.Split('.')[-1])
 $dest = Join-Path $Out $Version
 New-Item -ItemType Directory -Force $dest | Out-Null
-Write-Host "Version $Version ($Channel) from $branch @ $commit -> $dest"
+Write-Host "Version $Version ($Channel) from $branch @ $shortCommit -> $dest"
 
 # ------------------------------------------------------------------ build
 Step 'Installing dependencies (npm ci)'
@@ -141,7 +231,10 @@ Expand-Archive -Force -LiteralPath $llamaZip -DestinationPath $llamaDir
 foreach ($n in @('llama-server.exe', 'llama-server-impl.dll', 'llama.dll', 'llama-common.dll', 'mtmd.dll', 'libomp.dll', 'LICENSE-LLVM-OpenMP')) { Copy-Item (Join-Path $llamaDir $n) $pkg }
 Get-ChildItem -LiteralPath $llamaDir -Filter 'ggml*.dll' | Copy-Item -Destination $pkg
 Copy-Item apps/hub/packaging/* $pkg
-Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/winsw/winsw/releases/download/v2.12.0/WinSW-x64.exe' -OutFile (Join-Path $pkg 'DexterityConnectHubService.exe')
+# the service wrapper (WinSW, MIT), pinned and checked: it runs as the SYSTEM service
+$winsw = Join-Path $pkg 'DexterityConnectHubService.exe'
+Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/winsw/winsw/releases/download/v2.12.0/WinSW-x64.exe' -OutFile $winsw
+if ((Get-FileHash -LiteralPath $winsw -Algorithm SHA256).Hash -ne '05B82D46AD331CC16BDC00DE5C6332C1EF818DF8CEEFCD49C726553209B3A0DA') { throw 'WinSW v2.12.0 does not match its recorded SHA-256' }
 Compress-Archive -Force -Path $pkg -DestinationPath (Join-Path $dest "DexterityConnectHub-$Version-win-x64.zip")
 # the installer for the server PC, from the same files (apps/hub/installer/hub-setup.nsi)
 Run node @('apps/hub/scripts/build-setup.mjs', '--stage', $pkg, '--version', $Version, '--out', (Join-Path $dest "DexterityConnectHub-Setup-$Version.exe"))
@@ -172,8 +265,16 @@ if (-not (Test-Path $notes) -or -not (Get-Content $notes)) { git log --no-merges
 
 Step 'Checksums and the update feed'
 $feedDir = Join-Path $dest 'feed'
-Run node @('scripts/release/make-feed.mjs', '--dir', $dest, '--channel', $Channel, '--version', $Version,
-  '--base-url', "https://github.com/$PublicRepo/releases/download/v$Version", '--notes-file', $notes, '--out', (Join-Path $feedDir "$Channel.json"))
+# what -AddMac later holds the macOS installers to
+New-Item -ItemType Directory -Force $feedDir | Out-Null
+Set-Content -LiteralPath (Join-Path $feedDir 'commit.txt') -Value (git rev-parse HEAD).Trim() -Encoding ascii
+if ($haveKey) {
+  Run node @('scripts/release/make-feed.mjs', '--dir', $dest, '--channel', $Channel, '--version', $Version,
+    '--base-url', "https://github.com/$PublicRepo/releases/download/v$Version", '--notes-file', $notes, '--key-file', $UpdateKey, '--out', (Join-Path $feedDir "$Channel.json"))
+} else {
+  Run node @('scripts/release/make-feed.mjs', '--dir', $dest, '--sums-only')
+  Write-Host "No update feed was written: the update signing key is not on this PC ($UpdateKey). The files can be tried, but not published from here." -ForegroundColor Yellow
+}
 
 Write-Host ""
 Write-Host "Built:" -ForegroundColor Green
@@ -213,19 +314,12 @@ Run gh (@('release', 'edit', "v$Version", '--repo', $PublicRepo, '--draft=false'
 
 # the feed installed apps read (branch update-feed of the public repository)
 $feedRepo = Join-Path $env:TEMP "dexconnect-feed-$Version"
-Remove-Item -Recurse -Force $feedRepo -ErrorAction SilentlyContinue
-Run gh @('auth', 'setup-git')
-git clone --quiet --depth 1 --branch update-feed "https://github.com/$PublicRepo.git" $feedRepo
-if ($LASTEXITCODE -ne 0) { Fail 'Could not fetch the update feed branch (update-feed).' }
+Get-Feed $feedRepo
 Copy-Item (Join-Path $feedDir "$Channel.json") (Join-Path $feedRepo "$Channel.json") -Force
-Push-Location $feedRepo
-Run git @('add', "$Channel.json")
-Run git @('-c', 'user.name=Dexterity Connect release', '-c', 'user.email=noreply@users.noreply.github.com', 'commit', '-q', '-m', "${Channel}: $Version")
-Run git @('push', '-q', 'origin', 'update-feed')
-Pop-Location
+Push-Feed $feedRepo "${Channel}: $Version"
 
 # macOS installers: this PC cannot build them, so GitHub does (.github/workflows/mac.yml) from this
-# same commit and adds them to the release and the feed. Only when the commit is on GitHub and
+# same commit and adds them to the release; -AddMac then adds them to the feed. Only when the commit is on GitHub and
 # nothing uncommitted went into this build; otherwise the Mac build would not match it.
 # The release is already out, so nothing here may stop the script: git and gh write progress on
 # stderr, which Windows PowerShell 5.1 turns into errors under ErrorActionPreference Stop.
@@ -250,3 +344,4 @@ try {
 Write-Host ""
 Write-Host "Published $Version on the $Channel channel. Installed apps pick it up within the hour." -ForegroundColor Green
 Write-Host "Release page: https://github.com/$PublicRepo/releases/tag/v$Version"
+Write-Host "For Macs: when the mac workflow has finished, run:  Build-Release.cmd -AddMac -Version $Version -Channel $Channel" -ForegroundColor Yellow

@@ -6,7 +6,7 @@ import { addWraps, isSealed, sealsFiles } from '@dex/core/e2e';
 import { encryptionRequiredMessage } from '@dex/core/e2e-client';
 import { applyDlp, dlpBlockedMessage } from '@dex/core/dlp';
 import type { DlpRule } from '@dex/core/dlp';
-import type { Conversation, DeletedGroup, NotifyLevel, FileInfo, FlowEvent, FormField, FormView, Message, MessagePreview, Ops, PollView, PublicUser, ReportItem } from '@dex/core';
+import type { EventName, Conversation, DeletedGroup, NotifyLevel, FileInfo, FlowEvent, FormField, FormView, Message, MessagePreview, Ops, PollView, PublicUser, ReportItem } from '@dex/core';
 import type { FileStore } from './files.ts';
 
 export class MsgError extends Error {}
@@ -154,7 +154,7 @@ const EMOJI_RE = /^[\p{Extended_Pictographic}\p{Emoji_Component}‍️]{1,16}$/u
 export class Messaging {
   private readonly db: DatabaseSync;
   /** Delivers an event to a set of users (all their connected devices). */
-  private readonly deliver: (userIds: string[], name: string, data: (userId: string) => unknown) => void;
+  private readonly deliver: (userIds: string[], name: EventName, data: (userId: string) => unknown) => void;
   private readonly users: () => PublicUser[];
   private readonly files: FileStore;
   /** Called before a message is edited or deleted (compliance keeps earlier versions). */
@@ -293,6 +293,8 @@ export class Messaging {
     // Side-track replies count as unread since this version. Hubs from before never counted them, so
     // the replies already there are taken as read: only those sent from now on are counted.
     db.exec('CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+    // an open Space or the Office Space that someone made a guest was taken out of (wasTakenOut)
+    db.exec('CREATE TABLE IF NOT EXISTS conv_left (conv_id TEXT NOT NULL, user_id TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (conv_id, user_id))');
     // (one transaction: the newest reply and the mark are read and written together, and the first value written stays)
     db.exec('BEGIN IMMEDIATE');
     try {
@@ -396,6 +398,26 @@ export class Messaging {
   readonly onDeleted: Array<(convId: string) => void> = [];
   readonly onRestored: Array<(convId: string) => void> = [];
 
+  /** Told when a guest is no longer in a conversation, however that came about: their call, pointers and meetings there end too. */
+  /** `deleted`: only because the Space was deleted, so it may come back to them. */
+  readonly onGuestOut: Array<(convId: string, guestId: string, actorId: string, deleted: boolean) => void> = [];
+  private guestOut(convId: string, ids: string[], actorId: string, deleted = false): void {
+    for (const g of this.guestsAmong(ids)) for (const f of this.onGuestOut) f(convId, g, actorId, deleted);
+  }
+
+  /**
+   * Was this person in the conversation once, and then left it or was taken out? For a guest, who keeps nothing
+   * of a conversation after that. (Someone who was only ever let into one meeting was never in it.)
+   */
+  wasTakenOut(convId: string, userId: string): boolean {
+    if (this.isMember(convId, userId)) return false;
+    if (this.conv(convId)?.deleted_at) return true;
+    if (this.db.prepare('SELECT 1 FROM conv_left WHERE conv_id = ? AND user_id = ?').get(convId, userId)) return true;
+    if (this.guestGrants && this.db.prepare('SELECT 1 FROM guest_grants WHERE conv_id = ? AND user_id = ? AND ended_at IS NOT NULL LIMIT 1').get(convId, userId)) return true;
+    return (this.db.prepare(`SELECT system FROM messages WHERE conv_id = ? AND system IS NOT NULL AND instr(system, ?) > 0`).all(convId, userId) as Array<{ system: string }>)
+      .some((r) => { const s = parseSystem(r.system); return (s?.kind === 'removed' || s?.kind === 'left') && s.users.includes(userId); });
+  }
+
   private guestsAmong(ids: string[]): string[] {
     // asked of the table itself: a guest whose devices are all signed out is still a guest
     const guests = new Set((this.db.prepare("SELECT id FROM users WHERE role = 'guest'").all() as Array<{ id: string }>).map((u) => u.id));
@@ -428,6 +450,7 @@ export class Messaging {
     this.pushConv(convId);
     // apps from before this read it as "removed"; newer ones say whose access ended and why
     this.notice(convId, actorId, 'removed', [guestId], name, undefined, why === 'expired' ? 'guestExpired' : 'guestEnded');
+    this.guestOut(convId, [guestId], actorId);
   }
 
   private wasIn(c: ConvRow): string[] {
@@ -529,6 +552,10 @@ export class Messaging {
    * Someone from the office was made a guest: they stop being an admin of any Space, and the Spaces they own
    * pass on (as when an owner leaves). A Space with nobody from the office left in it keeps no working owner:
    * an administrator of the office looks after it.
+   *
+   * They leave the Office Space, and each open Space they were in only because anyone from the office may be:
+   * joined by themselves, put there as a default, or made by them. An open Space someone else put them in by
+   * name (Add people, or among the people it was made with) stays, as do private Spaces and Direct conversations.
    */
   demotedToGuest(userId: string, actorId: string): void {
     const owned = this.db.prepare("SELECT id FROM conversations WHERE kind = 'space' AND everyone = 0 AND deleted_at IS NULL AND created_by = ?").all(userId) as Array<{ id: string }>;
@@ -539,7 +566,50 @@ export class Messaging {
       if (heir) { this.handOn(id, heir); this.notice(id, actorId, 'owner', [heir]); }
       touched.add(id);
     }
+    for (const c of this.leaveOpen(userId, actorId)) {
+      this.deliver([userId], 'conv.removed', () => ({ convId: c.id }));
+      touched.add(c.id);
+      if (!c.everyone) this.notice(c.id, actorId, 'removed', [userId]);
+    }
     for (const id of touched) this.pushConv(id);
+  }
+
+  /** The Spaces a person is in only by being from the office, where a guest is not to be: they are taken out, and nobody is told yet. */
+  private leaveOpen(userId: string, actorId: string): ConvRow[] {
+    const open = this.db.prepare(`SELECT c.* FROM conv_members m JOIN conversations c ON c.id = m.conv_id WHERE m.user_id = ? AND c.kind = 'space' AND c.deleted_at IS NULL AND (c.everyone = 1 OR c.private = 0)`).all(userId) as unknown as ConvRow[];
+    const gone = open.filter((c) => c.everyone || !this.addedByName(c, userId));
+    for (const c of gone) {
+      this.db.prepare('DELETE FROM conv_members WHERE conv_id = ? AND user_id = ?').run(c.id, userId);
+      this.db.prepare('INSERT INTO conv_left (conv_id, user_id, at) VALUES (?, ?, ?) ON CONFLICT(conv_id, user_id) DO UPDATE SET at = excluded.at').run(c.id, userId, Date.now());
+      this.guestOut(c.id, [userId], actorId);
+    }
+    return gone;
+  }
+
+  /**
+   * Once per hub (the hub calls it at start, in one transaction): people made a guest by a version that left them in
+   * the Office Space and in open Spaces are taken out of them, by the same rule as `demotedToGuest`. Says who left what.
+   */
+  settleGuests(): Array<{ userId: string; spaces: Array<{ id: string; name: string | null }> }> {
+    return (this.db.prepare("SELECT id FROM users WHERE role = 'guest' ORDER BY id").all() as Array<{ id: string }>)
+      .map(({ id }) => ({ userId: id, spaces: this.leaveOpen(id, id).map((c) => ({ id: c.id, name: c.name })) }))
+      .filter((r) => r.spaces.length > 0);
+  }
+
+  /**
+   * Did someone else put this person into the Space? The conversation's notices tell ("added", against "joined"
+   * by themselves), and so do a guest invite to it, and being in it from the moment someone else made it. Anything
+   * else counts as no. `joinedAt`: for someone not in it now (a deleted Space keeps who was in it).
+   */
+  private addedByName(c: ConvRow, userId: string, joinedAt?: number): boolean {
+    if (this.guestGrants && this.db.prepare(`SELECT 1 FROM guest_grants g LEFT JOIN guest_invites i ON i.id = g.invite_id WHERE g.conv_id = ? AND g.user_id = ? AND g.ended_at IS NULL
+      AND (g.invite_id IS NULL OR instr(i.space_ids, g.conv_id) > 0) LIMIT 1`).get(c.id, userId)) return true;
+    const last = (this.db.prepare('SELECT author_id, system FROM messages WHERE conv_id = ? AND system IS NOT NULL AND instr(system, ?) > 0 ORDER BY id DESC').all(c.id, userId) as Array<{ author_id: string; system: string }>)
+      .map((r) => ({ by: r.author_id, s: parseSystem(r.system) })).find((r) => (r.s?.kind === 'added' || r.s?.kind === 'joined') && r.s.users.includes(userId));
+    if (last) return last.s!.kind === 'added' && last.by !== userId;
+    if (c.created_by === userId) return false;
+    const at = joinedAt ?? (this.db.prepare('SELECT joined_at FROM conv_members WHERE conv_id = ? AND user_id = ?').get(c.id, userId) as { joined_at: number } | undefined)?.joined_at;
+    return at !== undefined && at - c.created_at < 2000;
   }
 
   /** Called on the hub timer: timed mutes end. */
@@ -598,7 +668,13 @@ export class Messaging {
       const names = this.files.forMessage(r.id).map((f) => f.name);
       body = names.length ? `📎 ${names.length === 1 ? names[0] : `${names.length} files`}` : '';
     }
-    return { id: r.id, authorId: r.author_id, body, createdAt: r.created_at };
+    const authorName = this.goneName(convId, r.author_id);
+    return { id: r.id, authorId: r.author_id, ...(authorName ? { authorName } : {}), body, createdAt: r.created_at };
+  }
+
+  /** The name of someone who wrote in a conversation and is no longer in it; undefined while they are (the people list has them). */
+  private goneName(convId: string, authorId: string): string | undefined {
+    return (this.db.prepare('SELECT display_name AS n FROM users WHERE id = ? AND NOT EXISTS (SELECT 1 FROM conv_members WHERE conv_id = ? AND user_id = ?)').get(authorId, convId, authorId) as { n: string } | undefined)?.n;
   }
 
   /** `lastReply`: the conversation's newest reply when already looked up (the same for every viewer). */
@@ -733,14 +809,15 @@ export class Messaging {
     }
     const replies = r.parent_id ? null : this.db.prepare('SELECT COUNT(*) AS n, MAX(created_at) AS last FROM messages WHERE parent_id = ? AND deleted = 0').get(r.id) as { n: number; last: number | null };
     const mentions = (this.db.prepare('SELECT user_id FROM mentions WHERE message_id = ?').all(r.id) as Array<{ user_id: string }>).map((x) => x.user_id);
+    const authorName = this.goneName(r.conv_id, r.author_id);
     return {
-      id: r.id, convId: r.conv_id, authorId: r.author_id, body: r.deleted ? '' : r.body, parentId: r.parent_id,
+      id: r.id, convId: r.conv_id, authorId: r.author_id, ...(authorName ? { authorName } : {}), body: r.deleted ? '' : r.body, parentId: r.parent_id,
       createdAt: r.created_at, editedAt: r.edited_at, deleted: !!r.deleted, pinned: !!r.pinned, pinnedUntil: r.pinned ? r.pin_until ?? null : null, reactions,
       mentions: r.body.includes('<@all>') && !r.deleted ? ['all', ...mentions] : mentions,
       replyCount: replies?.n ?? 0, lastReplyAt: replies?.last ?? null, clientId: r.client_id,
       files: r.deleted ? [] : this.files.forMessage(r.id),
       forwardedFrom: r.forwarded && !r.deleted ? parseForward(r.forwarded) : null,
-      system: r.system ? parseSystem(r.system) : null,
+      system: r.system ? this.systemFor(parseSystem(r.system), viewer) : null,
       removed: r.deleted && r.removed_by && r.removed_by !== r.author_id ? { by: r.removed_by, reason: r.removed_reason ?? null } : null,
       inReplyTo: r.reply_to ? (() => { const p = this.message(r.reply_to!); return p ? { messageId: p.id, authorId: p.author_id } : null; })() : null,
       poll: r.deleted ? null : this.pollView(r.id, viewer),
@@ -749,6 +826,12 @@ export class Messaging {
       ...(r.deleted || !this.extraView ? {} : this.extraView(r)),
       ...Object.assign({}, ...this.viewExtras.map((f) => f(r, viewer))),
     };
+  }
+
+  /** A guest reads that someone is away and until when; not why, nor who stands in for them. */
+  private systemFor(s: Message['system'], viewer: string | null): Message['system'] {
+    if (s?.kind !== 'away' || !viewer || !this.guestsAmong([viewer]).length) return s;
+    return { kind: 'away', users: s.users.slice(0, 1), ...(s.until ? { until: s.until } : {}) };
   }
 
   /** Cards other parts of the hub attach to messages (flows, tools), looked up by the message. */
@@ -848,7 +931,8 @@ export class Messaging {
     const members = this.members(msg.conv_id);
     // polls, forms and Decisions carry each person's own answers; references what each person may open
     // and what an office-wide automation did carries its name for administrators only
-    const own = (v: Message) => !!(v.poll || v.form || v.decision || v.ref || v.auto?.runs.some((r) => r.sheet === null));
+    // and an away notice says less to a guest
+    const own = (v: Message) => !!(v.poll || v.form || v.decision || v.ref || v.system?.kind === 'away' || v.auto?.runs.some((r) => r.sheet === null));
     this.deliver(members, name, own(view) ? (uid) => this.messageView(msg, uid) : () => view);
     // a reply also changes the parent's reply count
     if (msg.parent_id) {
@@ -983,6 +1067,8 @@ export class Messaging {
           if (others.length > 49) throw new MsgError('A Direct conversation can have up to 50 people. Create a Space instead.');
           const key = [me.id, ...others].sort().join(',');
           const existing = this.db.prepare('SELECT * FROM conversations WHERE direct_key = ?').get(key) as ConvRow | undefined;
+          // a guest taken out of it does not open it again (its last line would come with it); only a new invite does that
+          if (existing && me.role === 'guest' && !this.inNow(existing.id, me.id)) throw new MsgError('Your access to this conversation has ended.');
           if (existing) return this.view(existing, me.id);
           // someone from the office starting a conversation with a guest in it: as for inviting a guest to a one-to-one
           const directGuests = me.role === 'guest' ? [] : this.guestsAmong(others);
@@ -1047,6 +1133,7 @@ export class Messaging {
         this.pushConv(c.id, before.filter((u) => u !== me.id));
         this.notice(c.id, me.id, 'left', [me.id]);
         if (heir) this.notice(c.id, me.id, 'owner', [heir]);
+        this.guestOut(c.id, [me.id], me.id);
         return { ok: true };
       }
 
@@ -1132,6 +1219,7 @@ export class Messaging {
         this.pushConv(c.id, before.filter((u) => u !== uid));
         this.notice(c.id, me.id, 'removed', [uid]);
         if (heir) this.notice(c.id, me.id, 'owner', [heir]);
+        this.guestOut(c.id, [uid], me.id);
         return this.view(this.conv(c.id)!, me.id);
       }
 
@@ -1267,6 +1355,7 @@ export class Messaging {
         this.deliver(rows.map((r) => r.user_id), 'conv.removed', () => ({ convId: c.id }));
         this.audit(me.id, 'conv.delete', c.id, { name: c.name, members: rows.length });
         for (const f of this.onDeleted) f(c.id);
+        this.guestOut(c.id, rows.map((r) => String(r.user_id)), me.id, true);
         return { ok: true } satisfies Ops['conv.delete']['res'];
       }
 
@@ -1285,6 +1374,8 @@ export class Messaging {
             if (!who) continue;
             // a guest whose access to it has ended or run out since does not come back with it
             if (who.role === 'guest' && !this.guestAllowed(c.id, String(r.user_id))) continue;
+            // nor does someone made a guest who was in an open Space only by being from the office
+            if (who.role === 'guest' && !c.private && !this.addedByName(c, String(r.user_id), Number(r.joined_at))) continue;
             const keys = Object.keys(r).filter((k) => cols.has(k));
             // the list is as it was when the Space was deleted: someone made a guest (or an integration) since comes back in it,
             // not as its admin

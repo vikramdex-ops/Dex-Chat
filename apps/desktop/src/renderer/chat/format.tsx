@@ -3,6 +3,7 @@
 // (never HTML strings). Supports **bold**, *italic*, ~~strike~~, `code`, ``` blocks ```,
 // > quotes, lists, links, <@mentions>, #tags, <#Space> references and engineering
 // line-number references. What people wrote is never translated (the plain React runtime above).
+import { authorOf } from './author.ts';
 import { EmojiImg, customEmoji } from '../emoji.tsx';
 import { highlight } from './highlight.tsx';
 import { plainSnippet } from '../localsearch/tokenize.ts';
@@ -45,7 +46,7 @@ function MessageLink({ url, ctx }: { url: string; ctx: Ctx }) {
     return () => { live = false; };
   }, [id]);
   if (m === null) return <span className="msg-link-none"><span className="mlc-quiet">You don't have access to this message</span><ToolLink url={url} /></span>;
-  const who = m ? ctx.users.get(m.authorId)?.displayName ?? 'Someone' : '…';
+  const who = m ? authorOf(m, ctx.users) ?? 'Someone' : '…';
   const text = m ? (m.body || (m.files.length ? `📎 ${m.files[0].name}` : '')).replace(/<@([0-9A-Z]{26}|all)>/g, (_x, u: string) => `@${u === 'all' ? 'everyone' : ctx.users.get(u)?.displayName ?? 'someone'}`) : '';
   const reply = () => window.dispatchEvent(new CustomEvent('dex-open-message', { detail: { convId: m?.convId ?? convId, messageId: m?.parentId ?? id, parentId: m?.parentId ?? id } }));
   return (

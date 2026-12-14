@@ -11,7 +11,7 @@ import {
   APP_ID, DEFAULT_HUB_PORT, DISCOVERY_PORT, HUB_FEATURES, PROTOCOL_VERSION,
   accountKey, authPayload, deviceIdFor, verifySignature,
 } from '@dex/core';
-import type { ClientFrame, DeviceRecord, HubInfo, IceConfig, IceServer, OpName, RemoteConfig, RemoteView, Ops, PublicUser, Role, ServerFrame, Session, WindowsAccount } from '@dex/core';
+import type { EventName, ClientFrame, DeviceRecord, HubInfo, IceConfig, IceServer, OpName, RemoteConfig, RemoteView, Ops, PublicUser, Role, ServerFrame, Session, WindowsAccount } from '@dex/core';
 import { HubAnnouncer } from '@dex/core/discovery';
 import type { HubBeacon } from '@dex/core/discovery';
 import { Store } from './store.ts';
@@ -26,6 +26,8 @@ import { Org, OrgError } from './org.ts';
 import { Work, WorkError } from './work.ts';
 import { Calendar, CalError } from './calendar.ts';
 import { Guests, GuestError } from './guests.ts';
+import { guestEventRule, guestOp, orgForGuest, personForGuest, policyForGuest } from './guest-rules.ts';
+import type { Audience } from './guest-rules.ts';
 import { Compliance, ComplianceError } from './compliance.ts';
 import { Policies, PolicyError } from './policies.ts';
 import { Pairing, lanAddresses } from './pairing.ts';
@@ -118,7 +120,7 @@ export interface HubOptions {
    * The hub updating itself (hub-update.ts); `false` turns it off. Tests pass a feed, a stand-in
    * launcher and `unsupported: null` (by default only the installed Windows service updates itself).
    */
-  hubUpdate?: Partial<Pick<HubUpdateHost, 'feedUrls' | 'allowHttp' | 'launcher' | 'unsupported' | 'now' | 'checkEveryMs' | 'firstCheckDelayMs' | 'version'>> | false;
+  hubUpdate?: Partial<Pick<HubUpdateHost, 'feedUrls' | 'allowHttp' | 'trustedKeys' | 'launcher' | 'unsupported' | 'now' | 'checkEveryMs' | 'firstCheckDelayMs' | 'version'>> | false;
   /** UDP port for discovery; `false` disables discovery (tests). */
   discoveryPort?: number | false;
   /** Register the built-in 2026 holiday circular on first start (default on; most tests turn it off). */
@@ -163,6 +165,8 @@ interface Conn {
   idle: boolean;
   /** The iPhone web app is in the background (push.active false): pushes stand in for this connection. */
   background?: boolean;
+  /** A guest's: the people their app has been told of (everyone in the office has everyone). */
+  known?: Set<string>;
   /** An office PC's IT Support service (a machine device, no person), and how the machines reach it. */
   machineId?: string;
   machine?: MachineConn;
@@ -321,8 +325,8 @@ export class Hub {
       if ([...this.conns].some((c) => c.ready && c.userId === uid)) return Date.now();
       const r = this.store.db.prepare('SELECT MAX(last_seen) AS t FROM devices WHERE user_id = ?').get(uid) as { t: number | null };
       return r.t;
-    }, (state) => this.emit('work.updated', state));
-    this.calendar = new Calendar(this.store.db, this.messaging, () => this.store.activeUsers(), (userIds, name, data) => this.deliver(userIds, name, data), (name, data) => this.emit(name, data));
+    }, (state) => this.emit('work.updated', state, 'staff'));
+    this.calendar = new Calendar(this.store.db, this.messaging, () => this.store.activeUsers(), (userIds, name, data) => this.deliver(userIds, name, data), (name, data) => this.emit(name, data, 'staff'));
     this.guests = new Guests(this.store, this.messaging, (uid, deviceIds) => {
       // no more notifications to the phone or browser of a guest whose access is over
       for (const id of deviceIds) { this.missed.revoke(id); this.webPush.unsubscribe(id); }
@@ -336,7 +340,7 @@ export class Hub {
     this.guests.problem = (what, err) => this.log('error', what, { error: err.message });
     this.compliance = new Compliance(this.store, this.messaging, this.files);
     this.policies = new Policies(this.store, this.files, (p) => {
-      this.emit('policy.updated', p);
+      this.emit('policy.updated', p, 'everyone');
       // remote support turned off takes effect in sessions already running
       (this.helpdesk as HelpDesk | undefined)?.policyChanged(p);
       (this.machines as Machines | undefined)?.recheck();
@@ -345,7 +349,7 @@ export class Hub {
         if (c.remote && !this.outsideAllowed(c)) { this.send(c, { t: 'rejected', reason: 'Your office allows access from outside only from approved networks.' }); c.ws.close(); }
       }
     });
-    this.policies.linesChanged = (list) => this.emit('lines.updated', list);
+    this.policies.linesChanged = (list) => this.emit('lines.updated', list, 'staff');
     this.pairing = new Pairing(this.store);
     this.system = new SystemBot(this.store, this.messaging);
     this.missed = new MissedNotices(this.store.db, () => this.store.activeUsers(), (id) => this.files.forMessage(id).map((f) => f.name));
@@ -369,15 +373,15 @@ export class Hub {
       const have = new Set(rows.map((r) => r.user_id));
       return userIds.filter((u) => !have.has(u));
     };
-    this.messaging.onReport = () => this.emit('admin.reports', { open: this.messaging.openReports() }, (c) => this.isAdminConn(c));
-    this.emoji = new Emoji(this.store, this.files, (list) => this.emit('emoji.updated', list));
+    this.messaging.onReport = () => this.emit('admin.reports', { open: this.messaging.openReports() }, 'admins');
+    this.emoji = new Emoji(this.store, this.files, (list) => this.emit('emoji.updated', list, 'everyone'));
     this.files.isPublic = (id) => this.emoji.isEmojiFile(id);
     this.emoji.membersMay = () => this.policies.get().memberEmoji !== false;
-    this.emoji.stickersChanged = (list) => this.emit('sticker.updated', list);
+    this.emoji.stickersChanged = (list) => this.emit('sticker.updated', list, 'everyone');
     this.messaging.customEmoji = (name) => this.emoji.exists(name);
     this.commands = new Commands(this.store, this.messaging);
     this.workspace = new Workspace(this.store.db, this.messaging, (userIds, name, data) => this.deliver(userIds, name, data));
-    this.links = new Links({ store: this.store, messaging: this.messaging, files: this.files, visibleUsers: (u) => this.guests.visibleTo(u, this.store.activeUsers()),
+    this.links = new Links({ store: this.store, messaging: this.messaging, files: this.files, visibleUsers: (u) => this.peopleOf(u),
       event: (u, id) => { try { return this.calendar.handle('cal.get', u, { eventId: id }) as import('@dex/core').CalEvent; } catch { return null; } },
       meeting: (u, id) => {
         const meetings = this.meetings; // made a little further down; asked only once the hub runs
@@ -392,7 +396,7 @@ export class Hub {
     this.messaging.onReaction = (messageId, convId, userId, emoji, on) => this.reactionInsights.record(messageId, convId, userId, emoji, on);
     this.messaging.afterSend = (msg, author) => this.links.prefetch(msg, author);
     // a rename or an import of people can make a name from the drawing certain: they take that seat
-    this.org = new Org(this.store, (u) => { this.emit('user.updated', u); this.claimSeats(); }, (info) => this.emit('org.updated', info));
+    this.org = new Org(this.store, (u) => { this.emit('user.updated', u, { about: u.id }); this.claimSeats(); }, (info) => this.emit('org.updated', info, 'everyone'));
     this.desk = new Desk(this.store.db, this.messaging, this.files, (userIds, name, data) => this.deliver(userIds, name, data), (uid) => {
       const u = this.store.userById(uid);
       return u && this.store.activeUsers().some((a) => a.id === u.id) ? u : null;
@@ -401,26 +405,26 @@ export class Hub {
       store: this.store, messaging: this.messaging, desk: this.desk, files: this.files, system: this.system,
       deliver: (userIds, name, data) => this.deliver(userIds, name, data),
       log: (level, msg, extra) => this.log(level, msg, extra),
-      userAdded: (u) => this.emit('user.added', u),
+      userAdded: (u) => this.emit('user.added', u, { about: u.id }),
     });
     this.messaging.observe = (e) => this.flows.onEvent(e);
     this.messaging.keptTags = (id) => this.flows.tagsOf(id);
     // conversations with integrations (flows, sessions) and tools in conversations
     this.botflows = new BotFlows({
-      store: this.store, messaging: this.messaging, files: this.files, desk: this.desk, broadcast: (n, d) => this.emit(n, d), log: (l, m, e) => this.log(l, m, e),
+      store: this.store, messaging: this.messaging, files: this.files, desk: this.desk, broadcast: (n, d, to) => this.emit(n, d, to), visibleTo: (u) => this.peopleOf(u), log: (l, m, e) => this.log(l, m, e),
       deliver: (userIds, name, data) => this.deliver(userIds, name, () => data),
       // the office's working days are Nib's (made below; read when a job asks)
       calendar: () => ({ workdays: this.nib ? this.nib.workingDay().workdays : [1, 2, 3, 4, 5, 6] }),
       days: this.holidays,
     });
-    this.miniapps = new MiniApps({ store: this.store, messaging: this.messaging, files: this.files, deliver: (u, n, d) => this.deliver(u, n, d), broadcast: (n, d) => this.emit(n, d) });
+    this.miniapps = new MiniApps({ store: this.store, messaging: this.messaging, files: this.files, deliver: (u, n, d) => this.deliver(u, n, d), broadcast: (n, d) => this.emit(n, d, 'staff') });
     this.messaging.extraView = (r) => ({ ...this.botflows.view(r), ...this.miniapps.view(r) });
     this.messaging.onPosted = (author, convId, msg) => this.botflows.onPosted(author, convId, msg);
     this.commands.extra = { list: () => this.botflows.commandList(), run: (c, me, convId) => this.botflows.runCommand(c, me, convId) };
     this.relay = new Relay({
       // the address PCs use to reach this hub: the one it is bound to, or its office address
       announced: () => (this.opts.host && this.opts.host !== '0.0.0.0' ? this.opts.host : (lanAddresses(this.port)[0] ?? '127.0.0.1:0').split(':')[0]),
-      deliverToDevice: (deviceId, name, data) => { for (const c of this.conns) if (c.ready && c.deviceId === deviceId) this.send(c, { t: 'evt', name, data }); },
+      deliverToDevice: (deviceId, name, data) => this.toDevice(deviceId, name, data),
       log: (level, msg, meta) => this.log(level, msg, meta),
     }, opts.relayPorts);
     this.meetings = new Meetings(this.store.db, this.messaging, (uid) => {
@@ -455,7 +459,8 @@ export class Hub {
       visitorsOf: (ids) => this.meetGuests.visitors(ids),
       audit: (actor, action, target, meta) => this.store.audit(actor, action, target, meta ?? {}),
       track: this.reports,
-      broadcast: (name, data) => this.emit(name, data),
+      // who is in a call (room.busy)
+      broadcast: (name, data) => this.emit(name, data, { about: (data as { userId: string }).userId }),
       allowRecording: () => this.policies.get().allowRecording,
       ended: (room, missed, durationMs) => this.policies.logCall(room.id, room.convId, room.startedBy, room.video, missed, durationMs),
       relayAvailable: () => this.opts.relay !== false && this.relay.available(),
@@ -502,10 +507,10 @@ export class Hub {
       tell: (userIds, name, data) => this.deliver(userIds, name, () => data),
     });
     this.reports.recordingsFor = (roomId, viewer) => this.recordings.forRoom(roomId, viewer);
-    const deliverNow = (userIds: string[], name: string, data: unknown) => this.deliver(userIds, name, () => data);
+    const deliverNow = (userIds: string[], name: EventName, data: unknown) => this.deliver(userIds, name, () => data);
     this.helpdesk = new HelpDesk({ store: this.store, messaging: this.messaging, files: this.files, rooms: this.rooms, deliver: deliverNow,
       // someone leaving the IT desk loses an elevated session at once
-      broadcast: (name, data) => { this.emit(name, data); if (name === 'help.staff') (this.machines as Machines | undefined)?.recheck(); },
+      broadcast: (name, data) => { this.emit(name, data, 'staff'); if (name === 'help.staff') (this.machines as Machines | undefined)?.recheck(); },
       policy: () => this.policies.get(),
       devicesOf: (userId) => [...this.conns].filter((c) => c.ready && c.userId === userId && c.deviceId).map((c) => ({ deviceId: c.deviceId!, idle: c.idle, remote: c.remote })) });
     this.machines = new Machines({
@@ -520,14 +525,27 @@ export class Hub {
       // Space members see the lounge's name; everyone else only that the person is in a lounge
       where: (userId, lounge) => {
         const members = new Set(lounge ? this.messaging.members(lounge.convId) : []);
-        this.emit('lounge.where', { userId, loungeId: lounge?.id ?? null, name: lounge?.name ?? null }, (c) => !!c.userId && members.has(c.userId));
-        this.emit('lounge.where', { userId, loungeId: lounge?.id ?? null, name: null }, (c) => !c.userId || !members.has(c.userId));
+        const member = (c: Conn) => members.has(c.userId!);
+        this.emit('lounge.where', { userId, loungeId: lounge?.id ?? null, name: lounge?.name ?? null }, { about: userId }, member);
+        this.emit('lounge.where', { userId, loungeId: lounge?.id ?? null, name: null }, 'staff', (c) => !member(c));
+        // a guest outside that Space only hears that the person is in none of the lounges they know
+        this.emit('lounge.where', { userId, loungeId: null, name: null }, { about: userId }, (c) => !member(c) && this.store.isGuest(c.userId!));
       },
     });
     this.pointers = new Pointers({
       db: this.store.db, files: this.files, messaging: this.messaging, deliver: deliverNow,
-      deliverToDevice: (deviceId, name, data) => { for (const c of this.conns) if (c.ready && c.deviceId === deviceId) this.send(c, { t: 'evt', name, data }); },
+      deliverToDevice: (deviceId, name, data) => this.toDevice(deviceId, name, data),
+      sees: (viewerId, id) => { const v = this.store.userById(viewerId); return !!v && this.guests.sees(v, id); },
     });
+    // a guest out of a conversation is out of its call, its meetings and what they were looking at in it
+    this.messaging.onGuestOut.push((convId, guestId, by, deleted) => {
+      // calls and pointers live in memory: only once the change is certain
+      this.told(() => this.rooms.guestOut(convId, guestId, by));
+      this.calendar.guestOut(convId, guestId, this.meetThreads.isOwn(convId), deleted);
+      this.told(() => this.pointers.recheck(guestId));
+    });
+    this.messaging.onRestored.push((convId) => this.calendar.restored(convId, this.meetThreads.isOwn(convId)));
+    this.guests.onEnded = (userId) => this.calendar.guestEnded(userId);
     // files attached to a help ticket open for the people on it
     const readBefore = this.files.extraRead;
     this.files.extraRead = (userId, fileId) => readBefore(userId, fileId) || this.helpdesk.canRead(userId, fileId);
@@ -581,7 +599,7 @@ export class Hub {
       details: (u, eventId) => this.feeds.details(u, eventId),
       zone: () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata',
       deliver: (userIds, name, data) => this.deliver(userIds, name, () => data),
-      toAdmins: (name, data) => this.emit(name, data, (c) => this.isAdminConn(c)),
+      toAdmins: (name, data) => this.emit(name, data, 'admins'),
       tell: (uid, text, key) => this.system.tell(uid, text, key),
       audit: (actor, action, target, detail) => this.store.audit(actor, action, target, detail),
       log: (level, msg, extra) => this.log(level, msg, extra),
@@ -594,17 +612,17 @@ export class Hub {
       systemId: () => this.system.id,
       admins: () => this.store.activeUsers().filter((u) => isAdminRole(u.role)),
       tell: (uid, text, key) => this.system.tell(uid, text, key),
-      changed: (status) => this.emit('admin.backup', status, (c) => this.isAdminConn(c)),
+      changed: (status) => this.emit('admin.backup', status, 'admins'),
       audit: (actor, action, target, detail) => this.store.audit(actor, action, target, detail),
       log: (level, msg, extra) => this.log(level, msg, extra),
     });
     this.offboarding = new Offboarding({
       store: this.store, messaging: this.messaging, calendar: this.calendar, helpdesk: this.helpdesk, feeds: this.feeds, system: this.system,
       signOut: (uid, reason) => this.signOut(uid, reason),
-      broadcast: (name, data, adminsOnly) => {
+      broadcast: (name, data, to) => {
         // a leaver's seat is freed on the floor plan
         if (name === 'user.left') { try { this.seating.personLeft((data as { userId: string }).userId); } catch (err) { this.log('warn', 'seat not freed', { error: (err as Error).message }); } }
-        this.emit(name, data, adminsOnly ? (c) => this.isAdminConn(c) : undefined);
+        this.emit(name, data, to);
       },
       forgetNotify: (deviceId) => { this.missed.revoke(deviceId); this.webPush.unsubscribe(deviceId); },
       active: (uid) => this.canSignIn(uid),
@@ -614,7 +632,7 @@ export class Hub {
       dataDir: opts.dataDir,
       meta: (k) => this.store.meta(k, () => ''),
       setMeta: (k, v) => this.setMeta(k, v),
-      toAdmins: (name, data) => this.emit(name, data, (c) => this.isAdminConn(c)),
+      toAdmins: (name, data) => this.emit(name, data, 'admins'),
       audit: (actor, action, target, detail) => this.store.audit(actor, action, target, detail),
       log: (level, msg, extra) => this.log(level, msg, extra),
       digestPeople: () => this.nib.sheetsDigestPeople(),
@@ -625,7 +643,7 @@ export class Hub {
       dataDir: opts.dataDir,
       meta: (k) => this.store.meta(k, () => ''),
       setMeta: (k, v) => this.setMeta(k, v),
-      toAdmins: (name, data) => this.emit(name, data, (c) => this.isAdminConn(c)),
+      toAdmins: (name, data) => this.emit(name, data, 'admins'),
       audit: (actor, action, target, detail) => this.store.audit(actor, action, target, detail),
       log: (level, msg, extra) => this.log(level, msg, extra),
       now: () => this.nib.now(),
@@ -636,7 +654,7 @@ export class Hub {
       adopted: () => { this.nib.oneAdopted(); void this.nib.oneSync(true); },
     });
     this.nib = new Nib({
-      db: this.store.db, store: this.store, messaging: this.messaging, desk: this.desk, calendar: this.calendar, work: this.work, days: this.holidays, sheets: this.sheets, one: this.one, oneAdminChanged: () => this.emit('admin.one', this.one.adminView(), (c) => this.isAdminConn(c)),
+      db: this.store.db, store: this.store, messaging: this.messaging, desk: this.desk, calendar: this.calendar, work: this.work, days: this.holidays, sheets: this.sheets, one: this.one, oneAdminChanged: () => this.emit('admin.one', this.one.adminView(), 'admins'),
       deliver: (userIds, name, data) => this.deliver(userIds, name, data),
       online: (uid) => [...this.conns].some((c) => c.ready && c.userId === uid),
       busy: (uid) => {
@@ -647,8 +665,8 @@ export class Hub {
       },
       departments: () => this.org.info().departments,
       audit: (actor, action, target, detail) => this.store.audit(actor, action, target, detail ?? {}),
-      userChanged: (uid) => { const u = this.store.userById(uid); if (u) this.emit('user.updated', u); },
-      userAdded: (u) => this.emit('user.added', u),
+      userChanged: (uid) => { const u = this.store.userById(uid); if (u) this.emit('user.updated', u, { about: uid }); },
+      userAdded: (u) => this.emit('user.added', u, { about: u.id }),
       log: (level, msg, extra) => this.log(level, msg, extra),
     });
     this.toolNotices = new ToolNotices({
@@ -695,6 +713,7 @@ export class Hub {
     { const prev = this.messaging.onPosted; this.messaging.onPosted = (author, convId, msg) => { prev?.(author, convId, msg); try { this.waiting.onPosted(author, convId, msg); } catch (err) { this.log('warn', 'waiting on a posted message', { error: (err as Error).message }); } }; }
     { const prev = this.messaging.onReaction; this.messaging.onReaction = (messageId, convId, userId, emoji, on) => { prev?.(messageId, convId, userId, emoji, on); try { this.waiting.onReaction(messageId, userId, emoji, on); } catch (err) { this.log('warn', 'waiting on a reaction', { error: (err as Error).message }); } }; }
     this.meetThreads = new MeetThreads({
+      wereOn: (eventId, at) => this.calendar.wereOn(eventId, at),
       db: this.store.db, messaging: this.messaging,
       userById: (uid) => { const u = this.store.userById(uid); return u && this.store.activeUsers().some((a) => a.id === u.id) ? u : null; },
       activeUsers: () => this.store.activeUsers(),
@@ -842,9 +861,9 @@ export class Hub {
     this.seating = new Seating({
       db: this.store.db, store: this.store,
       // guests never see the floor plan
-      broadcast: (name, data) => this.emit(name, data, (c) => { const u = c.userId ? this.store.userById(c.userId) : null; return !!u && u.role !== 'guest' && u.role !== 'bot'; }),
+      broadcast: (name, data) => this.emit(name, data, 'staff'),
       tell: (uid, key, text) => { if (!this.nib.note(uid, key, text)) this.system.tell(uid, text, key); },
-      userChanged: (uid) => { const u = this.store.userById(uid); if (u) this.emit('user.updated', u); },
+      userChanged: (uid) => { const u = this.store.userById(uid); if (u) this.emit('user.updated', u, { about: uid }); },
       audit: (actor, action, target, detail) => this.store.audit(actor, action, target, detail ?? {}),
       log: (level, msg, extra) => this.log(level, msg, extra),
       calendar: () => this.botflows.calendar(),
@@ -873,6 +892,7 @@ export class Hub {
       this.messaging.ensureEveryoneSpace(owner.id);
       for (const u of this.store.activeUsers()) this.messaging.welcome(u.id);
     }
+    this.settleGuests();
     this.speechModels = new SpeechMirror({ dir: path.join(opts.dataDir, 'speech-models'), log: this.log });
     this.mirror = opts.updates === false ? null
       : new UpdateMirror({ ...(opts.updates ?? {}), dir: path.join(opts.dataDir, 'updates'), log: this.log });
@@ -882,7 +902,7 @@ export class Hub {
       version: hu.version ?? HUB_VERSION,
       unsupported: hu.unsupported !== undefined ? hu.unsupported : selfUpdateSupport(),
       launcher: hu.launcher ?? windowsLauncher(path.join(opts.dataDir, 'hub-update')),
-      feedUrls: hu.feedUrls, allowHttp: hu.allowHttp, now: hu.now, checkEveryMs: hu.checkEveryMs, firstCheckDelayMs: hu.firstCheckDelayMs,
+      feedUrls: hu.feedUrls, allowHttp: hu.allowHttp, trustedKeys: hu.trustedKeys, now: hu.now, checkEveryMs: hu.checkEveryMs, firstCheckDelayMs: hu.firstCheckDelayMs,
       meta: (k) => this.store.meta(k, () => ''),
       setMeta: (k, v) => this.setMeta(k, v),
       live: () => {
@@ -902,11 +922,13 @@ export class Hub {
       admins: () => this.store.activeUsers().filter((u) => isAdminRole(u.role)),
       tell: (uid, text, key) => this.system.tell(uid, text, key),
       audit: (actor, action, target, detail) => this.store.audit(actor, action, target, detail),
-      changed: (view) => this.emit('admin.hubUpdate', view, (c) => this.isAdminConn(c)),
+      changed: (view) => this.emit('admin.hubUpdate', view, 'admins'),
       log: (level, msg, extra) => this.log(level, msg, extra),
       setupLog: path.win32.join(process.env.ProgramData ?? 'C:\\ProgramData', 'Dexterity Connect Hub', 'setup.log'),
     });
     this.wss = new WebSocketServer({ server: this.server, path: '/ws', maxPayload: 1024 * 1024 });
+    // the HTTPS server's errors come here too (a port in use, no more handles), and one no one listens for ends the hub
+    this.wss.on('error', (err) => this.log('error', 'hub server error', { error: err.message }));
     this.meetGuests = new MeetGuests({
       rooms: this.rooms, meetings: this.meetings, webinars: () => this.webinars,
       send: (gid, frame) => this.gateway.sendGuest(gid, frame),
@@ -983,13 +1005,51 @@ export class Hub {
         this.ice.clear();
         this.store.audit(null, 'ice.set', null, { mode: 'cloudflare', keyId, by: 'cloudflare-setup' });
       },
-      changed: (view) => this.emit('admin.cloudflare', view, (c) => this.isAdminConn(c)),
+      changed: (view) => this.emit('admin.cloudflare', view, 'admins'),
       audit: (actor, action, detail) => this.store.audit(actor || null, action, null, detail),
       log: (level, msg, extra) => this.log(level, msg, extra),
     });
     // while stopping, apps that reconnect are turned away: an open socket would hold the stop up
-    this.wss.on('connection', (ws, req) => { if (this.stopping) ws.terminate(); else this.accept(ws, req); });
+    this.wss.on('connection', (ws, req) => {
+      // first, for every connection: a bad frame can come on one that is being turned away
+      ws.on('error', () => { /* close follows */ });
+      if (this.stopping) ws.terminate(); else this.accept(ws, req);
+    });
   }
+
+  /**
+   * Once per hub: guests whom a version before the guest rules left in the Office Space and in open Spaces are taken out,
+   * or they would still share the whole office. What each of them left is in the audit log, so an administrator can put
+   * someone back. All of it or none: a start that fails here is logged and the next one tries again.
+   */
+  private settleGuests(): void {
+    if (this.store.db.prepare("SELECT 1 FROM meta WHERE key = 'guests_settled'").get()) return;
+    try {
+      this.atomic(() => {
+        const since = Date.now();
+        for (const r of this.messaging.settleGuests()) {
+          const meetings = this.store.db.prepare(`SELECT e.id, e.title FROM event_attendees_out o JOIN events e ON e.id = o.event_id WHERE o.user_id = ? AND o.at >= ?`).all(r.userId, since);
+          this.store.audit(null, 'guest.leftOfficeSpaces', r.userId, { reason: 'made a guest before guests were kept out of them', spaces: r.spaces, meetings });
+        }
+        this.setMeta('guests_settled', String(since));
+      });
+    } catch (err) { this.log('error', 'guests not yet taken out of the Office Space', { error: (err as Error).message }); }
+  }
+
+  /** While changes are being written together: what to tell people and calls, kept until they are certain. */
+  private held: Array<() => void> | null = null;
+
+  /** Database changes that belong together: all of them or none, and nobody hears of them before they are written. */
+  private atomic<T>(work: () => T): T {
+    const held: Array<() => void> = this.held = [];
+    let out: T;
+    try { out = this.store.transaction(work); } finally { this.held = null; }
+    for (const f of held) { try { f(); } catch (err) { this.log('error', 'a change was written but not passed on', { error: (err as Error).message }); } }
+    return out;
+  }
+
+  /** Now, or once the changes being written are certain. */
+  private told(f: () => void): void { if (this.held) this.held.push(f); else f(); }
 
   /** Has an approved device and has not left the office: can use Dexterity Connect now. */
   private canSignIn(userId: string): boolean {
@@ -1007,9 +1067,10 @@ export class Hub {
   }
 
   /** An event to one device: an app's connection, or a browser guest or attendee through the gateway. */
-  private toDevice(deviceId: string, name: string, data: unknown): void {
+  private toDevice(deviceId: string, name: EventName, data: unknown): void {
+    if (this.held) { this.held.push(() => this.toDevice(deviceId, name, data)); return; }
     if (isWebGuestDevice(deviceId)) { this.meetGuests.toDevice(deviceId, name, data); return; }
-    for (const c of this.conns) if (c.ready && c.deviceId === deviceId) this.send(c, { t: 'evt', name, data });
+    for (const c of this.conns) if (c.ready && c.deviceId === deviceId) this.event(c, name, data);
   }
 
   get port(): number {
@@ -1198,15 +1259,28 @@ export class Hub {
   }
 
   // --------------------------------------------------------------- http
+  /** One web request. Whatever goes wrong with it ends that request, never the hub. */
   private http(req: IncomingMessage, res: ServerResponse): void {
+    const failed = (err: unknown) => {
+      // the first part of the path only: the rest can hold a token
+      this.log('error', 'web request failed', { method: req.method, path: (req.url ?? '').split(/[/?]/, 2).join('/'), error: (err as Error)?.message });
+      req.resume();
+      if (res.headersSent) { res.destroy(); return; }
+      res.writeHead(500, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+      res.end('{"error":"internal error"}');
+    };
+    try { this.webRoute(req, res)?.catch(failed); } catch (err) { failed(err); }
+  }
+
+  private webRoute(req: IncomingMessage, res: ServerResponse): Promise<void> | void {
     if (this.mirror?.handle(req, res)) return;
     if (this.speechModels.handle(req, res)) return;
-    if ((req.url ?? '').startsWith('/files')) { void this.fileRoute(req, res); return; }
+    if ((req.url ?? '').startsWith('/files')) return this.fileRoute(req, res);
     if ((req.url ?? '').startsWith('/notify/')) { this.missed.route(req, res); return; }
-    if ((req.url ?? '').startsWith('/api/bot/')) { void this.botRoute(req, res); return; }
-    if ((req.url ?? '').startsWith('/api/hooks/')) { void this.hookRoute(req, res); return; }
+    if ((req.url ?? '').startsWith('/api/bot/')) return this.botRoute(req, res);
+    if ((req.url ?? '').startsWith('/api/hooks/')) return this.hookRoute(req, res);
     if ((req.url ?? '').startsWith('/cal/')) { this.feeds.route(req, res); return; }
-    if (/^\/api\/(flows|sessions)(\/|\?|$)/.test(req.url ?? '')) { void this.botflows.route(req, res); return; }
+    if (/^\/api\/(flows|sessions)(\/|\?|$)/.test(req.url ?? '')) return this.botflows.route(req, res);
     const headers = {
       'content-type': 'application/json; charset=utf-8',
       'cache-control': 'no-store',
@@ -1246,7 +1320,7 @@ export class Hub {
       try { for await (const c of req) { raw += c; if (raw.length > 16 * 1024) throw new Error('too large'); } } catch { reply(413, { ok: false, error: 'Pulse card too large.' }); return; }
       try {
         const list = this.commands.setWidget(bot.id, JSON.parse(raw) as Record<string, unknown>);
-        this.emit('widgets.updated', list);
+        this.emit('widgets.updated', list, 'staff');
         reply(200, { ok: true });
       } catch (err) { reply(400, { ok: false, error: (err as Error).message }); }
       return;
@@ -1406,7 +1480,6 @@ export class Hub {
       this.onFrame(conn, frame).catch((err) => this.log('error', 'frame failed', { error: (err as Error).message }));
     });
     ws.on('close', () => this.onClose(conn));
-    ws.on('error', () => { /* close follows */ });
     this.send(conn, { t: 'hello', hub: this.info, nonce: conn.nonce });
   }
 
@@ -1430,8 +1503,117 @@ export class Hub {
     try { seating.claimNamed(); } catch (err) { this.log('warn', 'seats from the drawing not claimed', { error: (err as Error).message }); }
   }
 
-  private emit(name: string, data: unknown, filter: (c: Conn) => boolean = () => true): void {
-    for (const c of this.conns) if (c.ready && filter(c)) this.send(c, { t: 'evt', name, data });
+  /** Send an event to whom it is for, which every caller states (guest-rules.ts); `only` narrows it further. */
+  private emit(name: EventName, data: unknown, to: Audience, only?: (c: Conn) => boolean): void {
+    if (this.held) { this.held.push(() => this.emit(name, data, to, only)); return; }
+    for (const c of this.conns) {
+      if (!c.ready || !c.userId || (only && !only(c))) continue;
+      if (to === 'admins' && !this.isAdminConn(c)) continue;
+      if (to === 'staff' && this.store.isGuest(c.userId)) continue;
+      if (typeof to === 'object' && 'user' in to && c.userId !== to.user) continue;
+      this.event(c, name, data);
+    }
+  }
+
+  /** The one way an event leaves for a device: what a guest may not have stops here, however it was addressed. */
+  private event(c: Conn, name: EventName, data: unknown): void {
+    const rule = guestEventRule(name);
+    // calls and pointers send many a second: those need no look at who it is
+    if (rule === true && !/^(conv\.|msg\.new$)/.test(name)) { this.send(c, { t: 'evt', name, data }); return; }
+    if (!c.userId || !this.store.isGuest(c.userId)) {
+      // a guest who became a member: the office's people, in full
+      if (c.known) this.sendOffice(c);
+      this.send(c, { t: 'evt', name, data });
+      return;
+    }
+    const out = this.guestEvent(c, name, data, rule);
+    if (out !== undefined) this.send(c, { t: 'evt', name, data: out });
+  }
+
+  /** A guest who became a member: the office, in full, as their sign-in would have brought it. */
+  private sendOffice(c: Conn): void {
+    c.known = undefined;
+    const evt = (name: EventName, data: unknown) => this.send(c, { t: 'evt', name, data });
+    const online = new Set(this.onlineUserIds(c.userId!));
+    const inRoom = new Set(this.rooms.inRoomUsers());
+    for (const u of this.store.activeUsers()) {
+      evt('user.added', u);
+      evt('presence', { userId: u.id, online: online.has(u.id), away: online.has(u.id) && this.isAway(u.id) });
+      evt('room.busy', { userId: u.id, inRoom: inRoom.has(u.id) });
+      evt('meeting.busy', { userId: u.id, inMeeting: this.inMeeting.has(u.id) });
+    }
+    evt('org.updated', this.org.info());
+    evt('policy.updated', this.policies.get());
+  }
+
+  /**
+   * Someone crossed between guest and staff: their devices that are signed in have the right office at once, the
+   * whole of it or only what a guest sees, without signing in again. After everything else about the change is done.
+   */
+  private crossed(userId: string): void {
+    const u = this.store.userById(userId);
+    if (!u) return;
+    for (const c of this.conns) {
+      if (!c.ready || c.userId !== userId) continue;
+      this.send(c, { t: 'evt', name: 'user.updated', data: u });
+      if (u.role !== 'guest') { this.sendOffice(c); continue; }
+      c.known = undefined; // whatever was told on the way: from the beginning
+      this.syncPeople(c, u);
+      this.send(c, { t: 'evt', name: 'policy.updated', data: policyForGuest(this.policies.get()) });
+    }
+  }
+
+  /** An event as a guest gets it; undefined: not at all. */
+  private guestEvent(c: Conn, name: EventName, data: unknown, rule: ReturnType<typeof guestEventRule>): unknown {
+    if (rule === false) return undefined;
+    const me = this.store.userById(c.userId!);
+    if (!me) return undefined;
+    if (rule === true) {
+      // who they share a conversation with may just have changed: the people come first
+      if (name !== 'msg.new' || !c.known?.has((data as { authorId: string }).authorId)) this.syncPeople(c, me);
+      return data;
+    }
+    if (rule === 'cut') {
+      return name === 'org.updated' ? orgForGuest(data as import('@dex/core').OrgInfo, this.peopleOf(me)) : policyForGuest(data as import('@dex/core').OfficePolicy);
+    }
+    const about = data as { userId?: string; id?: string };
+    const id = about.userId ?? about.id ?? '';
+    if (name === 'user.left') {
+      if (!c.known?.delete(id)) return undefined;
+      const left = data as { userId: string; leftAt: number; contactId: string };
+      return { ...left, contactId: this.guests.sees(me, left.contactId) ? left.contactId : '' };
+    }
+    if (!this.guests.sees(me, id)) return undefined;
+    if (!c.known?.has(id)) this.syncPeople(c, me);
+    if (!name.startsWith('user.')) return data;
+    return id === me.id ? data : personForGuest(data as PublicUser);
+  }
+
+  /** The people a guest may see, as they see them (their own record in full). */
+  private peopleOf(me: PublicUser): PublicUser[] {
+    const people = this.guests.visibleTo(me, this.store.activeUsers());
+    return me.role === 'guest' ? people.map((u) => (u.id === me.id ? u : personForGuest(u))) : people;
+  }
+
+  /** Bring a guest's app up to date with whom they share a conversation with now: new people with their presence, others gone. */
+  private syncPeople(c: Conn, me: PublicUser): void {
+    const now = this.peopleOf(me);
+    const evt = (name: EventName, data: unknown) => this.send(c, { t: 'evt', name, data });
+    // no list yet: someone who was made a guest while signed in, and still has everyone
+    const had = c.known ?? new Set(this.store.activeUsers().map((u) => u.id));
+    const added = now.filter((u) => !c.known?.has(u.id));
+    c.known = new Set(now.map((u) => u.id));
+    for (const id of had) if (!c.known.has(id)) evt('user.left', { userId: id, leftAt: Date.now(), contactId: '' });
+    if (!added.length) return;
+    evt('org.updated', orgForGuest(this.org.info(), now));
+    const online = new Set(this.onlineUserIds(me.id));
+    const inRoom = new Set(this.rooms.inRoomUsers());
+    for (const u of added) {
+      evt('user.added', u);
+      evt('presence', { userId: u.id, online: online.has(u.id), away: online.has(u.id) && this.isAway(u.id) });
+      evt('room.busy', { userId: u.id, inRoom: inRoom.has(u.id) });
+      evt('meeting.busy', { userId: u.id, inMeeting: this.inMeeting.has(u.id) });
+    }
   }
 
   /** An occurrence's people for minutes and the register: guests carry a label with the position they typed ("Asha Rao (Piping Lead, guest)"). */
@@ -1440,7 +1622,8 @@ export class Hub {
   }
 
   /** Send an event to every connected device of the given people. */
-  private deliver(userIds: string[], name: string, data: (userId: string) => unknown): void {
+  private deliver(userIds: string[], name: EventName, data: (userId: string) => unknown): void {
+    if (this.held) { this.held.push(() => this.deliver(userIds, name, data)); return; }
     const wanted = new Set(userIds);
     // phones waiting in the background hear about new messages too
     if (name === 'msg.new') { this.missed.wake(wanted); this.webPush.onMessage(wanted); }
@@ -1448,7 +1631,7 @@ export class Hub {
     for (const c of this.conns) {
       if (!c.ready || !c.userId || !wanted.has(c.userId)) continue;
       if (!cache.has(c.userId)) cache.set(c.userId, data(c.userId));
-      this.send(c, { t: 'evt', name, data: cache.get(c.userId) });
+      this.event(c, name, cache.get(c.userId));
     }
   }
 
@@ -1474,7 +1657,7 @@ export class Hub {
 
   private announcePresence(userId: string, except?: Conn): void {
     const online = this.isOnline(userId, except) && this.store.userById(userId)?.availability !== 'invisible';
-    this.emit('presence', { userId, online, away: online && this.isAway(userId) }, (c) => c !== except && c.userId !== userId);
+    this.emit('presence', { userId, online, away: online && this.isAway(userId) }, { about: userId }, (c) => c !== except && c.userId !== userId);
   }
 
   private isOnline(userId: string, except?: Conn): boolean {
@@ -1497,7 +1680,7 @@ export class Hub {
       if (conn.userId && ![...this.conns].some((c) => c.ready && c.userId === conn.userId)) {
         const u = this.store.userById(conn.userId);
         // someone offboarded is not put back in colleagues' lists as they are signed out
-        if (u && !u.leftAt) this.emit('user.updated', u);
+        if (u && !u.leftAt) this.emit('user.updated', u, { about: u.id });
       }
     }
   }
@@ -1579,7 +1762,7 @@ export class Hub {
         this.guests.cameBack(existingDevice.id);
         this.guests.admit(existingDevice.userId, again.invite);
         const who = this.store.userById(existingDevice.userId);
-        if (who) this.emit('user.added', who);
+        if (who) this.emit('user.added', who, { about: who.id });
         this.store.audit(null, 'device.registered', back.id, { account: who?.account, hostname: back.hostname, ip: conn.ip, autoApproved: false, guestReturned: true });
         this.continueAs(conn, back);
         return;
@@ -1629,7 +1812,7 @@ export class Hub {
     if (invite && 'invite' in invite) {
       this.guests.admit(user.id, invite.invite, namesake);
       user = this.store.userById(user.id) ?? user; // with the badge and company the invite gave them
-      this.emit('user.added', user);
+      this.emit('user.added', user, { about: user.id });
     }
     if (first) {
       this.messaging.ensureEveryoneSpace(user.id);
@@ -1642,7 +1825,7 @@ export class Hub {
     conn.deviceId = device.id;
     conn.userId = user.id;
     if (device.status === 'pending') {
-      this.emit('admin.pending', device, (c) => this.isAdminConn(c));
+      this.emit('admin.pending', device, 'admins');
     }
     this.continueAs(conn, device);
   }
@@ -1666,9 +1849,9 @@ export class Hub {
     const device = this.store.createDevice(frame.deviceId, user.id, frame.publicKey, label, 'approved');
     this.store.audit(user.id, 'device.paired', device.id, { kind: r.kind, hostname: label, ip: conn.ip, remote: !!conn.remote });
     this.log('info', 'device paired', { user: user.account, kind: r.kind, hostname: label });
-    this.emit('me.devicePaired', device, (c) => c.userId === user.id);
+    this.emit('me.devicePaired', device, { user: user.id });
     this.system.tell(user.id, `**${label}** was added to your account with a pairing code (${conn.remote ? 'from outside the office' : 'on the office network'}). If that wasn't you, remove it now in **Preferences → Your devices**.`, `paired-${device.id}`);
-    this.emit('device.updated', device, (c) => this.isAdminConn(c));
+    this.emit('device.updated', device, 'admins');
     conn.deviceId = device.id;
     conn.userId = user.id;
     this.continueAs(conn, device);
@@ -1703,15 +1886,21 @@ export class Hub {
   }
 
   private sessionFor(conn: Conn): Session {
+    const me = this.store.userById(conn.userId!)!;
+    const users = this.peopleOf(me);
+    // a guest is told where the people they know are, and nobody else
+    conn.known = me.role === 'guest' ? new Set(users.map((u) => u.id)) : undefined;
+    const told = (ids: string[]) => (conn.known ? ids.filter((id) => conn.known!.has(id)) : ids);
+    const online = told(this.onlineUserIds(me.id));
     return {
       hub: this.info,
-      me: this.store.userById(conn.userId!)!,
+      me,
       deviceId: conn.deviceId!,
-      users: this.guests.visibleTo(this.store.userById(conn.userId!)!, this.store.activeUsers()),
-      online: this.onlineUserIds(conn.userId!),
-      away: [...new Set(this.onlineUserIds(conn.userId!).filter((id) => this.isAway(id)))],
-      inRoom: this.rooms.inRoomUsers(),
-      inMeeting: [...this.inMeeting],
+      users,
+      online,
+      away: online.filter((id) => this.isAway(id)),
+      inRoom: told(this.rooms.inRoomUsers()),
+      inMeeting: told([...this.inMeeting]),
       fileToken: conn.fileToken!,
     };
   }
@@ -1724,12 +1913,36 @@ export class Hub {
       if (conn.remote && typeof frame.op === 'string' && frame.op.startsWith('admin.') && !this.remoteConfig().allowAdmin) {
         throw new OpError('The Control room is only available on the office network.');
       }
-      const data = await this.op(conn, frame.op as OpName, frame.data);
+      const me = this.store.userById(conn.userId);
+      const data = me?.role === 'guest' ? await this.guestRequest(conn, me, frame.op as OpName, frame.data) : await this.op(conn, frame.op as OpName, frame.data);
       this.send(conn, { t: 'res', id, ok: true, data });
     } catch (err) {
       const message = err instanceof OpError ? err.message : 'internal error';
       if (!(err instanceof OpError)) this.log('error', 'request failed', { op: frame.op, error: (err as Error).message });
       this.send(conn, { t: 'res', id, ok: false, error: message });
+    }
+  }
+
+  /** A guest's request: only what guest-rules.ts lets through, some of it cut down to what they may know. */
+  private async guestRequest(conn: Conn, me: PublicUser, op: OpName, data: unknown): Promise<unknown> {
+    const rule = guestOp(op);
+    if ('refuse' in rule) throw new OpError(rule.refuse);
+    if ('answer' in rule) return rule.answer;
+    switch (op) {
+      case 'policy.get': return policyForGuest(this.policies.get()) satisfies Ops['policy.get']['res'];
+      case 'org.get': return orgForGuest(this.org.info(), this.peopleOf(me)) satisfies Ops['org.get']['res'];
+      case 'directory.list': {
+        const users = this.peopleOf(me);
+        const known = new Set(users.map((u) => u.id));
+        return { users, online: this.onlineUserIds(me.id).filter((id) => known.has(id)) } satisfies Ops['directory.list']['res'];
+      }
+      case 'e2e.keys': {
+        const d = (data ?? {}) as { userIds?: unknown };
+        return await this.op(conn, op, { ...d, userIds: Array.isArray(d.userIds) ? d.userIds.slice(0, 200).filter((id) => typeof id === 'string' && this.guests.sees(me, id)) : [] });
+      }
+      // a lounge they cannot see is not a place to find someone in
+      case 'lounge.presence': return (await this.op(conn, op, data) as Ops['lounge.presence']['res']).filter((p) => p.name !== null);
+      default: return await this.op(conn, op, data);
     }
   }
 
@@ -1740,8 +1953,8 @@ export class Hub {
     const meeting = this.calendar.inMeetingNow(now);
     // an appointment in their own Zoho Calendar counts too (zoho.ts)
     for (const u of this.zoho.busyNow(now)) meeting.add(u);
-    for (const u of meeting) if (!this.inMeeting.has(u)) this.emit('meeting.busy', { userId: u, inMeeting: true });
-    for (const u of this.inMeeting) if (!meeting.has(u)) this.emit('meeting.busy', { userId: u, inMeeting: false });
+    for (const u of meeting) if (!this.inMeeting.has(u)) this.emit('meeting.busy', { userId: u, inMeeting: true }, { about: u });
+    for (const u of this.inMeeting) if (!meeting.has(u)) this.emit('meeting.busy', { userId: u, inMeeting: false }, { about: u });
     this.inMeeting = meeting;
     const rows = this.store.db.prepare('SELECT id, availability, availability_until, ooo FROM users WHERE (availability_until IS NOT NULL AND availability_until <= ?) OR ooo IS NOT NULL').all(now) as Array<{ id: string; availability: string; availability_until: number | null; ooo: string | null }>;
     for (const r of rows) {
@@ -1754,7 +1967,7 @@ export class Hub {
       }
       const u = this.store.userById(r.id);
       if (u?.ooo && u.ooo.until <= now) { this.store.setPresenceExtras(r.id, { ooo: null }); changed = true; }
-      if (changed) { const fresh = this.store.userById(r.id); if (fresh) this.emit('user.updated', fresh); }
+      if (changed) { const fresh = this.store.userById(r.id); if (fresh) this.emit('user.updated', fresh, { about: fresh.id }); }
     }
   }
 
@@ -1818,7 +2031,7 @@ export class Hub {
           }
         }
         const user = this.store.userById(conn.userId!)!;
-        this.emit('user.updated', user);
+        this.emit('user.updated', user, { about: user.id });
         if (before.availability !== user.availability && (before.availability === 'invisible' || user.availability === 'invisible')) this.announcePresence(user.id);
         if (patch.displayName && patch.displayName !== before.displayName) this.claimSeats();
         return this.store.userById(conn.userId!) ?? user;
@@ -1862,7 +2075,7 @@ export class Hub {
         for (const c of [...this.conns]) {
           if (c.deviceId === device.id) { this.send(c, { t: 'rejected', reason: 'This device was removed from your account.' }); c.ws.close(); }
         }
-        this.emit('device.updated', updated, (c) => this.isAdminConn(c));
+        this.emit('device.updated', updated, 'admins');
         return { ok: true } satisfies Ops['me.devices.remove']['res'];
       }
 
@@ -1887,10 +2100,10 @@ export class Hub {
         const wasActive = this.store.activeUsers().some((u) => u.id === device.userId);
         const updated = this.store.setDeviceStatus(device.id, approve ? 'approved' : 'rejected', me.id);
         this.store.audit(me.id, approve ? 'device.approved' : 'device.rejected', device.id, { account: device.account });
-        this.emit('device.updated', updated, (c) => this.isAdminConn(c));
+        this.emit('device.updated', updated, 'admins');
         if (approve && !wasActive) {
           const user = this.store.userById(device.userId);
-          if (user) this.emit('user.added', user);
+          if (user) this.emit('user.added', user, { about: user.id });
           this.messaging.welcome(device.userId);
           this.messaging.joinDefaults(device.userId, this.policies.get().defaultSpaces ?? []);
           // people who were imported as reporting to this person now resolve to them
@@ -1919,7 +2132,7 @@ export class Hub {
             c.ws.close();
           }
         }
-        this.emit('device.updated', updated, (c) => this.isAdminConn(c));
+        this.emit('device.updated', updated, 'admins');
         return updated;
       }
 
@@ -1941,18 +2154,25 @@ export class Hub {
         }
         if (role === 'owner' && target.role === 'guest') throw new OpError('A guest cannot be an owner. Make them a member first.');
         if (role === target.role) return target;
-        const user = this.store.updateUser(target.id, { role });
-        this.store.audit(me.id, 'user.role', target.id, { from: target.role, to: role });
-        // a guest owns and runs no Space: theirs pass on, and they stop being an admin of any
-        if (role === 'guest') this.messaging.demotedToGuest(target.id, me.id);
+        // together: a role changed with its clean-up left undone could not be put right by asking again (they have it already)
+        const user = this.atomic(() => {
+          const changed = this.store.updateUser(target.id, { role });
+          this.store.audit(me.id, 'user.role', target.id, { from: target.role, to: role });
+          // a guest owns and runs no Space: theirs pass on, and they stop being an admin of any
+          if (role === 'guest') this.messaging.demotedToGuest(target.id, me.id);
+          // a guest made a member: their guest access and its dates are over, and they are in the Office Space like everyone
+          if (target.role === 'guest') { this.guests.becameStaff(target.id, me.id); this.messaging.welcome(target.id); }
+          return changed;
+        });
         const told = role === 'owner' ? 'You are now an **owner**: you can configure everything in the Control room and choose the administrators and the other owners.'
           : role === 'admin' ? (target.role === 'owner' ? 'You are now an **administrator** instead of an owner: you can still configure the office in the Control room.' : 'You are now an **administrator**: the Control room is in your tile menu.')
           : role === 'member' ? (target.role === 'guest' ? 'You are now a **member** of the office: you can see open Spaces and the whole Directory.' : target.role === 'owner' ? 'You are no longer an owner.' : 'You are no longer an administrator.')
           : 'Your account is now a **guest** account: you see only the Spaces you were invited to.';
         this.system.tell(target.id, told, `role-${target.id}-${Date.now()}`);
-        this.emit('user.updated', user);
+        this.emit('user.updated', user, { about: user.id });
         // a guest made a member can now hold the seat the drawing names them on
         if (target.role === 'guest') this.claimSeats();
+        if (role === 'guest' || target.role === 'guest') this.crossed(target.id);
         return user;
       }
 
@@ -1963,7 +2183,7 @@ export class Hub {
         this.store.setGuestInviter(target.id, d.on === true);
         this.store.audit(me.id, d.on === true ? 'user.guestInviterOn' : 'user.guestInviterOff', target.id, null);
         const user = this.store.userById(target.id)!;
-        this.emit('user.updated', user);
+        this.emit('user.updated', user, { about: user.id });
         return user satisfies Ops['admin.setGuestInviter']['res'];
       }
 
@@ -2003,7 +2223,7 @@ export class Hub {
         const cur = this.store.db.prepare('SELECT enc_key FROM devices WHERE id = ?').get(dev.id) as { enc_key: string | null };
         if (cur.enc_key !== encKey) {
           this.store.db.prepare('UPDATE devices SET enc_key = ?, enc_sig = ? WHERE id = ?').run(encKey, sig, dev.id);
-          this.emit('e2e.keysChanged', { userId: dev.userId, deviceId: dev.id });
+          this.emit('e2e.keysChanged', { userId: dev.userId, deviceId: dev.id }, { about: dev.userId });
         }
         return { ok: true } satisfies Ops['e2e.publish']['res'];
       }
@@ -2065,7 +2285,7 @@ export class Hub {
         const token = `dxc_${crypto.randomBytes(24).toString('base64url')}`;
         this.store.createBotToken(bot.id, crypto.createHash('sha256').update(token).digest('hex'), me.id);
         this.store.audit(me.id, 'bot.created', bot.id, { name });
-        this.emit('user.added', bot);
+        this.emit('user.added', bot, { about: bot.id });
         return { bot, token } satisfies Ops['admin.bots.create']['res'];
       }
 
@@ -2230,9 +2450,12 @@ export class Hub {
               case 'meet.thread': return this.meetThreads.threadInfo(me, d, (id) => this.meetings.get(id));
               case 'meet.recap': {
                 const r = this.meetThreads.recap(me, d.occurrenceId);
+                const guest = me.role === 'guest';
                 const t = this.transcripts.forRecap(me, r.occurrence);
                 const ai = this.meetAi.minutes(r.occurrence.id);
-                const dna = this.dna.forRecap(me, r.occurrence.id);
+                // a guest gets neither the office's decisions nor what it might log: those requests are refused to them as well
+                const dna = guest ? { records: [], drafts: [] } : this.dna.forRecap(me, r.occurrence.id);
+                if (guest) t.suggestions = [];
                 const st = this.meetAi.state(r.occurrence.id);
                 return { ...r, ...t, minutes: ai ?? t.minutes, minutesRules: ai ? t.minutes : undefined, aiState: st.state === 'queued' || st.state === 'running' ? st.state : ai ? 'done' : st.state, aiError: ai ? null : st.error, decisionRecords: dna.records, decisionDrafts: dna.drafts };
               }

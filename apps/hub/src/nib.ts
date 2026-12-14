@@ -7,7 +7,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { ulid } from '@dex/core';
 import { isSealed } from '@dex/core/e2e';
 import { findPaths } from '@dex/core/sharepaths';
-import type { Conversation, Department, KnockView, Message, PublicUser } from '@dex/core';
+import type { EventName, Conversation, Department, KnockView, Message, PublicUser } from '@dex/core';
 import {
   FIRST_WEEK_DAYS, firstWeekNext, isFirstWeekStep,
   NIB_ACCOUNT, NIB_DEFAULTS, NIB_NAME, NIB_WORK_INTENTS, addDays, buildLeadCard, buildRegister, buildWeek, checkNibConfig, effectiveWrapAt,
@@ -144,7 +144,7 @@ export interface NibDeps {
   /** The office's days off and compensatory working days: Nib does not ask or send on a day off. */
   days?: Holidays;
   /** Events to people: each gets their own copy. */
-  deliver: (userIds: string[], name: string, data: (uid: string) => unknown) => void;
+  deliver: (userIds: string[], name: EventName, data: (uid: string) => unknown) => void;
   /** One of their devices is connected now. */
   online: (userId: string) => boolean;
   /** Why someone should not be interrupted now: 'room', 'meeting', 'dnd' or 'busy' (Heads-down); null when free. */

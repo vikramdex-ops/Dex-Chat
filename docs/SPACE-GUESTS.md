@@ -40,12 +40,14 @@ The form asks for:
 
 **The result:**
 
-- The code is shown once.
+- The browser link is shown once. Guests join in their browser only, with that link; they are never
+  asked to install the app (management ruling, 11 December 2026).
 - **Copy invitation** copies text written for a client: who invited them, to which Space of which
-  office, how to install Dexterity Connect (the public download link), the code, and how long it
-  lasts.
-- When the hub also gives a way in from outside the office (*Guests with an invite, from anywhere*,
-  PR #20), the invitation leads with that browser link instead.
+  office, the link, that there is nothing to install, and how long it lasts.
+- The link needs access from outside and the office's meeting site, which serves the browser page
+  (*Guests with an invite, from anywhere*, [REMOTE-ACCESS.md](REMOTE-ACCESS.md)). Without them there
+  is no link, so there is no invitation to copy: an administrator sets them up first (Control room ▸
+  Outside the office).
 
 The app does not send anything. You paste the invitation into your own email or chat; sending
 invites from the hub is parked.

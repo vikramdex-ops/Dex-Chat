@@ -14,7 +14,7 @@ in the first week.
 On an office Windows PC that will build releases, following [RELEASING.md](RELEASING.md):
 
 1. Install **Node.js 22 LTS** and **Git**, and clone the repository onto a drive other than C:
-   (for example `D:\Dexterity\Dex-Chat`).
+   (for example `Q:\Dex-Chat`).
 2. For the Android app: install **JDK 21** and the **Android SDK**, and set `ANDROID_HOME`.
    Without them the release has no APK.
 3. For publishing: install the **GitHub CLI** and run `gh auth login` with the account that owns
@@ -22,7 +22,7 @@ On an office Windows PC that will build releases, following [RELEASING.md](RELEA
 4. Make sure `main` holds the finished work: it is merged from the development branch through a
    pull request. A build from any other branch is published on the **beta** channel. Check out
    `main`. In `scripts\release`, double-click **Build-Release.cmd**. The installers land in
-   `D:\DexterityConnect-Releases\<version>`.
+   `Q:\DexterityConnect-Releases\<version>`.
 5. Install the Windows setup from that folder on one PC and open it. If it starts, run
    `Build-Release.cmd -Publish -Version <that version> -SkipTests`.
 
@@ -31,12 +31,16 @@ the release page lists `SHA256SUMS.txt`.
 
 **Know:**
 
-- The build script has never run on a real Windows PC. If it stops, it says at which step; send
-  that message to whoever maintains the repository.
+- The releases on the release page are made with this script. If it stops, it says at which step;
+  send that message to whoever maintains the repository.
+- Updates are signed: see [RELEASING.md](RELEASING.md).
 - Windows SmartScreen will say "Windows protected your PC" on first install, because the
   installers are not code-signed. Choose **More info → Run anyway**. A code-signing certificate
   (about US$200–400 a year) removes this.
-- macOS installers can only be built on a Mac (commands in RELEASING.md). There is no iPhone app.
+- macOS installers cannot be built on Windows: publishing starts a GitHub build that adds them to the
+  release (RELEASING.md).
+- iPhones and iPads use a web app that people add to the Home Screen from Safari; there is no App Store
+  app ([IPHONE.md](IPHONE.md)). It needs step 7 first: the meeting site serves it.
 
 ## 2. Install the office hub (about 10 minutes, once)
 
@@ -62,7 +66,7 @@ Nobody runs the setup again. The hub updates itself from the release feed: a new
 downloaded and checked during the day, and installed at 03:00 (hub-local time) after a fresh backup,
 never while a meeting, call or webinar is live; the hub is offline for about a minute. If the new
 version does not answer, the setup puts the old one back and the hub does not try that version again
-by itself. **Control room → 16 Backups & leavers → Hub updates** shows the version, the next update
+by itself. **Control room → 17 Backups & leavers → Hub updates** shows the version, the next update
 and the history, and has **Update now**, the quiet time, the channel and the switch; the setup check
 has a line for it. Details: [RELEASING.md](RELEASING.md), "The hub updates itself".
 
@@ -117,7 +121,7 @@ upgraded from an older version keeps its settings.
 
 ## 4. Backups (5 minutes, do this on day one)
 
-**Control room → 16 Backups & leavers → Backups** ([BACKUP.md](BACKUP.md)).
+**Control room → 17 Backups & leavers → Backups** ([BACKUP.md](BACKUP.md)).
 
 If the hub PC has a second internal disk with room, the hub has already chosen
 `<drive>:\DexConnectBackup`, made it private and backed up to it: the sheet says **Chosen by the hub
@@ -141,11 +145,11 @@ All of these are in the **Control room**, reached from your tile at the top righ
 | **04 Organisation** | Departments, who reports to whom, titles and locations. Lines (the org chart) is drawn from this. |
 | **04 Organisation → Office managers** | The people who may move seats (administrators can already). |
 | **03 People & roles → IT desk** | The IT people who get Help me requests and run support sessions. |
-| **Notice desks** | The issuing desks (Admin, HR, IT, Management) and who issues for each. |
-| **13 Bots & tools → Office holidays** | 2026 is built in from the circular. Next year: give the new circular's PDF to Nib (or **Read a holiday circular…**) and register it. Nib, scheduled bot jobs and hot-desk booking skip the days off and work on compensatory working days ([`HOLIDAYS.md`](HOLIDAYS.md)). |
-| **14 Nib & day sheets** | 01 the activity givers (**Add the department heads** fills it); 02 who receives the management register; 03 times and workdays (defaults 09:45, 18:00, 18:30, 19:00, Mon–Sat); 04 the job codes, one per line (`P-12 Refinery revamp`), and whether day sheets are private (default) or open. Then **Send me a register now** to see it before the first evening. |
-| **08 Policies** | Read the defaults once: the edit window, upload limit, call recording, meetings, PC-to-PC fallback. |
-| **05 Guests**, **06 Compliance** | Who may invite guests; retention and legal holds, if the office has rules for them. |
+| **16 Notice desks** | The issuing desks (Admin, HR, IT, Management) and who issues for each. |
+| **14 Bots & tools → Office holidays** | Only 2026 is built in, from the circular. Before the new year: give the new circular's PDF to Nib (or **Read a holiday circular…**) and register it. Nib, scheduled bot jobs and hot-desk booking skip the days off and work on compensatory working days ([`HOLIDAYS.md`](HOLIDAYS.md)). |
+| **15 Nib & day sheets** | 01 the activity givers (**Add the department heads** fills it); 02 who receives the management register; 03 times and workdays (defaults 09:45, 18:00, 18:30, 19:00, Mon–Sat); 04 the job codes, one per line (`P-12 Refinery revamp`), and whether day sheets are private (default) or open. Then **Send me a register now** to see it before the first evening. |
+| **09 Policies** | Read the defaults once: the edit window, upload limit, call recording, meetings, PC-to-PC fallback. |
+| **06 Guests**, **07 Compliance** | Guests and their invites (who may invite is in **09 Policies**); retention and legal holds, if the office has rules for them. |
 
 ## 6. Seating (10 minutes)
 
@@ -169,6 +173,9 @@ walks them there) rather than editing seats one by one.
 
 ## 7. Working from outside the office, and Dexterity Meet (about 30 minutes)
 
+The short way is the **Set up with Cloudflare** card at the top of **Control room → 10 Outside the
+office**: it makes the gateway, the meeting site and the relay for calls from one token
+([OFFICE-SETUP.md](OFFICE-SETUP.md), section 4). The same by hand, from
 [REMOTE-ACCESS.md](REMOTE-ACCESS.md) and [DEXTERITY-MEET.md](DEXTERITY-MEET.md), section 1:
 
 1. Make a free **Cloudflare** account.
@@ -178,7 +185,7 @@ walks them there) rather than editing seats one by one.
 3. On the build PC, double-click `scripts\release\Deploy-Gateway.cmd`. Paste the token and the
    account ID (they are not saved). It prints two addresses: the gateway and
    `https://dexterity-meet.pages.dev`.
-4. In **Control room → 09 Outside the office**:
+4. In **Control room → 10 Outside the office**:
    - paste the gateway address and **Save address**;
    - switch on **Allow access from outside the office**;
    - under **Meeting site · Dexterity Meet**, paste the meeting site address and **Save address**.
@@ -197,7 +204,8 @@ walks them there) rather than editing seats one by one.
 No administrator is needed:
 
 - **Phone:** on the office PC, **Preferences → Your devices → Add my phone**. Scan the QR code with
-  the phone; it installs the Android app and signs in.
+  the phone. An Android phone installs the app and signs in; an iPhone or iPad opens the web app in
+  Safari, to add to the Home Screen.
 - **Laptop:** **Add my laptop** shows a code to paste into the app on the laptop.
 
 ## 9. The setup check
@@ -222,7 +230,8 @@ Other parts of the hub add their own checks with `hub.health.register(id, fn)`
 
 ## 10. Check it on real hardware before telling everyone
 
-These were tested automatically on the development machine but have not yet run for real:
+These were tested automatically on the development machine. A box stays empty until someone has seen
+that line work on the office's own PCs and phones:
 
 - [ ] `Build-Release.cmd` and `Deploy-Gateway.cmd` on Windows (steps 1 and 7).
 - [ ] The hub as a Windows service on the office PC (`DexterityConnectHub-Setup.exe`), and its firewall rules.
@@ -230,6 +239,7 @@ These were tested automatically on the development machine but have not yet run 
       token's Pages permission.
 - [ ] Two office PCs messaging, a call, a screen share and a Room of 5 or more.
 - [ ] An Android phone on mobile data: message, call, the Nib tray and the notice board.
+- [ ] An iPhone: add the web app to the Home Screen, sign in, turn notifications on and get one.
 - [ ] A client joining a meeting from a browser on their own network, including Safari or Firefox.
 - [ ] Share paths: a link on a mapped drive opens for a colleague who maps that share to a
       different letter.
@@ -244,7 +254,7 @@ These were tested automatically on the development machine but have not yet run 
 
 ## 11. People to ask
 
-- **The user guide:** `docs/Dexterity-Connect-User-Guide.pdf` (Rev 2) says *Approved by: Pending
+- **The user guide:** `docs/Dexterity-Connect-User-Guide.pdf` (Rev 3) says *Approved by: Pending
   approval*. Have the person who signs off documents read it and give their name for that line.
 - **Hindi and Tamil:** a native speaker of each should read the app in their language
   (**Preferences → Appearance → Language**) and list any wording to change.

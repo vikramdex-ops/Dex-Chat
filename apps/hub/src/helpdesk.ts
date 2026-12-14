@@ -8,7 +8,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { HELP_CATEGORIES, ticketRef, ulid } from '@dex/core';
 import { DROP_MAX_FILES, safeRelativePath } from '@dex/core/assist';
-import type { HelpCategory, HelpEntry, HelpEntryKind, HelpFile, HelpFileKind, HelpTicket, OfficePolicy, PublicUser, RoomInfo, SupportConsent, SupportSession, TicketStatus } from '@dex/core';
+import type { EventName, HelpCategory, HelpEntry, HelpEntryKind, HelpFile, HelpFileKind, HelpTicket, OfficePolicy, PublicUser, RoomInfo, SupportConsent, SupportSession, TicketStatus } from '@dex/core';
 import type { Store } from './store.ts';
 import type { Messaging } from './messaging.ts';
 import type { FileStore } from './files.ts';
@@ -111,9 +111,9 @@ export interface HelpHost {
   files: FileStore;
   rooms: Rooms;
   /** Send an event to every connected device of these people. */
-  deliver(userIds: string[], name: string, data: unknown): void;
+  deliver(userIds: string[], name: EventName, data: unknown): void;
   /** Send an event to everyone connected. */
-  broadcast(name: string, data: unknown): void;
+  broadcast(name: EventName, data: unknown): void;
   /** The office's policies now (remote support is off unless an administrator turns it on). */
   policy(): OfficePolicy;
   /** A person's devices connected now, most recently connected last (to choose the PC unattended access reaches). */

@@ -18,6 +18,7 @@ import { codeFromHash, deviceName, deviceOf, openFromHash, webTarget } from './p
 import { kv, persist } from './store.ts';
 import { dropSearchIndexKey, searchIndexKey } from './keys.ts';
 import { openLink } from './links.ts';
+import { deviceWord } from '../../desktop/src/renderer/web-device.ts';
 
 declare const __APP_VERSION__: string;
 /** The app's version: the web app's build, named after its content (vite.config.ts). */
@@ -96,8 +97,9 @@ class WebApp {
   private events: Promise<void> = Promise.resolve();
   private account!: WindowsAccount;
   private readonly device = deviceOf(navigator.userAgent, navigator.maxTouchPoints);
-  /** Said when this device has no internet: "This iPhone", "This iPad" or, in a computer's browser, "This computer". */
-  private offlineLine(): string { return `This ${this.device === 'iphone' ? 'iPhone' : this.device === 'ipad' ? 'iPad' : 'computer'} is offline.`; }
+  /** What messages call this device: "iPhone", "iPad" or, in any other browser, "computer", "phone" or "tablet". */
+  private readonly word = deviceWord(this.device, navigator.userAgent);
+  private offlineLine(): string { return `This ${this.word} is offline.`; }
   private readonly listeners = { state: new Set<(s: AppState) => void>(), event: new Set<(n: string, d: unknown) => void>(), link: new Set<(url: string) => void>() };
   private update: UpdateState = { phase: 'up-to-date', currentVersion: VERSION, lastCheck: null, available: null, progress: null, error: null, justUpdated: null };
   /** A pairing code the page was opened with (the get page sends iPhones here with it in the #fragment). */
@@ -129,7 +131,7 @@ class WebApp {
       displayName: this.config.displayName ?? '', hostname: deviceName(this.device),
     };
     if (this.config.lastRunVersion && this.config.lastRunVersion !== VERSION) {
-      this.update.justUpdated = { version: VERSION, notes: 'Your office updated Dexterity Connect for iPhone.' };
+      this.update.justUpdated = { version: VERSION, notes: 'Your office updated Dexterity Connect.' };
     }
     this.config.lastRunVersion = VERSION;
     await this.save();
@@ -407,7 +409,7 @@ class WebApp {
       session: cs.kind === 'ready' ? cs.session : null,
       pendingPosition: cs.kind === 'pending' ? cs.position : 0,
       retryInMs: cs.kind === 'offline' ? cs.retryInMs : 0,
-      error: cs.kind === 'rejected' ? cs.reason : cs.kind === 'identity-mismatch' ? 'The hub presented a different certificate than the one this iPhone trusts.' : cs.kind === 'offline' ? cs.error : null,
+      error: cs.kind === 'rejected' ? cs.reason : cs.kind === 'identity-mismatch' ? `The hub presented a different certificate than the one this ${this.word} trusts.` : cs.kind === 'offline' ? cs.error : null,
       settings: this.config.settings,
       update: this.update,
       platform: 'ios-web',
@@ -473,7 +475,7 @@ class WebApp {
       },
       switchOffice: async (hubId: string) => {
         const next = (this.config.otherHubs ?? []).find((h) => h.hubId === hubId);
-        if (!next) throw new Error('That office is not on this iPhone any more.');
+        if (!next) throw new Error(`That office is not on this ${this.word} any more.`);
         this.stashOffice();
         this.config.otherHubs = (this.config.otherHubs ?? []).filter((h) => h.hubId !== hubId);
         this.config.hub = next;

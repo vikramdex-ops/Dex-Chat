@@ -6,7 +6,7 @@ import { flushSync } from 'react-dom';
 import type { KeyboardEvent as ReactKeyboardEvent, RefObject } from 'react';
 import { STICKER_RE, apRef, uniqueCommands } from '@dex/core';
 import type { Conversation, FileInfo, Message, PublicUser, Session } from '@dex/core';
-import { AttachmentTray, FilesPanel, Lightbox, MessageFiles, filesSupported, startUploads } from './files.tsx';
+import { AttachmentTray, FilesPanel, Lightbox, MessageFiles, canUpload, startUploads } from './files.tsx';
 import type { Attachment } from './files.tsx';
 import { Avatar, Icon, Popover, colorFor, confirmAction, relativeTime, useToast, presenceFor } from '../ui.tsx';
 import type { IconName, Presence } from '../ui.tsx';
@@ -14,7 +14,7 @@ import { useAutoGrow } from '../autogrow.ts';
 import { fitTools, startToolRail } from './toolRail.ts';
 import { SPACE_REF_RE, isEmojiOnly, openSpaces, renderBody, spaceName } from './format.tsx';
 import {
-  addConversation, chatState, discardFailed, loadLatest, loadOlder, markRead, markTrackRead, notifyTyping, retrySend, sendMessage,
+  addConversation, amGuest, chatState, discardFailed, loadLatest, loadOlder, markRead, markTrackRead, notifyTyping, retrySend, sendMessage,
   setDraft, showConversation, tlKey, useChat,
 } from './store.ts';
 import type { AnyMessage, PendingMessage } from './store.ts';
@@ -42,6 +42,7 @@ import { KEEP_LABEL, describeWhen, deskState, toggleSaved, useDesk } from '../de
 import { policyNow, usePolicy, withinEditWindow } from '../policy.ts';
 import { EventDialog } from '../calendar/CalendarView.tsx';
 import { BUILT_INS, loadBotCommands, runSlash } from './commands.ts';
+import { commandsFor } from '../guest.ts';
 import type { CommandInfo } from './commands.ts';
 import { Dialog } from '../ui.tsx';
 import { formatTime, timeOpts, useTimeFormat } from '../time.ts';
@@ -58,6 +59,7 @@ import { firstWeekDid, nibBotId } from '../nib/store.ts';
 import { clearWaiting, markWaiting, useIsWaiting } from '../desk/waiting.ts';
 // Nib's cards (a lead's transmittal, the register…) load with the first one on screen
 const NibMessageCard = lazy(() => import('../nib/cards.tsx'));
+import { authorOf } from './author.ts';
 import { ReactionInsightsPanel } from './insights.tsx';
 import { RestyleControl, RestyleSheet, readable } from './restyle.tsx';
 import type { RestyleStyle } from '@dex/core/restyle';
@@ -131,7 +133,7 @@ function insertAtCursor(el: HTMLTextAreaElement, ins: string): void {
 
 /** The text of a message as a Markdown quote, for the Dock. */
 const quoteOf = (m: AnyMessage, users: Map<string, PublicUser>) =>
-  `> **${users.get(m.authorId)?.displayName ?? 'Someone'}:** ${(STICKER_RE.test(m.body) ? 'Sticker' : m.body || (m.files.length ? `📎 ${m.files.map((f) => f.name).join(', ')}` : '')).replace(/\n/g, '\n> ')}\n\n`;
+  `> **${authorOf(m, users) ?? 'Someone'}:** ${(STICKER_RE.test(m.body) ? 'Sticker' : m.body || (m.files.length ? `📎 ${m.files.map((f) => f.name).join(', ')}` : '')).replace(/\n/g, '\n> ')}\n\n`;
 
 function dayLabel(ts: number): string {
   const d = new Date(ts);
@@ -301,7 +303,7 @@ export function Pane({ convId, users, meId, isAdmin, online, live, onBack, sessi
   const botHead = useBotHead(botPeer.length === 1 ? users.get(botPeer[0]) : undefined, convId, conv ? convTitle(conv, users, meId) : '', users, conv?.lastMessage?.id ?? null);
   if (!conv || !ctx) return <div className="pane-wrap"><div className="pane empty"><div className="empty"><Icon name="direct" size={36} /><span>This conversation is no longer available.</span>{onClose && <button className="btn" onClick={onClose}>Close this Pane</button>}</div></div></div>;
   const picked = (): AnyMessage[] => (chatState().timelines.get(convId)?.messages ?? []).filter((m) => selected?.has(m.id) && !('pending' in m));
-  const canAttach = filesSupported() && live && !direct;
+  const canAttach = canUpload() && live && !direct;
   const onDrop = (e: React.DragEvent) => {
     if (!e.dataTransfer.types.includes('Files')) return;
     e.preventDefault();
@@ -1005,15 +1007,16 @@ interface RunProps {
 const Run = memo(function Run({ ctx, author, mine, msgs, onTrack, activeTrack, size }: RunProps) {
   const u = ctx.users.get(author);
   // a browser guest in a meeting has no account: their name comes with the line
-  const guestName = !u ? msgs.find((m) => m.meetLine)?.meetLine?.name ?? null : null;
+  const guestName = !u ? msgs.find((m) => m.meetLine && !m.authorName)?.meetLine?.name ?? null : null;
+  const name = guestName ?? authorOf(msgs.find((m) => m.authorName) ?? { authorId: author }, ctx.users);
   // only the height it had when it was first drawn here (a later measurement is not a change)
   const [room] = useState(size);
   return (
     <div className={`run${mine ? ' mine' : ''}${u?.role === 'bot' ? ' bot' : ''}`} style={room ? { containIntrinsicSize: `auto ${Math.round(room)}px` } : undefined}>
-      <div className="run-tile"><Avatar user={{ id: author, displayName: u?.displayName ?? guestName ?? '?' }} presence={guestName ? undefined : presenceFor(author)} /></div>
+      <div className="run-tile"><Avatar user={{ id: author, displayName: name ?? '?' }} presence={!u ? undefined : presenceFor(author)} /></div>
       <div className="run-body">
         <div className="run-head">
-          <span className="run-name" style={mine ? undefined : { color: colorFor(author) }} translate={mine || !u ? undefined : 'no'} title={mine ? undefined : u?.displayName}>{mine ? 'You' : u?.displayName ?? guestName ?? 'Former member'}</span>
+          <span className="run-name" style={mine ? undefined : { color: colorFor(author) }} translate={mine || !name ? undefined : 'no'} title={mine ? undefined : name}>{mine ? 'You' : name ?? 'Former member'}</span>
           {guestName && <span className="tag mono guest-tag">GUEST</span>}
           {!mine && <GuestBadge user={u} />}
           {u?.role === 'bot' && <><span className="tag bot-tag" title="A bot, not a person: what it says is automatic"><Icon name="bot" size={11} />BOT</span><span className="bot-kind">{author === nibBotId() ? 'Office companion' : isMadeBot(author) ? 'Made by a colleague' : 'Office service'}</span></>}
@@ -1242,7 +1245,7 @@ function MessageItemView({ ctx, m, onTrack, activeTrack, inTrack }: ItemProps) {
               <span><EmojiGlyph emoji={emoji} size={16} /></span><span className="n">{who.length}</span>
             </button>
           ))}
-          {!pending && (
+          {!pending && !amGuest() && (
             <button className="reaction-count" title="Reaction insights" aria-label={`Reaction insights: ${Object.values(m.reactions).reduce((n, w) => n + w.length, 0)} stamps`} onClick={() => setDialog('insights')}>
               <Icon name="insight" size={13} /><span className="mono">{Object.values(m.reactions).reduce((n, w) => n + w.length, 0)}</span>
             </button>
@@ -1358,7 +1361,7 @@ function MessageItemView({ ctx, m, onTrack, activeTrack, inTrack }: ItemProps) {
               <div className="menu-label label">This message</div>
               {canEdit && <button role="menuitem" onClick={() => close(() => setEditing(true))}><Icon name="edit" size={16} />Edit<span className="kbd">{keyHint(keyFor('editLast'))}</span></button>}
               {mine && receiptsOn && ctx.conv.members.length > 1 && <button role="menuitem" onClick={() => close(() => setDialog('readers'))}><Icon name="eye" size={16} />Who has seen it</button>}
-              <button role="menuitem" onClick={() => close(() => setDialog('insights'))}><Icon name="insight" size={16} />Reaction insights</button>
+              {!amGuest() && <button role="menuitem" onClick={() => close(() => setDialog('insights'))}><Icon name="insight" size={16} />Reaction insights</button>}
               {!mine && !!m.body && !sticker && !m.ref && !m.poll && !m.form && !m.decision && m.e2e !== 'locked' && <button role="menuitem" onClick={() => close(() => setDialog('restyle'))}><Icon name="restyle" size={16} />Restyle a copy</button>}
               {!inTrack && <button role="menuitem" onClick={() => close(() => ctx.select(m.id))}><Icon name="check" size={16} />Pick several</button>}
               {!mine && author?.role !== 'bot' && <button role="menuitem" onClick={() => close(() => setDialog('report'))}><Icon name="warning" size={16} />Report to administrators…</button>}
@@ -1489,14 +1492,14 @@ function Dock({ convId, parentId, ctx, live, placeholder, direct = false }: { co
   const [slashIndex, setSlashIndex] = useState(0);
   const [botCmds, setBotCmds] = useState<CommandInfo[]>([]);
   const slashQuery = /^\/([\w-]*)$/.exec(text)?.[1]?.toLowerCase() ?? null;
-  const slashList = slashQuery === null ? [] : uniqueCommands(BUILT_INS, botCmds).filter((c) => c.command.startsWith(slashQuery)).slice(0, 8);
+  const slashList = slashQuery === null ? [] : uniqueCommands(commandsFor(ctx.users.get(ctx.meId)?.role === 'guest', BUILT_INS), botCmds).filter((c) => c.command.startsWith(slashQuery)).slice(0, 8);
   useEffect(() => { if (slashQuery !== null) void loadBotCommands().then(setBotCmds); }, [slashQuery !== null]); // eslint-disable-line react-hooks/exhaustive-deps
   const scheduledAll = useDesk((s) => s.scheduled);
   const scheduledHere = useMemo(() => [...scheduledAll.values()].filter((x) => x.convId === convId && (x.parentId ?? null) === parentId).sort((a, b) => a.sendAt - b.sendAt), [scheduledAll, convId, parentId]);
   const toast = useToast();
   const ref = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
-  const canAttach = filesSupported() && live && !direct;
+  const canAttach = canUpload() && live && !direct;
 
   const addFiles = (all: File[]) => {
     if (!all.length || !canAttach) return;
@@ -1837,7 +1840,7 @@ function Dock({ convId, parentId, ctx, live, placeholder, direct = false }: { co
               <input ref={picker} type="file" multiple hidden onChange={(e) => { addFiles([...(e.target.files ?? [])]); e.target.value = ''; }} />
             </>
           )}
-          {live && !direct && <VoiceRecorder convId={convId} parentId={parentId} onActive={setRecording} />}
+          {live && !direct && !guest && <VoiceRecorder convId={convId} parentId={parentId} onActive={setRecording} />}
           {live && !recording && <DictateButton onText={(t) => { noteDictated(key, t); setText((x) => (x && !/\s$/.test(x) ? `${x} ` : x) + t); }} />}
           {!recording && <button ref={addBtn} className="icon-btn" title="Insert" aria-label="Insert" disabled={!live} onClick={() => setAddMenu(!addMenu)} aria-haspopup="menu" aria-expanded={addMenu}><Icon name="plus" size={18} /></button>}
           {addMenu && (
@@ -1845,8 +1848,8 @@ function Dock({ convId, parentId, ctx, live, placeholder, direct = false }: { co
               <div className="menu-label label">Insert</div>
               <button role="menuitem" onClick={() => { setAddMenu(false); setEmoji(true); }}><Icon name="smile" size={16} />Emoji<span className="kbd">Ctrl .</span></button>
               {!direct && <>
-                {clipsSupported() && <button role="menuitem" onClick={() => { setAddMenu(false); setClipMode('camera'); }}><Icon name="video" size={16} />Video message</button>}
-                {screenClipsSupported() && <button role="menuitem" onClick={() => { setAddMenu(false); setClipMode('screen'); }}><Icon name="screen" size={16} />Screen recording</button>}
+                {!guest && clipsSupported() && <button role="menuitem" onClick={() => { setAddMenu(false); setClipMode('camera'); }}><Icon name="video" size={16} />Video message</button>}
+                {!guest && screenClipsSupported() && <button role="menuitem" onClick={() => { setAddMenu(false); setClipMode('screen'); }}><Icon name="screen" size={16} />Screen recording</button>}
                 <button role="menuitem" onClick={() => { setAddMenu(false); setDockDialog('poll'); }}><Icon name="poll" size={16} />Poll</button>
                 {!guest && <button role="menuitem" onClick={() => { setAddMenu(false); setDockDialog('form'); }}><Icon name="list" size={16} />Form</button>}
                 {!guest && <button role="menuitem" onClick={() => { setAddMenu(false); setDockDialog('decision'); }}><Icon name="decision" size={16} />Decision</button>}
@@ -1910,7 +1913,7 @@ function Dock({ convId, parentId, ctx, live, placeholder, direct = false }: { co
       {dockDialog === 'help' && (
         <Dialog title="Slash commands" onClose={() => setDockDialog(null)}>
           <div className="slash-help">
-            {uniqueCommands(BUILT_INS, botCmds).map((c) => (
+            {uniqueCommands(commandsFor(ctx.users.get(ctx.meId)?.role === 'guest', BUILT_INS), botCmds).map((c) => (
               <div key={c.command}><span className="mono">/{c.command}</span>{c.hint && <span className="faint mono"> {c.hint}</span>}<span className="muted">{c.description}</span></div>
             ))}
           </div>
@@ -1948,7 +1951,7 @@ function SideTrack({ ctx, parentId, live, onClose }: { ctx: Ctx; parentId: strin
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => { void loadLatest(convId, parentId); }, [convId, parentId]);
   useEffect(() => { end.current?.scrollIntoView({ block: 'end' }); }, [tl?.messages.length]);
-  const author = parent ? ctx.users.get(parent.authorId) : undefined;
+  const author = parent ? authorOf(parent, ctx.users) : undefined;
   const n = tl?.messages.length ?? 0;
   // an open side-track is read as its replies arrive while the window has focus (they count as unread)
   const lastReply = tl?.messages.filter((m) => !('pending' in m)).at(-1)?.id;
@@ -1969,8 +1972,8 @@ function SideTrack({ ctx, parentId, live, onClose }: { ctx: Ctx; parentId: strin
         {parent ? (
           <div className="track-parent">
             <div className="run-head">
-              <Avatar user={{ id: parent.authorId, displayName: author?.displayName ?? '?' }} size="sm" />
-              <span className="run-name" translate={parent.authorId === ctx.meId ? undefined : 'no'} title={parent.authorId === ctx.meId ? undefined : author?.displayName}>{parent.authorId === ctx.meId ? 'You' : author?.displayName}</span>
+              <Avatar user={{ id: parent.authorId, displayName: author ?? '?' }} size="sm" />
+              <span className="run-name" translate={parent.authorId === ctx.meId ? undefined : 'no'} title={parent.authorId === ctx.meId ? undefined : author}>{parent.authorId === ctx.meId ? 'You' : author ?? 'Former member'}</span>
               <span className="run-time">{clock(parent.createdAt)}</span>
             </div>
             <div className="msg-text selectable">{parent.deleted ? <span className="faint">Message deleted</span> : renderBody(parent.body, ctx.users, ctx.meId)}</div>
@@ -1978,12 +1981,12 @@ function SideTrack({ ctx, parentId, live, onClose }: { ctx: Ctx; parentId: strin
         ) : <div className="tl-more"><span className="spinner" /></div>}
         <div className="track-replies">
           {(tl?.messages ?? []).map((m) => {
-            const u = ctx.users.get(m.authorId);
+            const name = authorOf(m, ctx.users);
             return (
               <div key={m.clientId ?? m.id} className={`track-reply${m.authorId === ctx.meId ? ' mine' : ''}`}>
                 <div className="run-head">
-                  <Avatar user={{ id: m.authorId, displayName: u?.displayName ?? '?' }} size="sm" />
-                  <span className="run-name" translate={m.authorId === ctx.meId ? undefined : 'no'} title={m.authorId === ctx.meId ? undefined : u?.displayName}>{m.authorId === ctx.meId ? 'You' : u?.displayName}</span>
+                  <Avatar user={{ id: m.authorId, displayName: name ?? '?' }} size="sm" />
+                  <span className="run-name" translate={m.authorId === ctx.meId ? undefined : 'no'} title={m.authorId === ctx.meId ? undefined : name}>{m.authorId === ctx.meId ? 'You' : name ?? 'Former member'}</span>
                   <span className="run-time">{clock(m.createdAt)}</span>
                 </div>
                 <MessageItem ctx={ctx} m={m} inTrack />
@@ -2011,7 +2014,7 @@ function PinsPanel({ ctx, onClose, onJump }: { ctx: Ctx; onClose: () => void; on
         {pins?.length === 0 && <div className="empty"><Icon name="pin" size={28} /><span>Pin what everyone here needs to find again.</span></div>}
         {pins?.map((m) => (
           <button key={m.id} className="pin-card" onClick={() => onJump(m.id)}>
-            <div className="run-head"><span className="run-name" translate="no" title={ctx.users.get(m.authorId)?.displayName}>{ctx.users.get(m.authorId)?.displayName}</span><span className="run-time">{dayLabel(m.createdAt)} · {clock(m.createdAt)}{m.pinnedUntil ? ` · ${pinEnd(m.pinnedUntil)}` : ''}</span></div>
+            <div className="run-head"><span className="run-name" translate="no" title={authorOf(m, ctx.users)}>{authorOf(m, ctx.users) ?? 'Former member'}</span><span className="run-time">{dayLabel(m.createdAt)} · {clock(m.createdAt)}{m.pinnedUntil ? ` · ${pinEnd(m.pinnedUntil)}` : ''}</span></div>
             <div className="msg-text">{renderBody(m.body, ctx.users, ctx.meId)}</div>
           </button>
         ))}
@@ -2116,7 +2119,7 @@ export function PeoplePicker({ users, online, onDone, initial = [], cta = 'Add' 
 /** "Priya added Ravi", "Asha left", "Vikram renamed the Space to …". */
 function Notice({ m, users, meId }: { m: Message; users: Map<string, PublicUser>; meId: string }) {
   const name = (id: string) => (id === meId ? 'you' : users.get(id)?.displayName ?? 'someone');
-  const actor = m.authorId === meId ? 'You' : users.get(m.authorId)?.displayName ?? 'Someone';
+  const actor = m.authorId === meId ? 'You' : authorOf(m, users) ?? 'Someone';
   const list = (ids: string[]) => ids.map(name).join(', ');
   const s = m.system!;
   if (s.kind === 'away') {

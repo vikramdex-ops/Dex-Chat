@@ -6,7 +6,7 @@
 // the people in the meeting are all they learn about the office. Guests always wait in the lobby.
 import crypto from 'node:crypto';
 import { GUEST_FILE_CHUNK, GUEST_FILE_MAX, GUEST_NAME_MAX, MEETING_ID_RE, WEB_GUEST_DEVICE_PREFIX, WEB_GUEST_PREFIX, cleanPosition, companyProblem, guestLine, controlEndText, formatMeetingId, isWebGuest, isWebGuestDevice, positionProblem, presenterRefusal, ulid } from '@dex/core';
-import type { ControlEndReason, GuestDown, GuestRoomView, IceServer, PublicUser, RoomChatLine, RoomInfo, RoomVisitor, WebinarDown } from '@dex/core';
+import type { EventName, ControlEndReason, GuestDown, GuestRoomView, IceServer, PublicUser, RoomChatLine, RoomInfo, RoomVisitor, WebinarDown } from '@dex/core';
 import { decodeInputBatch } from '@dex/core/assist';
 import type { Meeting, Meetings } from './meetings.ts';
 import type { Rooms } from './rooms.ts';
@@ -120,6 +120,13 @@ export class MeetGuests {
     this.host.close(s.gid, code, reason.length > 120 ? `${reason.slice(0, 117)}...` : reason);
   }
 
+  /** Something failed on the hub (the database, the disk): this guest's session ends, nothing else does. */
+  private broke(s: Session, err: unknown): void {
+    this.host.log('warn', 'guest session failed', { error: (err as Error).message });
+    const reason = 'Something went wrong on the office hub. Try again in a few minutes.';
+    try { this.end(s, GUEST_CLOSE.refused, reason); } catch { this.host.close(s.gid, GUEST_CLOSE.refused, reason); }
+  }
+
   private user(s: Session): PublicUser {
     return { id: s.userId, account: `web\\guest-${s.userId.slice(WEB_GUEST_PREFIX.length).toLowerCase()}`, displayName: s.name, role: 'guest', title: s.position || null, statusText: null, availability: 'available', createdAt: 0, profile: emptyProfile, availabilityUntil: null, ooo: null };
   }
@@ -159,7 +166,7 @@ export class MeetGuests {
     if (f.t === 'ping') { this.host.send(gid, { t: 'pong' }); return; }
     if (f.t === 'leave') { this.end(s, GUEST_CLOSE.done, s.kind === 'webinar' ? 'You left the webinar.' : 'You left the meeting.'); return; }
     if (s.kind === 'webinar') { this.webinarFrame(s, f); return; }
-    if (s.state === 'new') { if (f.t === 'join') void this.join(s, f); else this.host.send(gid, { t: 'error', message: 'Join the meeting first.' }); return; }
+    if (s.state === 'new') { if (f.t === 'join') this.join(s, f).catch((err) => this.broke(s, err)); else this.host.send(gid, { t: 'error', message: 'Join the meeting first.' }); return; }
     if (s.state !== 'in' || !s.roomId) { this.host.send(gid, { t: 'error', message: 'Wait until the host lets you in.' }); return; }
     try { this.inRoom(s, f); } catch (err) {
       this.host.send(gid, { t: 'error', message: err instanceof RoomError ? err.message : 'That did not work.' });
@@ -237,7 +244,7 @@ export class MeetGuests {
     if (f.t === 'watch') {
       if (s.state === 'in') return;
       if (this.blocked(s.ip)) { this.end(s, GUEST_CLOSE.tooMany, 'Too many links that did not work from your network. Try again in 10 minutes.'); return; }
-      void web.webWatch(s.meetingId, f.token, { userId: s.userId, deviceId: s.deviceId }).then((down) => {
+      web.webWatch(s.meetingId, f.token, { userId: s.userId, deviceId: s.deviceId }).then((down) => {
         if (!this.sessions.has(s.gid)) { if (down.t === 'webinar') web.leaveDevice(s.deviceId); return; }
         if (down.t === 'webinar') {
           s.state = 'in';
@@ -252,7 +259,7 @@ export class MeetGuests {
           const blocked = this.failed(s.ip);
           this.end(s, blocked ? GUEST_CLOSE.tooMany : GUEST_CLOSE.badPasscode, blocked ? 'Too many links that did not work from your network. Try again in 10 minutes.' : err.message);
         } else this.end(s, GUEST_CLOSE.refused, err instanceof WebinarError ? err.message : 'The webinar could not be opened.');
-      });
+      }).catch((err) => this.broke(s, err));
       return;
     }
     if (s.state !== 'in') { this.host.send(s.gid, { t: 'error', message: 'Open your link first.' }); return; }
@@ -419,7 +426,7 @@ export class MeetGuests {
   isGuestDevice(deviceId: string): boolean { return isWebGuestDevice(deviceId) && this.byDevice.has(deviceId); }
 
   /** An event the Rooms sent to a guest's device. */
-  toDevice(deviceId: string, name: string, data: unknown): void {
+  toDevice(deviceId: string, name: EventName, data: unknown): void {
     const s = this.sessions.get(this.byDevice.get(deviceId) ?? -1);
     if (!s) return;
     const d = data as Record<string, unknown>;
@@ -436,7 +443,7 @@ export class MeetGuests {
         this.host.close(s.gid, GUEST_CLOSE.done, 'Back to the audience');
         return;
       case 'meet.lobby':
-        if (d.state === 'admitted') void this.admitted(s);
+        if (d.state === 'admitted') this.admitted(s).catch((err) => this.broke(s, err));
         else if (d.state === 'denied') this.end(s, GUEST_CLOSE.done, s.state === 'waiting' ? 'The host did not let you in.' : 'The meeting has ended.');
         return;
       case 'room.signal':
@@ -482,7 +489,7 @@ export class MeetGuests {
   }
 
   /** Events the Rooms sent to people: the Room's changes reach a guest in it. */
-  toUser(userId: string, name: string, data: unknown): void {
+  toUser(userId: string, name: EventName, data: unknown): void {
     const s = this.sessions.get(this.byUser.get(userId) ?? -1);
     if (!s || s.kind === 'webinar') return;
     if (name === 'room.updated') {

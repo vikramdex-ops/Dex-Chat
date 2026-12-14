@@ -3,7 +3,7 @@
 // (lobby, lock, host and co-hosts, hands, reactions, spotlight, mute requests). Audio and video
 // travel directly between the PCs on the LAN, or through the hub's relay for large Rooms.
 import { MEETING_REACTIONS, ROOM_CHAT_MAX, TILE_BACKDROPS, isWebGuest, ulid } from '@dex/core';
-import type { LobbyEntry, MeetingInfo, PublicUser, RaisedHand, RoomChatLine, RoomInfo, RoomPurpose, RoomVisitor } from '@dex/core';
+import type { EventName, LobbyEntry, MeetingInfo, PublicUser, RaisedHand, RoomChatLine, RoomInfo, RoomPurpose, RoomVisitor } from '@dex/core';
 import { MeetingError, Meetings } from './meetings.ts';
 import type { Meeting } from './meetings.ts';
 import { Breakouts } from './breakouts.ts';
@@ -63,9 +63,9 @@ export interface RoomHost {
   members(convId: string): string[];
   /** A conversation's kind (a call in a Direct one is never written down, unless everyone in it agrees to make it a meeting). */
   convKind?(convId: string): 'direct' | 'space' | null;
-  deliverToUsers(userIds: string[], name: string, data: unknown): void;
-  deliverToDevice(deviceId: string, name: string, data: unknown): void;
-  broadcast(name: string, data: unknown): void;
+  deliverToUsers(userIds: string[], name: EventName, data: unknown): void;
+  deliverToDevice(deviceId: string, name: EventName, data: unknown): void;
+  broadcast(name: EventName, data: unknown): void;
   /** A call ended: e.g. record it in the conversation. */
   ended?(room: RoomInfo, missed: boolean, durationMs: number): void;
   /** The office policy lets people record calls. */
@@ -1295,6 +1295,20 @@ export class Rooms {
     r.coHostSet.delete(userId);
     r.handList = r.handList.filter((h) => h.userId !== userId);
     for (const p of r.participants.filter((x) => x.userId === userId)) this.removeDevice(r, p.deviceId);
+  }
+
+  /** A guest is no longer in a conversation: they leave its Room (a breakout too) and its lobby, and their app is told. */
+  guestOut(convId: string, userId: string, by: string): void {
+    for (const r of [...this.rooms.values()]) {
+      if (r.convId !== convId && (!r.parentId || this.rooms.get(r.parentId)?.convId !== convId)) continue;
+      for (const p of r.participants.filter((x) => x.userId === userId)) {
+        if (by !== userId) this.host.deliverToDevice(p.deviceId, 'room.removed', { roomId: r.id, by });
+        else this.host.deliverToDevice(p.deviceId, 'room.ended', { roomId: r.id, convId: r.convId, missed: false, startedBy: r.startedBy, durationMs: 0, endedBy: null });
+      }
+      r.ringing = r.ringing.filter((u) => u !== userId);
+      for (const l of r.lobbyList.filter((x) => x.userId === userId)) this.dropWaiting(l.deviceId);
+      this.unseat(r.id, userId);
+    }
   }
 
   /**

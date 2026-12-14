@@ -65,6 +65,8 @@ export interface BotItemsDeps {
   now: () => number;
   /** The definition a request runs on (the revision it was sent on), its bot and the bot's maker; null when switched off. */
   flowOf: (flow: string, version: number | null) => { def: BotFlowDefinition; bot: PublicUser; ownerId: string | null } | null;
+  /** A guest no longer in the Space a bot is shared with: its requests, their own included, are closed to them. */
+  closedTo: (flow: string, userId: string) => boolean;
   /** Post a card as the bot; returns its client id. */
   postCard: (bot: PublicUser, convId: string, body: string, kind: BotFlowCard['kind'], data: Record<string, unknown>) => string;
   refreshCard: (clientId: string) => void;
@@ -181,6 +183,7 @@ export class BotItems {
 
   /** May this person see a request? Those in it, its leads, the bot's maker and role holders, administrators. */
   private canSee(def: BotFlowDefinition, ownerId: string | null, item: Kept, me: string): boolean {
+    if (this.d.closedTo(item.flow, me)) return false;
     // anyone it has been with: they acted on it, or were reminded of it
     if (item.requesterId === me || item.actorId === me || item.history.some((e) => e.by === me || ((e.action === 'nudge' || e.action === 'escalate') && e.note === me))) return true;
     const u = this.d.store.userById(me);

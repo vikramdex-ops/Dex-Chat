@@ -1,6 +1,7 @@
 // Client-side messaging state: conversations, message timelines, side-tracks, typing and
 // drafts. Sends are optimistic (shown instantly, confirmed by the hub, retried with the same
 // clientId so they never duplicate). Components subscribe with useChat(selector).
+import { authorOf } from './author.ts';
 import { alertUser, isPopout } from '../alerts.ts';
 import { deliverWithRetry, readUpTo } from './deliver.ts';
 import { readImageText } from '../ocr.ts';
@@ -89,6 +90,8 @@ export function useChat<T>(select: (s: ChatState) => T): T {
 export const chatState = () => snapshot;
 /** The signed-in person, as the directory knows them. */
 export const meUser = (): PublicUser | undefined => directory().find((u) => u.id === state.meId);
+/** Is a guest looking? What the hub refuses a guest is not shown to one (see guest.ts). */
+export const amGuest = (): boolean => meUser()?.role === 'guest';
 export const tlKey = (convId: string, parentId?: string | null) => (parentId ? `${convId}/${parentId}` : convId);
 
 // ------------------------------------------------------------------ sync with the hub
@@ -470,7 +473,7 @@ function notifyIncoming(m: Message): void {
   const focused = document.hasFocus();
   if (onScreen.has(m.convId) && focused) return;
   const users = new Map(directory().map((u) => [u.id, u] as const));
-  const who = users.get(m.authorId)?.displayName ?? 'Someone';
+  const who = authorOf(m, users) ?? 'Someone';
   const personal = mentioned || c?.kind === 'direct' || reply || keyword;
   // the words for every kind of message (a file, a voice note, a Nib card…): never a blank notification
   const summary = summaryOf(m, users);

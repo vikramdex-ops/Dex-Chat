@@ -9,6 +9,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { DatabaseSync } from 'node:sqlite';
 import { ulid } from '@dex/core';
 import type { FileInfo } from '@dex/core';
+import { sendFile } from './send-file.ts';
 
 export const MAX_FILE_BYTES = 1024 * 1024 * 1024; // 1 GB, as in Cliq
 
@@ -252,28 +253,16 @@ export class FileStore {
   /** Serve a file with range support. Images can be shown inline; everything else downloads. */
   serve(req: IncomingMessage, res: ServerResponse, fileId: string, asDownload: boolean): void {
     const r = this.db.prepare('SELECT * FROM files WHERE id = ?').get(fileId) as FileRow | undefined;
-    const blob = r ? this.blobPath(r.sha256) : '';
-    if (!r || !fs.existsSync(blob)) { res.writeHead(404, { 'content-type': 'application/json' }); res.end('{"error":"not found"}'); return; }
+    if (!r) { res.writeHead(404, { 'content-type': 'application/json' }); res.end('{"error":"not found"}'); return; }
     const inline = !asDownload && !r.sealed && INLINE.has(r.mime);
     const headers: Record<string, string | number> = {
       'content-type': inline ? r.mime : 'application/octet-stream',
       'content-disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(r.name)}`,
-      'accept-ranges': 'bytes',
       'cache-control': 'private, max-age=31536000, immutable',
       'x-content-type-options': 'nosniff',
       'content-security-policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox",
     };
-    const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '');
-    if (range) {
-      const start = Number(range[1]);
-      const end = range[2] ? Math.min(Number(range[2]), r.size - 1) : r.size - 1;
-      if (start >= r.size || start > end) { res.writeHead(416, { 'content-range': `bytes */${r.size}` }); res.end(); return; }
-      res.writeHead(206, { ...headers, 'content-length': end - start + 1, 'content-range': `bytes ${start}-${end}/${r.size}` });
-      if (req.method === 'HEAD') res.end(); else fs.createReadStream(blob, { start, end }).pipe(res);
-      return;
-    }
-    res.writeHead(200, { ...headers, 'content-length': r.size });
-    if (req.method === 'HEAD') res.end(); else fs.createReadStream(blob).pipe(res);
+    void sendFile(req, res, this.blobPath(r.sha256), { headers });
   }
 
   /** Attach uploaded files to a message (validated by the caller). */

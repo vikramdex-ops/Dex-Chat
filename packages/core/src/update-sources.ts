@@ -8,8 +8,10 @@
 //   internet     the public feed on raw.githubusercontent.com
 //   mirror       the same feed through jsDelivr, for networks where GitHub's raw files are blocked
 // The build is then downloaded from the first route that offers exactly that file (same version,
-// size and SHA-512), falling back to the next one when a route fails. Every route ends in the same
-// size and SHA-512 check, so a route only decides speed, never trust.
+// size and SHA-512), falling back to the next one when a route fails. Every feed must be signed
+// (feed.ts) and every route ends in the same size and SHA-512 check, so a source or a route only
+// decides speed, never trust. A hub from before signed feeds offers its mirror without the
+// signature: it counts as having nothing, and the internet's copy is used until that hub is updated.
 import { chooseUpdate, compareVersions, feedUrl, mirrorFeedUrl } from './feed.ts';
 import type { Channel, Platform, UpdateAsset, UpdateChoice, UpdateFeed } from './feed.ts';
 
@@ -43,12 +45,13 @@ export interface UpdatePick extends UpdateChoice {
 export const internetFeedUrl = (source: 'internet' | 'mirror', channel: Channel) => (source === 'internet' ? feedUrl(channel) : mirrorFeedUrl(channel));
 /** The hub's copy of a channel's feed (the same path on the LAN and through the gateway). */
 export const hubFeedPath = (channel: Channel) => `/updates/${channel}.json`;
-const HUB_FILE = /^\/updates\/files\/\d+(?:\.\d+){1,3}\/[\w.\-]+$/;
+const HUB_FILE = /^\/updates\/files\/\d+(?:\.\d+){1,3}\/\w[\w.\-]*$/;
 
 /**
  * Ask every source for every channel at once. A fetcher resolves with the feed (or null: it
  * answered, with nothing usable, such as a 404) and rejects when the source cannot be reached.
- * Sources without a fetcher (no hub, not through the gateway) are left out.
+ * Sources without a fetcher (no hub, not through the gateway) are left out. A feed counts only for
+ * the channel it was signed for: a beta put in stable's place is not offered to everyone.
  */
 export async function checkSources(
   fetchers: Partial<Record<UpdateSource, (channel: Channel) => Promise<UpdateFeed | null>>>,
@@ -59,7 +62,7 @@ export async function checkSources(
     const settled = await Promise.allSettled(channels.map((ch) => fetchers[source]!(ch)));
     return {
       source,
-      feeds: settled.flatMap((r) => (r.status === 'fulfilled' && r.value ? [r.value] : [])),
+      feeds: settled.flatMap((r, i) => (r.status === 'fulfilled' && r.value?.channel === channels[i] ? [r.value] : [])),
       reachable: settled.some((r) => r.status === 'fulfilled'),
     };
   }));

@@ -8,7 +8,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { decisionRef, implementationOf, subjectScore, subjectWords, ulid } from '@dex/core';
 import type {
-  DecisionDocument, DecisionDraft, DecisionEvidence, DecisionLink, DecisionLinkKind, DecisionPage, DecisionPerson, DecisionRecord, DecisionStatus,
+  EventName, DecisionDocument, DecisionDraft, DecisionEvidence, DecisionLink, DecisionLinkKind, DecisionPage, DecisionPerson, DecisionRecord, DecisionStatus,
   ImplementationState, MeetOccurrence, Minutes, PublicUser,
 } from '@dex/core';
 
@@ -47,7 +47,7 @@ export interface DecisionDeps {
   mayReadOcc(me: PublicUser, occId: string): boolean;
   isMember(convId: string, userId: string): boolean;
   members(convId: string): string[];
-  deliver(userIds: string[], name: string, data: unknown): void;
+  deliver(userIds: string[], name: EventName, data: unknown): void;
   /** Its people by name: colleagues, and the occurrence's guests. */
   findPerson(name: string, occId: string | null): DecisionPerson;
   /** Action point statuses (open, done, dropped) by id. */

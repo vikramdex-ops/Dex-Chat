@@ -11,6 +11,7 @@ import { usePolicy } from '../policy.ts';
 import { confirmAction } from '../confirm.tsx';
 import { formatSize } from '../chat/files.tsx';
 import { openRecording } from './shelf.ts';
+import { amGuest } from '../chat/store.ts';
 import './m2.css';
 
 function lengthOf(ms: number): string {
@@ -40,7 +41,7 @@ function Done({ rec }: { rec: Recording }) {
   const started = useRef(false);
   const [busy, setBusy] = useState(false);
   const limit = (policy.recordingMaxMb ?? 2048) * 1024 * 1024;
-  const canKeep = policy.allowRecording && rec.blob.size <= limit;
+  const canKeep = !amGuest() && policy.allowRecording && rec.blob.size <= limit;
   const stamp = new Date(rec.startedAt).toISOString().slice(0, 16).replace('T', ' ').replace(':', '');
   const name = `${rec.title || 'Room recording'} ${stamp}.webm`;
   const speakers = new Set(rec.chapters.map((c) => c.userId)).size;

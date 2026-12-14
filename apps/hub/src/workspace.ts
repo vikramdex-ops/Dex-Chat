@@ -3,7 +3,7 @@
 // append-only log of drawing operations, relayed live to everyone in the conversation).
 import type { DatabaseSync } from 'node:sqlite';
 import { ulid } from '@dex/core';
-import type { Board, BoardOp, Note, NoteSummary, Ops, PublicUser } from '@dex/core';
+import type { EventName, Board, BoardOp, Note, NoteSummary, Ops, PublicUser } from '@dex/core';
 import type { Messaging } from './messaging.ts';
 
 export class WorkspaceError extends Error {}
@@ -91,7 +91,7 @@ export function cleanOp(raw: unknown): BoardOp {
 export class Workspace {
   private readonly db: DatabaseSync;
   private readonly messaging: Messaging;
-  private readonly deliver: (userIds: string[], name: string, data: (userId: string) => unknown) => void;
+  private readonly deliver: (userIds: string[], name: EventName, data: (userId: string) => unknown) => void;
 
   constructor(db: DatabaseSync, messaging: Messaging, deliver: Workspace['deliver']) {
     this.db = db;

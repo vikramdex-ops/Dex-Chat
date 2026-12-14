@@ -23,7 +23,7 @@ import {
   webinarFollowUp, webinarFollowUpMessage, webinarInvitation, webinarRegisterUrl, webinarSurveyUrl, webinarWatchUrl,
 } from '@dex/core';
 import type {
-  AudienceMember, FieldAnswers, Handout, IceServer, PublicUser, Registrant, RoomInfo, StageRoute, StreamStatus, WebinarCard, WebinarDown, WebinarField,
+  EventName, AudienceMember, FieldAnswers, Handout, IceServer, PublicUser, Registrant, RoomInfo, StageRoute, StreamStatus, WebinarCard, WebinarDown, WebinarField,
   WebinarInfo, WebinarLive, WebinarMail, WebinarMailInput, WebinarPoll, WebinarPublic, WebinarQuestion, WebinarReport, WebinarRole, WebinarSettings,
   WebinarState, WebinarUpdate,
 } from '@dex/core';
@@ -130,9 +130,9 @@ export interface WebinarHost {
   messaging: Messaging;
   files: FileStore;
   userById(id: string): PublicUser | null;
-  deliverToUsers(userIds: string[], name: string, data: unknown): void;
+  deliverToUsers(userIds: string[], name: EventName, data: unknown): void;
   /** To one device: an app's connection, or a browser attendee through the gateway. */
-  deliverToDevice(deviceId: string, name: string, data: unknown): void;
+  deliverToDevice(deviceId: string, name: EventName, data: unknown): void;
   /** The device is connected through the internet gateway (it cannot reach the relay). */
   isRemote(deviceId: string): boolean;
   relayAvailable(): boolean;
@@ -467,8 +467,8 @@ export class Webinars {
       const m = this.host.meetings.get(r.meeting_id);
       if (!m) continue;
       const role = this.role(m, me.id);
-      // attendees in the office see listed webinars that have not ended
-      if (role === 'attendee' && (!this.settings(r).listed || r.state === 'ended' || me.role === 'bot')) continue;
+      // attendees in the office see listed webinars that have not ended (a guest opens one by its link)
+      if (role === 'attendee' && (!this.settings(r).listed || r.state === 'ended' || me.role === 'bot' || me.role === 'guest')) continue;
       out.push({ meetingId: m.id, title: m.title, startsAt: r.starts_at, durationMin: r.duration_min, hostId: m.hostId, state: r.state, role, audience: this.lives.get(m.id)?.viewers.size ?? 0, roomId: r.room_id });
     }
     return out.slice(0, 100);

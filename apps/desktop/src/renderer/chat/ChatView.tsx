@@ -156,10 +156,10 @@ function NewConversation({ kind, users, me, online, onClose, onCreated }: {
 
   return (
     <Dialog title={mode === 'direct' ? 'New Direct conversation' : 'New Space'} onClose={onClose}>
-      <Segmented<'direct' | 'space'> label="Kind" value={mode} onChange={(m) => { setMode(m); setStep('details'); }} options={[
+      {me?.role !== 'guest' && <Segmented<'direct' | 'space'> label="Kind" value={mode} onChange={(m) => { setMode(m); setStep('details'); }} options={[
         { value: 'direct', label: 'Direct', icon: 'direct' },
         { value: 'space', label: 'Space', icon: 'grid' },
-      ]} />
+      ]} />}
       {mode === 'direct' && (
         <>
           <p className="muted">Pick one person for a one-to-one conversation, or several for a small group.</p>

@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { KeepKind, Message, Ops, PublicUser, Reminder, SavedMessage, ScheduledMessage, Session } from '@dex/core';
 import { KEEP_KINDS } from '@dex/core';
+import { authorOf } from '../chat/author.ts';
 import { Avatar, Icon, Popover, Segmented, presenceFor, useToast } from '../ui.tsx';
 import { RemindDialog, ScheduleDialog } from '../chat/extras.tsx';
 import { plainPreview } from '../chat/format.tsx';
@@ -68,7 +69,7 @@ export function Desk({ session, jump }: { session: Session; jump: Jump }) {
       <div className="view-head">
         <div>
           <h1>Desk</h1>
-          <p className="muted">Callouts, side-tracks you follow, reminders, what you kept, what waits to send, and your timesheet.</p>
+          <p className="muted">{session.me.role === 'guest' ? 'Callouts, side-tracks you follow, reminders, what you kept and what waits to send.' : 'Callouts, side-tracks you follow, reminders, what you kept, what waits to send, and your timesheet.'}</p>
         </div>
         <button className="btn primary" onClick={() => setCreating(true)}><Icon name="plus" size={15} />New reminder</button>
       </div>
@@ -80,15 +81,14 @@ export function Desk({ session, jump }: { session: Session; jump: Jump }) {
         { value: 'kept', label: 'Kept', count: saved.size },
         { value: 'scheduled', label: 'Waiting to send', count: scheduled.size },
         { value: 'notes', label: 'Notes' },
-        { value: 'bots', label: 'Bots' },
-        ...(session.me.role === 'guest' ? [] : [{ value: 'groups' as Tab, label: 'Groups', count: groupItems, attention: groupDesk.requests.length > 0 }, { value: 'timesheet' as Tab, label: 'Timesheet' }]),
+        ...(session.me.role === 'guest' ? [] : [{ value: 'bots' as Tab, label: 'Bots' }, { value: 'groups' as Tab, label: 'Groups', count: groupItems, attention: groupDesk.requests.length > 0 }, { value: 'timesheet' as Tab, label: 'Timesheet' }]),
       ]} />
       <div className="desk-body">
         {!loaded && <div className="tl-more"><span className="spinner" /></div>}
         {loaded && tab === 'reminders' && <Reminders list={[...reminders.values()]} users={users} meId={meId} jump={jump} onNew={() => setCreating(true)} />}
         {loaded && tab === 'kept' && <Kept list={[...saved.values()].sort((a, b) => b.savedAt - a.savedAt)} users={users} meId={meId} jump={jump} />}
         {tab === 'timesheet' && <Timesheet me={session.me} />}
-        {tab === 'bots' && <MyBots session={session} />}
+        {tab === 'bots' && session.me.role !== 'guest' && <MyBots session={session} />}
         {tab === 'callouts' && <Callouts users={users} meId={meId} jump={jump} />}
         {tab === 'tracks' && <Tracks users={users} meId={meId} jump={jump} />}
         {tab === 'waiting' && <DeskWaiting users={users} meId={meId} jump={jump} />}
@@ -208,7 +208,7 @@ function ReminderRow({ r, users, meId, jump }: { r: Reminder; users: Map<string,
 
 function QuoteLine({ m, users, meId }: { m: Message; users: Map<string, PublicUser>; meId: string }) {
   const conv = useChat((s) => s.conversations.get(m.convId));
-  const who = m.authorId === meId ? 'You' : users.get(m.authorId)?.displayName ?? 'Someone';
+  const who = m.authorId === meId ? 'You' : authorOf(m, users) ?? 'Someone';
   const where = conv ? convTitle(conv, users, meId) : '';
   const text = m.poll ? `📊 ${m.poll.question}` : plainPreview(m.body, users) || (m.files.length ? `📎 ${m.files.length === 1 ? m.files[0].name : `${m.files.length} files`}` : '');
   return <><span><b translate={m.authorId === meId ? undefined : 'no'}>{who}</b>{where && <span className="faint"> in <span translate="no">{where}</span></span>}</span><span className="desk-quote-text" translate="no">{text}</span></>;

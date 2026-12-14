@@ -208,16 +208,16 @@ Ratings: **Offline** = can it work with no internet · **Fidelity** = how close 
 | 34 | Admin: user approval, roles, defaults, policies (edit window, uploads, P2P files, mention limits), usage reports | Full | 100% | M | Admin console inside the app |
 | 35 | Compliance: retention (90-day minimum), audit trail, legal hold, eDiscovery, DLP alerts, export (JSON/PDF) | Full (channels) | 90% | L | DMs excluded by design (E2E) |
 | 36 | Multi-account, tray, start at sign-in, deep links, downloads manager, update check | Full | 100% | S | Updates pushed from the hub, so no internet is needed |
-| 37 | Mobile | Office Wi-Fi only | 70% | M | Android app: chat, files, notifications through its own background connection (no Google push; see §3.5). |
-| — | **Not possible offline / out of scope**: Zia & all AI · Google Drive/WorkDrive attachments · Jira/GitHub/Zoho integrations (cloud) · PSTN phone calls · mobile push via Apple/Google · external cross-company channels | — | — | — | — |
+| 37 | Mobile | Android app, iPhone web app | 70% | M | Android app: chat, files, notifications through its own background connection (no Google push; see §3.5). iPhone and iPad: a web app on the Home Screen, with web push ([`IPHONE.md`](IPHONE.md)). Outside the office both go through the gateway. |
+| — | **Not possible offline / out of scope**: Zia & all AI · Google Drive/WorkDrive attachments · Jira/GitHub/Zoho integrations (cloud) · PSTN phone calls · mobile push via Google (the iPhone web app uses Apple's web push) · external cross-company channels | — | — | — | — |
 
 **Overall fidelity for the requested scope: about 97%** of Cliq's non-AI, non-cloud capability. The only shortfalls are
-Live Events (deferred), Office-document inline preview, and Deluge scripting (replaced by JavaScript).
+Office-document inline preview, and Deluge scripting (replaced by JavaScript).
 
-**Status against this plan (November 2026), from the code rather than the plan:**
+**Status against this plan (December 2026), from the code rather than the plan:**
 - **Not built:**
   - Office documents open in their own app; there is no inline Office preview.
-- **Being added:**
+- **Added since the plan:**
   - an in-app PDF viewer (row 17);
   - automatic hub backups;
   - offboarding;
