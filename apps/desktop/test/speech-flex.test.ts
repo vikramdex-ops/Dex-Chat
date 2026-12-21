@@ -103,12 +103,12 @@ test('Nano: the audio is padded with quiet and only whole frames are kept', () =
   assert.ok(zero.mel.every(Number.isFinite));
 });
 
-test("Nano's prompt: punctuation, verbatim, and the language, or unknown for one it does not know", () => {
+test("Nano's prompt: punctuation, verbatim, and the language; Detect, Hindi and Tamil are written as English", () => {
   const vocab = Array.from({ length: 14000 }, (_, i) => `t${i}`);
   Object.assign(vocab, { 13764: '▁', 7: '<|startofcontext|>', 4: '<|startoftranscript|>', 5: '<|pnc|>', 221: '<|verbatim|>', 222: '<|clean|>', 62: '<|en|>', 21: '<|unklang|>' });
   assert.deepEqual(nanoPrompt(vocab, 'en'), [13764, 7, 4, 5, 221, 62]);
-  assert.deepEqual(nanoPrompt(vocab, ''), [13764, 7, 4, 5, 221, 21]);
-  assert.deepEqual(nanoPrompt(vocab, 'hi'), [13764, 7, 4, 5, 221, 21]);
+  assert.deepEqual(nanoPrompt(vocab, ''), [13764, 7, 4, 5, 221, 62]);
+  assert.deepEqual(nanoPrompt(vocab, 'hi'), [13764, 7, 4, 5, 221, 62]);
   assert.deepEqual(nanoPrompt(vocab, 'en', true), [13764, 7, 4, 5, 222, 62]);
 });
 

@@ -97,8 +97,9 @@ only), 0.09 work per second, 0.6 GB.
   of 40 Hindi clips full of English words. A close call costs a second writing of the words, not of
   the listening. Once two of a person's close calls in a row were English, the next is written in English
   first and the second writing is left out when the model is sure of it: side by side with the code before,
-  25 sentences by the same Indian English voices took 13% more work. A Hindi sentence full of English
-  words right after such English can then come out in English letters ("General tab mein print…").
+  25 sentences by the same Indian English voices took 13% more work. The price: of 83 Hindi and
+  mixed Hindi-English recordings, each put right after such English, 4 came out in English letters
+  ("General tab mein print…").
 - **Detect does not lean towards Hindi when unsure**, on purpose: English written under the Hindi
   setting has its words spelt in Hindi letters (12.1% becomes 36.6%). Under Tamil it survives
   (14.7%). An office that mostly speaks Hindi should set Hindi in the speech settings.
