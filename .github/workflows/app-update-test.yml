@@ -7,7 +7,7 @@ name: app update test
 on:
   # also when the test itself changes (a workflow can be started by hand only once it is on main)
   push:
-    paths: [".github/workflows/app-update-test.yml", "apps/desktop/build/update-test.ps1", "apps/desktop/build/installer.nsh"]
+    paths: [".github/workflows/app-update-test.yml", "apps/desktop/build/update-test.ps1", "apps/desktop/build/installer.nsh", "apps/desktop/build/closing.nsh"]
   workflow_dispatch:
     inputs:
       from:

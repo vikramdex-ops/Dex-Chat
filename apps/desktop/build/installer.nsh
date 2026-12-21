@@ -7,7 +7,6 @@
 ; what electron-builder's own check for a running app needs (it leaves them out when customCheckAppRunning is defined)
 !include "getProcessInfo.nsh"
 Var pid
-Var dexAppDir
 
 ; The office hub the IT Support service is tied to (elevated control, docs/HELP-DESK.md). Every
 ; install for all users installs the service for this hub. The fingerprint is the hub certificate's
@@ -19,18 +18,16 @@ Var dexAppDir
 ; Closing the app before its files are replaced. electron-builder closes every program whose path
 ; begins with the app's folder, and "C:\Program Files\Dexterity Connect" is also how the paths of
 ; "...\Dexterity Connect Hub" and the IT Support service begin: updating the app on the hub's PC
-; stopped the office hub (21 December 2026). Its check runs here with the folder ending in "\", so
-; it finds this app's own programs only.
+; stopped the office hub (21 December 2026). closing.nsh makes its check find this app's own
+; programs only.
 ; The setup then runs the old version's uninstaller, and in versions up to 0.1.26122118 that has the
 ; same fault. This variable makes its PowerShell test say no, so it looks for the app by its exact
 ; name instead; everything in the app's folder is closed by then. dexUninstallerDone clears it.
 ; Tested by apps/desktop/build/update-test.ps1 with a hub installed.
 !macro customCheckAppRunning
+  !include "${BUILD_RESOURCES_DIR}\closing.nsh"
   !insertmacro IS_POWERSHELL_AVAILABLE
-  StrCpy $dexAppDir $INSTDIR
-  StrCpy $INSTDIR "$dexAppDir\"
   !insertmacro _CHECK_APP_RUNNING
-  StrCpy $INSTDIR $dexAppDir
   !ifndef BUILD_UNINSTALLER
     System::Call 'kernel32::SetEnvironmentVariable(t "PSExecutionPolicyPreference", t "Restricted")'
   !endif
