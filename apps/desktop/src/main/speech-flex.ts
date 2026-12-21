@@ -174,12 +174,11 @@ export function flexRival(vocab: string[], logits: ArrayLike<number>, picked: st
 /**
  * Of the two, the rival only when the model was clearly surer of it. Written in its own language,
  * wrongly picked English gained 0.063 or more a word-piece; Hindi with English words, written as
- * English, never more than 0.029.
+ * English, never more than 0.029. Both are written to the end: after 10 or 15 word-pieces the wrong
+ * one still led now and then.
  */
-export const flexSurer = (picked: number, rival: number): boolean => rival - picked > 0.045;
-
-/** Letters Nano falls into when it takes Hindi or Tamil for Japanese, Chinese, Korean, Arabic or Greek. */
-export const strayScript = (text: string): boolean => /[\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Han}\p{sc=Hangul}\p{sc=Arabic}\p{sc=Greek}]/u.test(text);
+const SURER_BY = 0.045;
+export const flexSurer = (picked: number, rival: number): boolean => rival - picked > SURER_BY;
 
 /** Speech longer than half a minute, cut at the quietest tenth of a second near each half-minute. */
 export function flexPieces(pcm: Float32Array, maxSeconds = MAX_SECONDS): Float32Array[] {
@@ -256,6 +255,9 @@ export class Flex {
     return new Flex(ort, vocab, enc, cross, dec, kind);
   }
 
+  /** Close calls between English and Hindi or Tamil that were English, one after another. */
+  private english = 0;
+
   /**
    * Text for one stretch of speech, how sure the model was (the mean log-probability of its
    * word-pieces) and the language it was written in. No language given: the model chooses one for
@@ -281,52 +283,64 @@ export class Flex {
     // a budget for the words, as for the other models: speech has no more than eight word-pieces a second
     const budget = Math.min(500, Math.ceil((pcm.length / SR) * 8) + 16);
     const CACHE = this.cacheSize, { layers, kvHeads } = SPECS[this.kind];
-    const cache = new Float32Array((10 + budget) * CACHE);
-    let held = 0;
-    const step = async (ids: number[]): Promise<Float32Array> => {
+    /** One writing of the piece: what it holds, its words so far, and what goes in next. */
+    interface Writing { language: string; cache: Float32Array; held: number; next: number[]; ids: number[]; sum: number; steps: number; done: boolean }
+    const begin = (language: string, next: number[], after?: Writing): Writing => {
+      const cache = new Float32Array((10 + budget) * CACHE);
+      if (after) cache.set(after.cache.subarray(0, after.held * CACHE));
+      return { language, cache, held: after?.held ?? 0, next, ids: [], sum: 0, steps: 0, done: false };
+    };
+    const step = async (w: Writing): Promise<Float32Array> => {
       const r = await this.dec.run({
-        input_ids: new ort.Tensor('int64', BigInt64Array.from(ids, (v) => BigInt(v)), [1, ids.length]),
-        past: new ort.Tensor('float32', cache.subarray(0, held * CACHE), [held, layers * 2, kvHeads, HEAD_DIM]),
+        input_ids: new ort.Tensor('int64', BigInt64Array.from(w.next, (v) => BigInt(v)), [1, w.next.length]),
+        past: new ort.Tensor('float32', w.cache.subarray(0, w.held * CACHE), [w.held, layers * 2, kvHeads, HEAD_DIM]),
         cross,
       });
-      cache.set(r.new.data, held * CACHE);
-      held += ids.length;
+      w.cache.set(r.new.data, w.held * CACHE);
+      w.held += w.next.length;
       return r.logits.data;
     };
-    /** The words, written after `next` (what is left of the prompt), with `from` places of it already read. */
-    const write = async (language: string, next: number[], from: number) => {
-      const ids: number[] = [];
-      let sum = 0, steps = 0;
-      held = from;
-      for (let n = 0; n < budget; n++) {
-        const logits = await step(next);
+    /** Writes to the end, or until the word-pieces add up to less sure than `giveUp`. */
+    const write = async (w: Writing, giveUp = -Infinity): Promise<Writing> => {
+      while (!w.done && w.steps < budget && w.sum >= giveUp) {
+        const logits = await step(w);
         let best = 0;
         for (let i = 1; i < logits.length; i++) if (logits[i] > logits[best]) best = i;
-        if (best === EOS || best === PAD) break;
+        if (best === EOS || best === PAD) { w.done = true; break; }
         let spread = 0;
         for (let i = 0; i < logits.length; i++) spread += Math.exp(logits[i] - logits[best]);
-        sum += -Math.log(spread); steps++;
-        ids.push(best);
-        next = [best];
-        const loop = flexLoop(ids);
-        if (loop) { ids.length -= loop * 3; break; }   // said four times: kept once, and the stretch ends there
+        w.sum += -Math.log(spread); w.steps++;
+        w.ids.push(best);
+        w.next = [best];
+        const loop = flexLoop(w.ids);
+        if (loop) { w.ids.length -= loop * 3; w.done = true; }   // said four times: kept once, and the stretch ends there
       }
-      return { ids, sum, steps, language };
+      return w;
     };
-    if (this.kind === 'nano') {
-      // it chooses the language itself; Hindi or Tamil it took for Japanese is written again in English letters
-      const r = await write(asked, nanoPrompt(this.vocab, asked), 0);
-      return !NANO_LANGUAGES.includes(asked) && strayScript(flexText(this.vocab, r.ids)) ? write('en', nanoPrompt(this.vocab, 'en'), 0) : r;
-    }
-    if (asked) return write(asked, flexPrompt(this.vocab, asked, mixed), 0);
+    if (this.kind === 'nano') return write(begin(asked, nanoPrompt(this.vocab, asked)));
+    if (asked) return write(begin(asked, flexPrompt(this.vocab, asked, mixed)));
     // no language given: the start of the prompt goes in alone, the model names the language, and the rest follows
-    const start = await step(flexPrompt(this.vocab, 'en', mixed).slice(0, 3));
-    const picked = flexDetect(this.vocab, start), rival = flexRival(this.vocab, start, picked);
-    const as = (l: string) => write(l, flexPrompt(this.vocab, l, mixed).slice(3), 3);
-    const r = await as(picked);
-    if (!rival || !r.steps) return r;
-    const q = await as(rival);
-    return q.steps && flexSurer(r.sum / r.steps, q.sum / q.steps) ? q : r;
+    const start = begin('', flexPrompt(this.vocab, 'en', mixed).slice(0, 3));
+    const scores = await step(start);
+    const picked = flexDetect(this.vocab, scores), rival = flexRival(this.vocab, scores, picked);
+    const as = (l: string) => begin(l, flexPrompt(this.vocab, l, mixed).slice(3), start);
+    const mean = (x: Writing) => (x.steps ? x.sum / x.steps : -Infinity);
+    if (!rival) { if (picked !== 'en') this.english = 0; return write(as(picked)); }
+    // a PC writes its own person's voice: one whose close calls were English lately is written in English
+    // first, and the second writing is left out when the model is sure of that
+    let first: Writing | null = null;
+    if (picked !== 'en' && this.english >= 2) {
+      first = await write(as('en'));
+      if (mean(first) > -SURER_BY) return first;
+    }
+    const w = await write(as(picked));
+    // the other must beat this; the surest there is is 0, so a sure enough writing needs no second one
+    const bar = w.steps ? w.sum / w.steps + SURER_BY : 0;
+    const keep = (x: Writing) => { this.english = x.language === 'en' ? this.english + 1 : 0; return x; };
+    if (bar >= 0) return keep(w);
+    const giveUp = bar * 2 * w.steps;   // too unsure already to win at twice the length
+    const r = first ?? await write(as(rival), giveUp);
+    return keep(r.steps && r.sum >= giveUp && flexSurer(mean(w), mean(r)) ? r : w);
   }
 
   async dispose(): Promise<void> {

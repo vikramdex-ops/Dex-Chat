@@ -81,8 +81,7 @@ few capital letters and one split word ("S i" / "SI"). The audio features are id
 - **No real office voices were tested.** The piping clips are synthetic speech.
 - **Tamil is lost.** A Tamil phrase comes out as garbled English letters, and Tamil speech can
   make it repeat itself until the length limit stops it.
-- **Hindi is written in English letters,** not in Hindi script. Hindi or Tamil it takes for Japanese
-  (it wrote クリパーヘ…) is written again as English, so it comes out in English letters too (21 Dec 2026). Anyone who needs Hindi or Tamil
+- **Hindi is written in English letters,** not in Hindi script. Anyone who needs Hindi or Tamil
   script chooses Indic Transcribe Flex.
 - **Speed was measured on one PC.** At 0.11 it is close to Moonshine's 0.09.
 - **The sureness check does not drop lines for this model**, as for Flex: the bar was measured

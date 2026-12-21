@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { flexDetect, flexFeatures, flexLoop, flexPieces, flexPrompt, flexRival, flexSurer, flexText, nanoPrompt, strayScript } from '../src/main/speech-flex.ts';
+import { flexDetect, flexFeatures, flexLoop, flexPieces, flexPrompt, flexRival, flexSurer, flexText, nanoPrompt } from '../src/main/speech-flex.ts';
 import { SPEECH_MODELS, DEFAULT_SPEECH_MODEL, HUB_SPEECH_MODEL, hubModelPath, speechModel } from '../src/shared/speech-models.ts';
 
 const tone = (seconds: number, hz = 440, amp = 0.3) => Float32Array.from({ length: Math.round(seconds * 16000) }, (_, i) => amp * Math.sin((2 * Math.PI * hz * i) / 16000));
@@ -94,11 +94,6 @@ test('a close call between English and Hindi is written both ways, and the surer
   // how sure of each word-piece: written as picked, then as the other
   assert.equal(flexSurer(-0.089, -0.025), true, 'English after all');
   assert.equal(flexSurer(-0.079, -0.049), false, 'Hindi with English words stays Hindi');
-});
-
-test('Nano: letters of a language nobody chose are noticed', () => {
-  assert.equal(strayScript('クリパーヘ、オロナバリン'), true);
-  assert.equal(strayScript('Fir hum kul ank ki ganana karte hain, 20% résumé'), false);
 });
 
 test('Nano: the audio is padded with quiet and only whole frames are kept', () => {

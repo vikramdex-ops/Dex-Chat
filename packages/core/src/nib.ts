@@ -363,7 +363,7 @@ export const addDays = (date: string, n: number): string => { const d = dateOf(d
 export const weekdayOf = (date: string): number => dateOf(date).getDay();
 
 /** Damerau-free edit distance, bounded (small names only). */
-function distance(a: string, b: string): number {
+export function distance(a: string, b: string): number {
   if (Math.abs(a.length - b.length) > 2) return 3;
   const row = Array.from({ length: b.length + 1 }, (_, i) => i);
   for (let i = 1; i <= a.length; i++) {

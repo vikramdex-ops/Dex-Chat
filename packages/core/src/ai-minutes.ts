@@ -5,7 +5,7 @@
 // approved must have been agreed to in the lines around it. What fails is dropped and counted;
 // a decision or action point is never dropped for a wrong line number alone: it is linked to the
 // one line that says it, or kept marked "please check".
-import { dueFrom, findPerson, indianDays } from './nib.ts';
+import { distance, dueFrom, findPerson, indianDays } from './nib.ts';
 import type { NibPerson } from './nib.ts';
 import { subjectWords } from './decisions.ts';
 import type { Minutes, MinutesAction, MinutesPoint, MinutesTopic } from './minutes.ts';
@@ -168,7 +168,10 @@ export function checkAiDraft(drafts: AiDraft[], ctx: CheckContext, meta: { model
     const p = findPerson(name, ctx.people);
     if (p) return p.name;
     const first = name.trim().split(/\s+/)[0].replace(/[^\p{L}\p{M}]/gu, ''); // a name with no letters in it matches anything: nobody
-    if (first && words(first).test(nearText(n, 3))) return name.trim();
+    if (!first) return null;
+    const said = nearText(n, 3);
+    // said there, or a name one letter off it: the speech model wrote "Rabi" where Ravi was asked
+    if (words(first).test(said) || (said.match(/\p{Lu}\p{L}{3,}/gu) ?? []).some((w) => first.length >= 4 && distance(w.toLowerCase(), first.toLowerCase()) === 1)) return name.trim();
     return null;
   };
   const accept = <T>(ok: boolean, v: T): T | null => { checked++; if (!ok) { dropped++; return null; } return v; };
@@ -222,6 +225,8 @@ export function checkAiDraft(drafts: AiDraft[], ctx: CheckContext, meta: { model
       if (had) { had.points.push(...points); had.to = Math.max(had.to, ...at); continue; }
       topics.push({ title: t.title.trim(), from: Math.min(...at), to: Math.max(...at), speakers: [...new Set(points.map((p) => p.by))], points });
     }
+    // the same work twice; the same few words for two people ("send the line list", "update the line list") are two
+    const again = (a: AiDraft['actions'][number]) => actions.some((y) => same(y.task, a.task) && (!y.owner || !owner(a) || y.owner === owner(a)));
     const given: AiDraft['actions'] = [];
     for (const x of d.decisions) {
       const l = byN.get(x.line);
@@ -257,7 +262,7 @@ export function checkAiDraft(drafts: AiDraft[], ctx: CheckContext, meta: { model
       const l = byN.get(a.line);
       if (marks.get(a) === 'unsure') {
         checked++;
-        if (actions.some((y) => same(y.task, a.task))) continue;
+        if (again(a)) continue;
         unsure++; // its owner only if in the meeting; its date was not found said, so none
         actions.push({ task: a.task.trim().replace(/\.$/, ''), owner: owner(a), due: null, at: l?.at ?? 0, by: l?.speaker ?? '', logged: null, done: false, check: 'unsure' });
         continue;
@@ -273,7 +278,7 @@ export function checkAiDraft(drafts: AiDraft[], ctx: CheckContext, meta: { model
         // said in its words ("by Friday"), or the same day said another way ("बुधवार तक" for "Wednesday")
         if (dueWords.some((w) => said.includes(w)) || (meant && near(a.line, 2).some((l) => dueFrom(l.text, ctx.today)?.due === meant))) due = meant ?? a.due;
       }
-      if (actions.some((y) => same(y.task, a.task))) continue;
+      if (again(a)) continue;
       actions.push({ task: a.task.trim().replace(/\.$/, ''), owner: owner(a), due, at: l!.at, by: l!.speaker, logged: null, done: false, ...(marks.get(a) === 'line' ? { check: 'line' as const } : {}) });
     }
     for (const q of d.open_questions ?? []) { const p = pt({ text: q.question, line: q.line }); if (p && !questions.some((x) => same(x.text, p.text))) questions.push(p); }

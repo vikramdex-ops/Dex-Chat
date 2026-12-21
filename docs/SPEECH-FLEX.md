@@ -95,7 +95,10 @@ only), 0.09 work per second, 0.6 GB.
   now written in both and the other one is kept only when the model is clearly surer of it. On 143
   clips, 111 of them not used to choose the rule: 142 right, all 62 English ones among them, and 39
   of 40 Hindi clips full of English words. A close call costs a second writing of the words, not of
-  the listening.
+  the listening. Once two of a person's close calls in a row were English, the next is written in English
+  first and the second writing is left out when the model is sure of it: side by side with the code before,
+  25 sentences by the same Indian English voices took 13% more work. A Hindi sentence full of English
+  words right after such English can then come out in English letters ("General tab mein print…").
 - **Detect does not lean towards Hindi when unsure**, on purpose: English written under the Hindi
   setting has its words spelt in Hindi letters (12.1% becomes 36.6%). Under Tamil it survives
   (14.7%). An office that mostly speaks Hindi should set Hindi in the speech settings.

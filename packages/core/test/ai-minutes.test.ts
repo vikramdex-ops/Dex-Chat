@@ -151,6 +151,8 @@ test('Hindi and Tamil lines in an English meeting: weekdays, "I will" and names 
     ['Vikram Shah', 'I will send the revised stress report to the client by Friday.'],
     ['Vikram Shah', 'रवि line list भेज देगा'],
     ['Vikram Shah', 'Someone should call the pump vendor.'],
+    ['Vikram Shah', 'Nothing more on that.'], ['Vikram Shah', 'Fine.'], ['Vikram Shah', 'Next.'],
+    ['Vikram Shah', 'Rabi please update the line list by Wednesday.'],
   ]);
   const m = checkAiDraft([{ overview: 'Lot 3 review', summary: [{ text: 'The valve list goes out on Friday (line 6), not that of (line 205).', line: 6 }], topics: [], open_questions: [],
     decisions: [
@@ -163,6 +165,7 @@ test('Hindi and Tamil lines in an English meeting: weekdays, "I will" and names 
       { task: 'Send the revised stress report to the client (line 7)', owner: null, due: 'Friday', line: 7 },
       { task: 'Send the line list', owner: 'रवि', due: null, line: 8 },
       { task: 'Call the pump vendor', owner: null, due: null, line: 9 },
+      { task: 'Update the line list', owner: 'Ravi', due: 'Wednesday', line: 13 },
     ] }], { lines: l, people: [{ id: 'v', name: 'Vikram Shah' }], today: '2026-12-21' }, meta);
   assert.deepEqual(m.decisions.map((d) => [d.text, d.status, d.check]), [['Freshing work will be on Saturday', 'approved', undefined], ['Release the valve list on Friday', 'approved', undefined]]);
   assert.deepEqual(m.actions.map((a) => [a.task, a.owner, a.due]), [
@@ -171,6 +174,7 @@ test('Hindi and Tamil lines in an English meeting: weekdays, "I will" and names 
     ['Send the revised stress report to the client', 'Vikram Shah', '2026-12-25'],
     ['Send the line list', 'रवि', null],
     ['Call the pump vendor', null, null],
+    ['Update the line list', 'Ravi', '2026-12-23'],
   ]);
   assert.equal(m.summary[0].text, 'The valve list goes out on Friday, not that of (line 205).');
   assert.equal(m.ai?.dropped, 0);
