@@ -15,8 +15,8 @@
   installed NSIS (winget install NSIS.NSIS).
   For -Publish: the GitHub CLI (gh), signed in with access to the public release repository, and the
   update signing key: installed apps refuse a feed that is not signed with it, so without the key
-  nothing is published. Its passphrase is typed at the start. The key stays on this PC; neither is
-  ever printed, copied or sent anywhere.
+  nothing is published. When the key has a passphrase, it is typed at the start. The key stays on this
+  PC; neither is ever printed, copied or sent anywhere.
   See docs/RELEASING.md for the one-time setup.
 #>
 [CmdletBinding()]
@@ -47,9 +47,10 @@ function Run($exe, [string[]] $argv) {
   & $exe @argv
   if ($LASTEXITCODE -ne 0) { Fail "$exe $($argv -join ' ') failed (exit $LASTEXITCODE)" }
 }
-# Sign a feed: make-feed.mjs gets the passphrase on its standard input, so no other program of the build sees it.
+# Sign a feed: make-feed.mjs gets the passphrase, if the key has one, on its standard input, so no other program of the build sees it.
 function Sign([string[]] $argv) {
-  [Net.NetworkCredential]::new('', $script:passphrase).Password | & node scripts/release/make-feed.mjs @argv --passphrase-stdin
+  if ($script:passphrase) { [Net.NetworkCredential]::new('', $script:passphrase).Password | & node scripts/release/make-feed.mjs @argv --passphrase-stdin }
+  else { & node scripts/release/make-feed.mjs @argv }
   if ($LASTEXITCODE -ne 0) { Fail "The update feed was not signed (exit $LASTEXITCODE)" }
 }
 function Have($cmd) { return [bool](Get-Command $cmd -ErrorAction SilentlyContinue) }
@@ -86,13 +87,13 @@ if (-not $Channel) { $Channel = if ($branch -eq 'main') { 'stable' } else { 'bet
 
 $haveKey = Test-Path -LiteralPath $UpdateKey -PathType Leaf
 if (($Publish -or $AddMac) -and -not $haveKey) { Fail "The update signing key is not on this PC ($UpdateKey). Installed apps refuse a feed that is not signed with it, so nothing is published. See 'The update signing key' in docs/RELEASING.md." }
-# the key's passphrase is asked for now, so that a long build does not stop for it at the end
+# a passphrase on the key is asked for now, so that a long build does not stop for it at the end
 $passphrase = $null
 if ($haveKey) {
   if ((Get-Content -LiteralPath $UpdateKey -TotalCount 1) -ne '-----BEGIN ENCRYPTED PRIVATE KEY-----') {
-    if ($Publish -or $AddMac) { Fail 'The update signing key has no passphrase yet. Put one on it, then run this again:  node scripts/release/make-update-key.mjs --protect' }
-    Write-Host 'The update signing key has no passphrase yet, so this build gets no update feed.' -ForegroundColor Yellow
-    $haveKey = $false
+    # a passphrase is optional (docs/RELEASING.md): without one, only that the key opens is checked
+    & node scripts/release/make-update-key.mjs --check --out $UpdateKey
+    if ($LASTEXITCODE -ne 0) { Fail 'The update signing key could not be read.' }
   } elseif ([Console]::IsInputRedirected) {
     if ($Publish -or $AddMac) { Fail 'The passphrase of the update signing key has to be typed. Run this in a terminal window.' }
     Write-Host 'Nobody is here to type the passphrase of the update signing key, so this build gets no update feed.' -ForegroundColor Yellow
