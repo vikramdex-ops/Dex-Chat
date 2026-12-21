@@ -89,6 +89,13 @@ only), 0.09 work per second, 0.6 GB.
   56; Hindi sentences carrying English words taken as English 3 times in 10, and those come out
   badly (that set goes from 35.3% to 54.9%). English sentences with an occasional Hindi or Tamil
   phrase are in no test set: untested.
+- **A close call is written both ways** (21 Dec 2026). Indian English voices (Windows' Heera and
+  Ravi) were taken as Hindi 17 times in 25, by a narrow lead, and came out half in Hindi letters
+  ("द nozzle loads on द feed pump"). When English and Hindi or Tamil score close, the stretch is
+  now written in both and the other one is kept only when the model is clearly surer of it. On 143
+  clips, 111 of them not used to choose the rule: 142 right, all 62 English ones among them, and 39
+  of 40 Hindi clips full of English words. A close call costs a second writing of the words, not of
+  the listening.
 - **Detect does not lean towards Hindi when unsure**, on purpose: English written under the Hindi
   setting has its words spelt in Hindi letters (12.1% becomes 36.6%). Under Tamil it survives
   (14.7%). An office that mostly speaks Hindi should set Hindi in the speech settings.

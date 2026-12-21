@@ -158,6 +158,29 @@ export function flexDetect(vocab: string[], logits: ArrayLike<number>, allowed: 
   return best;
 }
 
+/**
+ * Indian English often scores a little higher as Hindi, and was then written half in Hindi letters
+ * ("द nozzle loads on द feed pump"); Hindi full of English words scores close to English too. When
+ * the two are this close the stretch is written both ways (flexSurer). Measured 21 Dec 2026: Indian
+ * English taken as Hindi was at most 5.3 ahead, plain Hindi and Tamil at least 15.
+ */
+const CLOSE_NATIVE = 8, CLOSE_ENGLISH = 4;
+/** The other language worth trying as well as `picked`, or null when the choice is clear. */
+export function flexRival(vocab: string[], logits: ArrayLike<number>, picked: string): string | null {
+  const score = (l: string) => { const id = vocab.indexOf(`<|${l}|>`); return id < 0 ? -Infinity : logits[id]; };
+  const other = picked === 'en' ? flexDetect(vocab, logits, FLEX_DETECT.filter((l) => l !== 'en')) : 'en';
+  return score(picked) - score(other) < (picked === 'en' ? CLOSE_ENGLISH : CLOSE_NATIVE) ? other : null;
+}
+/**
+ * Of the two, the rival only when the model was clearly surer of it. Written in its own language,
+ * wrongly picked English gained 0.063 or more a word-piece; Hindi with English words, written as
+ * English, never more than 0.029.
+ */
+export const flexSurer = (picked: number, rival: number): boolean => rival - picked > 0.045;
+
+/** Letters Nano falls into when it takes Hindi or Tamil for Japanese, Chinese, Korean, Arabic or Greek. */
+export const strayScript = (text: string): boolean => /[\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Han}\p{sc=Hangul}\p{sc=Arabic}\p{sc=Greek}]/u.test(text);
+
 /** Speech longer than half a minute, cut at the quietest tenth of a second near each half-minute. */
 export function flexPieces(pcm: Float32Array, maxSeconds = MAX_SECONDS): Float32Array[] {
   const max = maxSeconds * SR;
@@ -259,8 +282,7 @@ export class Flex {
     const budget = Math.min(500, Math.ceil((pcm.length / SR) * 8) + 16);
     const CACHE = this.cacheSize, { layers, kvHeads } = SPECS[this.kind];
     const cache = new Float32Array((10 + budget) * CACHE);
-    const ids: number[] = [];
-    let held = 0, sum = 0, steps = 0;
+    let held = 0;
     const step = async (ids: number[]): Promise<Float32Array> => {
       const r = await this.dec.run({
         input_ids: new ort.Tensor('int64', BigInt64Array.from(ids, (v) => BigInt(v)), [1, ids.length]),
@@ -271,27 +293,40 @@ export class Flex {
       held += ids.length;
       return r.logits.data;
     };
+    /** The words, written after `next` (what is left of the prompt), with `from` places of it already read. */
+    const write = async (language: string, next: number[], from: number) => {
+      const ids: number[] = [];
+      let sum = 0, steps = 0;
+      held = from;
+      for (let n = 0; n < budget; n++) {
+        const logits = await step(next);
+        let best = 0;
+        for (let i = 1; i < logits.length; i++) if (logits[i] > logits[best]) best = i;
+        if (best === EOS || best === PAD) break;
+        let spread = 0;
+        for (let i = 0; i < logits.length; i++) spread += Math.exp(logits[i] - logits[best]);
+        sum += -Math.log(spread); steps++;
+        ids.push(best);
+        next = [best];
+        const loop = flexLoop(ids);
+        if (loop) { ids.length -= loop * 3; break; }   // said four times: kept once, and the stretch ends there
+      }
+      return { ids, sum, steps, language };
+    };
+    if (this.kind === 'nano') {
+      // it chooses the language itself; Hindi or Tamil it took for Japanese is written again in English letters
+      const r = await write(asked, nanoPrompt(this.vocab, asked), 0);
+      return !NANO_LANGUAGES.includes(asked) && strayScript(flexText(this.vocab, r.ids)) ? write('en', nanoPrompt(this.vocab, 'en'), 0) : r;
+    }
+    if (asked) return write(asked, flexPrompt(this.vocab, asked, mixed), 0);
     // no language given: the start of the prompt goes in alone, the model names the language, and the rest follows
-    let language = asked, next = flexPrompt(this.vocab, language || 'en', mixed);
-    if (this.kind === 'nano') next = nanoPrompt(this.vocab, language);   // it chooses the language itself
-    else if (!language) {
-      language = flexDetect(this.vocab, await step(next.slice(0, 3)));
-      next = flexPrompt(this.vocab, language, mixed).slice(3);
-    }
-    for (let n = 0; n < budget; n++) {
-      const logits = await step(next);
-      let best = 0;
-      for (let i = 1; i < logits.length; i++) if (logits[i] > logits[best]) best = i;
-      if (best === EOS || best === PAD) break;
-      let spread = 0;
-      for (let i = 0; i < logits.length; i++) spread += Math.exp(logits[i] - logits[best]);
-      sum += -Math.log(spread); steps++;
-      ids.push(best);
-      next = [best];
-      const loop = flexLoop(ids);
-      if (loop) { ids.length -= loop * 3; break; }   // said four times: kept once, and the stretch ends there
-    }
-    return { ids, sum, steps, language };
+    const start = await step(flexPrompt(this.vocab, 'en', mixed).slice(0, 3));
+    const picked = flexDetect(this.vocab, start), rival = flexRival(this.vocab, start, picked);
+    const as = (l: string) => write(l, flexPrompt(this.vocab, l, mixed).slice(3), 3);
+    const r = await as(picked);
+    if (!rival || !r.steps) return r;
+    const q = await as(rival);
+    return q.steps && flexSurer(r.sum / r.steps, q.sum / q.steps) ? q : r;
   }
 
   async dispose(): Promise<void> {
