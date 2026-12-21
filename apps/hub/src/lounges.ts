@@ -4,7 +4,7 @@
 // lounge itself, its name and whether it is archived, is kept here and survives hub restarts.
 import type { DatabaseSync } from 'node:sqlite';
 import { ulid } from '@dex/core';
-import type { Lounge, PublicUser, RoomInfo } from '@dex/core';
+import type { EventName, Lounge, PublicUser, RoomInfo } from '@dex/core';
 import type { Messaging } from './messaging.ts';
 import type { Rooms } from './rooms.ts';
 
@@ -32,7 +32,7 @@ export interface LoungeHost {
   messaging: Messaging;
   rooms: Rooms;
   /** Send an event to every connected device of these people. */
-  deliver(userIds: string[], name: string, data: unknown): void;
+  deliver(userIds: string[], name: EventName, data: unknown): void;
   /** Tell colleagues where someone is: Space members get the lounge's name, everyone else only that they are in one. */
   where(userId: string, lounge: { id: string; convId: string; name: string } | null): void;
 }

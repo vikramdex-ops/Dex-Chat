@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { FileInfo } from '@dex/core';
+import { runsWhenOpened } from '@dex/core/runnable';
 import { Icon, useToast } from '../ui.tsx';
 import type { IconName } from '../ui.tsx';
 import { VoicePlayer } from './voice.tsx';
@@ -10,6 +11,8 @@ import { VideoClip } from './clips.tsx';
 import { OfficeCard, PdfChip, isOffice, isPdf } from '../pdf/cards.tsx';
 
 export const filesSupported = () => typeof window.dex.uploadFile === 'function';
+/** May this person add files here? The hub takes none from a guest (they read and save those of their Spaces). */
+export const canUpload = () => filesSupported() && !amGuest();
 export const fileSrc = (id: string) => `dexfile://f/${id}`;
 /** Where to load a file from: the dexfile: scheme on desktop, a cached copy on phones. */
 export function useFileSrc(f: Pick<FileInfo, 'id' | 'name'>): string | undefined {
@@ -31,6 +34,7 @@ export function FileImg({ f, lazy }: { f: Pick<FileInfo, 'id' | 'name'>; lazy?: 
 export const isImage = (f: Pick<FileInfo, 'mime'>) => /^image\/(png|jpeg|gif|webp|bmp)$/.test(f.mime);
 
 import { formatSize } from './message-summary.ts';
+import { amGuest } from './store.ts';
 export { formatSize };
 
 function kind(f: Pick<FileInfo, 'name' | 'mime'>): { icon: IconName; label: string } {
@@ -44,10 +48,14 @@ function kind(f: Pick<FileInfo, 'name' | 'mime'>): { icon: IconName; label: stri
   return { icon: 'paperclip', label: ext ? ext.toUpperCase() : 'FILE' };
 }
 
+/** What Open does for this file here: the desktop app shows a program or script in its folder and never starts it. */
+export const openWords = (name: string): { label: string; icon: IconName } => (window.dex.onShownInFolder && runsWhenOpened(name) ? { label: 'Show in folder', icon: 'drawer' } : { label: 'Open', icon: 'open' });
+
 export function FileActions({ f }: { f: FileInfo }) {
   const toast = useToast();
   const [busy, setBusy] = useState<'open' | 'save' | null>(null);
   if (!window.dex.openFile) return <span className="faint" style={{ fontSize: 12 }}>Open on your PC</span>;
+  const words = openWords(f.name);
   const run = async (what: 'open' | 'save') => {
     setBusy(what);
     try {
@@ -57,7 +65,7 @@ export function FileActions({ f }: { f: FileInfo }) {
   };
   return (
     <span className="file-actions">
-      <button className="btn" disabled={!!busy} onClick={() => void run('open')}>{busy === 'open' ? <span className="spinner" /> : <Icon name="open" size={14} />}Open</button>
+      <button className="btn" disabled={!!busy} onClick={() => void run('open')}>{busy === 'open' ? <span className="spinner" /> : <Icon name={words.icon} size={14} />}{words.label}</button>
       {/\.(md|markdown)$/i.test(f.name) && f.size < 512 * 1024 && <button className="btn ghost" onClick={() => window.dispatchEvent(new CustomEvent('dex-mdpreview', { detail: f }))}>Preview</button>}
       {window.dex.hasSlate && /\.(txt|csv|log|md|json|xml|ini|cfg|pcf|lst|tsv|sql|py|bat|ps1)$/i.test(f.name) && (
         <button className="btn ghost" disabled={!!busy} title="Open in Slate" onClick={() => void window.dex.openInSlate!(f.id, f.name).catch((e: Error) => toast(e.message, true))}>Slate</button>

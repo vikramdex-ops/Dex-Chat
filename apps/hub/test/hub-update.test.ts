@@ -14,7 +14,8 @@ import os from 'node:os';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import type { HubUpdateView } from '@dex/core';
-import type { UpdateFeed } from '@dex/core/updates';
+import { newUpdateKey, signFeed } from '@dex/core/updates';
+import type { UnsignedFeed, UpdateFeed } from '@dex/core/updates';
 import { HubUpdater, SETUP_FILE_RE, selfUpdateSupport, taskXml, windowsLauncher } from '../src/hub-update.ts';
 import type { HubUpdateHost, LaunchPlan } from '../src/hub-update.ts';
 import { office } from './office.ts';
@@ -25,6 +26,9 @@ after(async () => { for (const c of closers.reverse()) await c(); for (const d o
 const tmp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'dexhubupd-')); dirs.push(d); return d; };
 const sha = (b: Buffer) => crypto.createHash('sha512').update(b).digest('base64');
 const HOUR = 3600_000;
+/** These tests' own signing key, which the hubs here are told to trust. */
+const key = newUpdateKey();
+const trustedKeys = [key.publicKey];
 /** 18 Nov 2026 at hh:mm, hub-local time. */
 const at = (hh: number, mm = 0, day = 18) => new Date(2026, 10, day, hh, mm).getTime();
 
@@ -47,18 +51,18 @@ async function releaseFeed() {
     base,
     urls: { stable: `${base}/stable.json`, beta: `${base}/beta.json` },
     get downloads() { return downloads; },
-    publish(channel: 'stable' | 'beta', version: string, opts: { tamper?: boolean; zip?: boolean; claim?: 'stable' | 'beta'; name?: string } = {}) {
+    publish(channel: 'stable' | 'beta', version: string, opts: { tamper?: boolean; zip?: boolean; claim?: 'stable' | 'beta'; name?: string; sign?: string | null } = {}) {
       const exe = Buffer.concat([Buffer.from('MZ'), crypto.randomBytes(40_000)]);
       const file = opts.name ?? (opts.zip ? `DexterityConnectHub-${version}-win-x64.zip` : `DexterityConnectHub-Setup-${version}.exe`);
       files.set(`/dl/${version}/${file}`, opts.tamper ? crypto.randomBytes(exe.length) : exe);
-      const feed: UpdateFeed = {
+      const feed: UnsignedFeed = {
         schema: 1, channel: opts.claim ?? channel, version, releasedAt: new Date().toISOString(), notes: `Hub ${version}`,
         assets: [
           { platform: 'win-x64', file: `DexterityConnect-Setup-${version}.exe`, url: `${base}/dl/${version}/app.exe`, size: 10, sha512: sha(Buffer.alloc(10)) },
           { platform: 'hub-win-x64', file, url: `${base}/dl/${version}/${file}`, size: exe.length, sha512: sha(exe) },
         ],
       };
-      feeds.set(`/${channel}.json`, feed);
+      feeds.set(`/${channel}.json`, opts.sign === null ? feed : signFeed(feed, opts.sign ?? key.privateKey));
       return exe;
     },
   };
@@ -83,6 +87,7 @@ function host(feed: { urls: Record<'stable' | 'beta', string> }, o: { version?: 
     launcher: async (plan) => { if (state.launchFails) throw new Error('schtasks.exe /Create: access denied'); launched.push(plan); },
     feedUrls: feed.urls,
     allowHttp: true,
+    trustedKeys,
     meta: (k) => meta.get(k) ?? '',
     setMeta: (k, v) => { meta.set(k, v); },
     live: () => state.live,
@@ -462,7 +467,7 @@ test('the hub: admin-only ops, the switch, the setup check line, and events to a
   const feed = await releaseFeed();
   feed.publish('stable', '0.1.42');
   const launched: LaunchPlan[] = [];
-  const { hub, owner, priya } = await office({ hubUpdate: { feedUrls: feed.urls, allowHttp: true, unsupported: null, launcher: async (p) => { launched.push(p); }, firstCheckDelayMs: 10_000_000, version: '0.1.40' } });
+  const { hub, owner, priya } = await office({ hubUpdate: { feedUrls: feed.urls, allowHttp: true, trustedKeys, unsupported: null, launcher: async (p) => { launched.push(p); }, firstCheckDelayMs: 10_000_000, version: '0.1.40' } });
   await assert.rejects(priya.request('admin.hubUpdate.get', {}), /administrators/);
   await assert.rejects(priya.request('admin.hubUpdate.set', { auto: false }), /administrators/);
   await assert.rejects(priya.request('admin.hubUpdate.now', {}), /administrators/);
@@ -552,7 +557,8 @@ test('the release feed lists the hub setup (not the zip) with its size and SHA-5
   for (const [n, b] of Object.entries(files)) fs.writeFileSync(path.join(dir, n), b);
   const script = path.resolve(import.meta.dirname, '../../../scripts/release/make-feed.mjs');
   const { execFileSync } = await import('node:child_process');
-  const make = (version: string) => execFileSync(process.execPath, [script, '--dir', dir, '--channel', 'stable', '--version', version, '--base-url', 'https://example.invalid/v0.1.42', '--out', path.join(out, 'stable.json')], { stdio: 'pipe' });
+  const make = (version: string) => execFileSync(process.execPath, [script, '--dir', dir, '--channel', 'stable', '--version', version, '--base-url', 'https://example.invalid/v0.1.42', '--out', path.join(out, 'stable.json'), '--key-file', path.join(out, 'test.key'), '--trust', key.publicKey], { stdio: 'pipe' });
+  fs.writeFileSync(path.join(out, 'test.key'), key.privateKey);
   make('0.1.42');
   const feed = JSON.parse(fs.readFileSync(path.join(out, 'stable.json'), 'utf8')) as UpdateFeed;
   assert.deepEqual(feed.assets.map((a) => [a.platform, a.file]), [['win-x64', 'DexterityConnect-Setup-0.1.42.exe'], ['hub-win-x64', 'DexterityConnectHub-Setup-0.1.42.exe']]);
@@ -577,4 +583,60 @@ test('the release feed lists the hub setup (not the zip) with its size and SHA-5
   await t.tick(at(3, 0, 19));
   assert.equal(t.launched.length, 1);
   assert.deepEqual(fs.readFileSync(t.launched[0].setup), files['DexterityConnectHub-Setup-0.1.42.exe']);
+});
+
+test('a feed that is not signed with a trusted key never updates the hub', async () => {
+  const feed = await releaseFeed();
+  for (const sign of [null, newUpdateKey().privateKey]) {
+    feed.publish('stable', '0.1.42', { sign });
+    const t = host(feed);
+    await t.tick(at(3, 5));
+    await assert.rejects(t.u.updateNow('owner', true), /not signed with a key this hub trusts/);
+    await t.tick();
+    assert.equal(t.u.view().available, null);
+    assert.equal(t.launched.length, 0);
+  }
+  assert.equal(feed.downloads, 0, 'and nothing was downloaded');
+});
+
+test('changeover: what an older hub found and downloaded from an unsigned feed is not installed by the new one', async () => {
+  const feed = await releaseFeed();
+  const exe = feed.publish('stable', '0.1.42', { sign: null });
+  const dataDir = tmp();
+  const file = path.join(dataDir, 'hub-update', 'DexterityConnectHub-Setup-0.1.42.exe');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, exe);
+  // the state exactly as that hub saved it, with "Update now" already clicked
+  const meta = new Map([['hub_update_state', JSON.stringify({
+    lastCheck: at(2, 50), lastError: null, downloaded: '0.1.42', attempt: null, failed: [], history: [], told: '0.1.42', requested: { by: 'owner', force: true, at: at(2, 55) },
+    available: { version: '0.1.42', channel: 'stable', releasedAt: '2026-11-17T00:00:00Z', notes: 'Hub 0.1.42', asset: { platform: 'hub-win-x64', file: path.basename(file), url: 'https://example.invalid/x.exe', size: exe.length, sha512: sha(exe) } },
+  })]]);
+  const t = host(feed, { dataDir, meta, clock: { t: at(3) } });
+  assert.equal(t.u.view().available, null);
+  assert.equal(t.u.view().requested, null);
+  await t.tick(at(3, 1));
+  await t.tick(at(3, 2));
+  assert.equal(t.launched.length, 0);
+  // the same version, now signed, is taken as usual
+  feed.publish('stable', '0.1.42');
+  await t.tick(at(3, 0, 19));
+  assert.equal(t.launched.length, 1);
+});
+
+test('the signature is checked again just before the setup runs', async () => {
+  const feed = await releaseFeed();
+  feed.publish('stable', '0.1.42');
+  const t = host(feed);
+  await t.tick(at(14));
+  await t.tick(at(2, 50, 19));
+  assert.equal(t.u.view().downloaded, true);
+  // after the last look at the feed, someone who can write to the hub's data swaps the setup and the size and hash it is checked against
+  const evil = Buffer.from('MZ evil');
+  fs.writeFileSync(path.join(t.h.dataDir, 'hub-update', 'DexterityConnectHub-Setup-0.1.42.exe'), evil);
+  const swap = (v: unknown): unknown => (Array.isArray(v) ? v.map(swap) : v && typeof v === 'object'
+    ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === 'sha512' ? sha(evil) : k === 'size' ? evil.length : swap(x)])) : v);
+  t.meta.set('hub_update_state', JSON.stringify(swap(JSON.parse(t.meta.get('hub_update_state')!))));
+  await t.tick(at(3, 1, 19));
+  assert.ok(t.launched.every((p) => !fs.readFileSync(p.setup).equals(evil)), 'the swapped setup never runs');
+  for (const p of t.launched) assert.ok(fs.statSync(p.setup).size > 40_000, 'only the genuine one, downloaded again');
 });

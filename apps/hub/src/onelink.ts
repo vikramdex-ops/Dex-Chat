@@ -17,7 +17,7 @@ import net from 'node:net';
 import path from 'node:path';
 import tls from 'node:tls';
 import type { DatabaseSync } from 'node:sqlite';
-import type { NibOneApproval, NibOneAsk, NibOneDay, NibOneEntry, NibOneRequest, OneAdminView, OneTestResult, PublicUser } from '@dex/core';
+import type { EventName, NibOneApproval, NibOneAsk, NibOneDay, NibOneEntry, NibOneRequest, OneAdminView, OneTestResult, PublicUser } from '@dex/core';
 
 export class OneError extends Error {}
 /** Whose day-sheet lines: the linked employee number; an email only for a One from before the verified link, which knows nothing else. */
@@ -32,7 +32,7 @@ export interface OneHost {
   dataDir: string;
   meta: (key: string) => string;
   setMeta: (key: string, value: string) => void;
-  toAdmins: (name: string, data: unknown) => void;
+  toAdmins: (name: EventName, data: unknown) => void;
   audit: (actor: string | null, action: string, target: string | null, detail?: unknown) => void;
   log: (level: 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) => void;
   now: () => number;

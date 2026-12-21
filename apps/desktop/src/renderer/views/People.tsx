@@ -11,7 +11,7 @@ import { Avatar, Dialog, Icon, Popover, ROLE_LABEL, Segmented, presenceFor, pres
 import type { IconName } from '../ui.tsx';
 import { formatBirthday, formatJoined, reportsOf, useOrg } from '../org/store.ts';
 import { startCall } from '../rooms/engine.ts';
-import { addConversation } from '../chat/store.ts';
+import { addConversation, amGuest } from '../chat/store.ts';
 import { useWork, workLine } from '../work/store.ts';
 import { TeamDayLog } from '../work/WorkUi.tsx';
 import { useProgressive } from '../progressive.ts';
@@ -95,13 +95,14 @@ export function People({ state, session, query: kept, setQuery: keep, focusUser,
   const departments = useMemo(() => new Map(org.departments.map((d) => [d.id, d] as const)), [org.departments]);
   const isAdmin = session.me.role === 'owner' || session.me.role === 'admin';
   const live = state.phase === 'ready';
+  const guest = session.me.role === 'guest'; // the org chart, departments and floor plan are the office's own
   const work = useWork();
   const managesSomeone = everyone.some((u) => u.profile.managerId === session.me.id);
 
   useEffect(() => { if (focusUser) { setSelected(focusUser); setView('people'); } }, [focusUser]);
   // a seat link (dexconnect://floor/W-A14): the drawing, where the floor plan takes it from there
-  useEffect(() => { const on = () => setView('chart'); window.addEventListener('dex-floor', on); return () => window.removeEventListener('dex-floor', on); }, []);
-  useEffect(() => onChartRequest((id) => { takeChartRequest(); setView('chart'); setChartAt((c) => ({ id, n: (c?.n ?? 0) + 1 })); }), []);
+  useEffect(() => { const on = () => { if (!guest) setView('chart'); }; window.addEventListener('dex-floor', on); return () => window.removeEventListener('dex-floor', on); }, [guest]);
+  useEffect(() => onChartRequest((id) => { takeChartRequest(); if (guest) return; setView('chart'); setChartAt((c) => ({ id, n: (c?.n ?? 0) + 1 })); }), [guest]);
   const showInChart = (id: string) => { setView('chart'); setChartAt((c) => ({ id, n: (c?.n ?? 0) + 1 })); };
   const chartPeople = useMemo(() => everyone.filter((u) => u.role !== 'guest'), [everyone]);
 
@@ -140,8 +141,7 @@ export function People({ state, session, query: kept, setQuery: keep, focusUser,
         </div>
         <SheetTabs<View> label="Directory view" value={view} onChange={setView} tabs={[
           { value: 'people', label: 'People' },
-          { value: 'chart', label: 'Org chart' },
-          { value: 'departments', label: 'Departments' },
+          ...(guest ? [] : [{ value: 'chart' as View, label: 'Org chart' }, { value: 'departments' as View, label: 'Departments' }]),
           ...(isAdmin || managesSomeone ? [{ value: 'daylog' as View, label: 'Day log' }] : []),
         ]} />
 
@@ -165,7 +165,7 @@ export function People({ state, session, query: kept, setQuery: keep, focusUser,
                   presence={presenceFor(u.id)} department={departments.get(u.profile.departmentId ?? '')?.name} work={work.get(u.id)} onPick={setSelected} />)}
               </div>
             )}
-            <LeftTheOffice session={session} query={query} onOpen={setSelected} />
+            {!guest && <LeftTheOffice session={session} query={query} onOpen={setSelected} />}
           </>
         )}
 
@@ -295,7 +295,7 @@ function ProfilePanel({ u, users, people, departments, meId, isAdmin, live, onCl
           ))}
         </div>
       )}
-      {u.role !== 'bot' && u.role !== 'guest' && <button className="link pp-chart" onClick={onChart}>See in the org chart</button>}
+      {u.role !== 'bot' && u.role !== 'guest' && !amGuest() && <button className="link pp-chart" onClick={onChart}>See in the org chart</button>}
       {u.id !== meId && live && <InCommon userId={u.id} />}
       {isAdmin && u.role !== 'bot' && <button className="btn" onClick={onEdit}><Icon name="edit" size={15} />Edit details</button>}
     </aside>

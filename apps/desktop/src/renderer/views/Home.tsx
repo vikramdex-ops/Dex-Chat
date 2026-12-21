@@ -1,6 +1,7 @@
 // Pulse: what needs you right now, then the state of the office at a glance.
 import { useEffect, useMemo, useState } from 'react';
 import type { Session, Widget } from '@dex/core';
+import { authorOf } from '../chat/author.ts';
 import type { AppState } from '../../shared/bridge.ts';
 import type { Section } from '../App.tsx';
 import { OfflineBanner } from '../App.tsx';
@@ -99,7 +100,7 @@ export function Home({ state, session, pendingCount, go, open, onPerson }: {
           <div className="list">
             {needsYou.map((c) => {
               const last = c.lastMessage;
-              const who = last ? users.get(last.authorId)?.displayName.split(' ')[0] ?? 'Former member' : '';
+              const who = last ? authorOf(last, users)?.split(' ')[0] ?? 'Former member' : '';
               return (
                 <button key={c.id} className="list-row pulse-row" onClick={() => open(c.id, c.kind)}>
                   <ConvTile c={c} users={users} meId={session.me.id} online={online} />
@@ -123,9 +124,9 @@ export function Home({ state, session, pendingCount, go, open, onPerson }: {
       <div className="grid cols-3 pulse-sheet">
         {session.me.role !== 'guest' && <NibPulseCard />}
         <MeetPulseCard onOpen={() => go('meet')} />
-        <DayLogCard users={session.users} meId={session.me.id} onPerson={onPerson} />
+        {session.me.role !== 'guest' && <DayLogCard users={session.users} meId={session.me.id} onPerson={onPerson} />}
         <NextMeeting meId={session.me.id} onOpen={() => go('calendar')} />
-        <OfficeDrawingCard users={session.users} me={session.me} onOpen={() => go('directory')} />
+        {session.me.role !== 'guest' && <OfficeDrawingCard users={session.users} me={session.me} onOpen={() => go('directory')} />}
         <div className="card interactive" onClick={() => go('directory')} role="button" tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && go('directory')}>
           <div className="eyebrow">Online now</div>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>

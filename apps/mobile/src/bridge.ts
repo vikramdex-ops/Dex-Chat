@@ -26,6 +26,7 @@ import { compareVersions, parseFeed } from '@dex/core/feed';
 import type { Channel, UpdateAsset, UpdateFeed } from '@dex/core/feed';
 import { checkSources, hubFeedPath, internetFeedUrl, pickUpdate, reportOf, tryRoutes } from '@dex/core/update-sources';
 import type { Route, UpdatePick, UpdateSource } from '@dex/core/update-sources';
+import { openReceived } from './opening.ts';
 import { openRemoteSocket, parsePairCode, parseSetupCode } from '@dex/core/remote';
 import type { RawHandlers } from '@dex/core/remote';
 import { SETTINGS_EXTRA_DEFAULTS, type AppState, type DexBridge, type DiscoveredHub, type JoinRequest, type NotifyHealth, type Phase, type Settings, type SettingsPage, type UpdateState } from '../../desktop/src/shared/bridge.ts';
@@ -643,6 +644,7 @@ class MobileApp {
     return { base: `https://${hub.host.includes(':') ? `[${hub.host}]` : hub.host}:${hub.port}`, fp: hub.fp };
   }
 
+  /** The feed at `url`. Like every feed, it counts only when signed with a key built into the app: parseFeed() checks. */
   private async feedFrom(url: string, fingerprint?: string): Promise<UpdateFeed | null> {
     const r = await Native.httpGet({ url, ...(fingerprint ? { fingerprint } : {}) });
     if (r.status === 404) return null;
@@ -903,16 +905,14 @@ class MobileApp {
         return plan.done(json);
       },
       // the PDF viewer: its copy (with the markups drawn on it) or the hub's file, in another app or Downloads
-      openCopy: async (name: string, src: { id?: string; data?: ArrayBuffer }) => {
-        const f = src.data ? await this.writeCopy(name, src.data) : await this.fetchFile(src.id ?? '', name);
-        await Native.openFile({ path: f.path, mime: mimeOf(name) });
-      },
+      openCopy: (name: string, src: { id?: string; data?: ArrayBuffer }) =>
+        openReceived(name, () => (src.data ? this.writeCopy(name, src.data) : this.fetchFile(src.id ?? '', name)), (f) => Native.openFile(f), mimeOf),
       saveCopy: async (name: string, src: { id?: string; data?: ArrayBuffer }) => {
         const f = src.data ? await this.writeCopy(name, src.data) : await this.fetchFile(src.id ?? '', name);
         return (await Native.saveToDownloads({ path: f.path, name, mime: mimeOf(name) })).path;
       },
       fileUrl: async (id: string, name: string) => Capacitor.convertFileSrc((await this.fetchFile(id, name)).path),
-      openFile: async (id: string, name: string) => { const f = await this.fetchFile(id, name); await Native.openFile({ path: f.path, mime: mimeOf(name) }); },
+      openFile: (id: string, name: string) => openReceived(name, () => this.fetchFile(id, name), (f) => Native.openFile(f), mimeOf),
       saveFile: async (id: string, name: string) => { const f = await this.fetchFile(id, name); return (await Native.saveToDownloads({ path: f.path, name, mime: mimeOf(name) })).path; },
       setSettings: async (patch) => {
         Object.assign(this.config.settings, patch);

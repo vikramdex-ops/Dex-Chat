@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import type { TunnelRequest, TunnelResponse } from '@dex/core/remote';
+import { newUpdateKey, signFeed } from '@dex/core/updates';
 import type { UpdateFeed } from '@dex/core/updates';
 import { Updater } from '../src/main/updater.ts';
 
@@ -22,10 +23,12 @@ const exe = crypto.randomBytes(400_000);
 const sha = crypto.createHash('sha512').update(exe).digest('base64');
 const VERSION = '0.1.120';
 const FILE = `DexterityConnect-Setup-${VERSION}.exe`;
-const feed = (url: string): UpdateFeed => ({
+/** These tests' own signing key, which the updaters here are told to trust. */
+const key = newUpdateKey();
+const feed = (url: string): UpdateFeed => signFeed({
   schema: 1, channel: 'stable', version: VERSION, releasedAt: '2026-11-19T00:00:00Z', notes: 'Updates on any network',
   assets: [{ platform: 'win-x64', file: FILE, url, size: exe.length, sha512: sha }],
-});
+}, key.privateKey);
 
 /** A port where nothing answers: GitHub, blocked on this network. */
 async function deadBase(): Promise<string> {
@@ -37,12 +40,12 @@ async function deadBase(): Promise<string> {
 }
 
 /** The hub's mirror as the gateway's channel serves it: ranges, chunks. */
-function hubTunnel(opts: { brokenFile?: boolean } = {}) {
+function hubTunnel(opts: { brokenFile?: boolean; feed?: unknown } = {}) {
   const seen: string[] = [];
   const tunnel = async (req: TunnelRequest): Promise<TunnelResponse> => {
     seen.push(`${req.method} ${req.path}${req.headers?.range ? ` ${req.headers.range}` : ''}`);
     const body = (b: Uint8Array) => (async function* () { for (let o = 0; o < b.length; o += 65536) yield b.subarray(o, o + 65536); })();
-    if (req.path === '/updates/stable.json') return { status: 200, headers: {}, body: body(new TextEncoder().encode(JSON.stringify(feed(`/updates/files/${VERSION}/${FILE}`)))) };
+    if (req.path === '/updates/stable.json') return { status: 200, headers: {}, body: body(new TextEncoder().encode(JSON.stringify(opts.feed ?? feed(`/updates/files/${VERSION}/${FILE}`)))) };
     if (req.path === `/updates/files/${VERSION}/${FILE}`) {
       const file = opts.brokenFile ? crypto.randomBytes(exe.length) : exe;
       const m = /^bytes=(\d+)-$/.exec(req.headers?.range ?? '');
@@ -55,7 +58,7 @@ function hubTunnel(opts: { brokenFile?: boolean } = {}) {
 
 const make = (o: Partial<ConstructorParameters<typeof Updater>[0]>) => new Updater({
   version: '0.1.108', enabled: true, downloadDir: tmp(), channel: () => 'stable', autoDownload: () => true,
-  hub: () => null, platformOverride: 'win-x64', allowHttp: true, beforeInstall: () => {}, quit: () => {}, ...o,
+  hub: () => null, platformOverride: 'win-x64', allowHttp: true, trustedKeys: [key.publicKey], beforeInstall: () => {}, quit: () => {}, ...o,
 }, null);
 
 test('GitHub blocked, connected through the gateway: found and downloaded from the office hub', async () => {
@@ -111,5 +114,67 @@ test('every route broken: the download fails with the last reason and no file is
   assert.equal(u.state.phase, 'error');
   assert.match(u.state.error ?? '', /integrity check/);
   assert.equal(u.install(false), false);
+  u.stop();
+});
+
+test('a feed that is not signed with a trusted key is no update, from the hub or from the internet', async () => {
+  const { signature: _s, ...unsigned } = feed(`/updates/files/${VERSION}/${FILE}`);
+  for (const bad of [unsigned, signFeed(unsigned, newUpdateKey().privateKey), { ...feed('/x'), notes: 'changed on the way' }]) {
+    const hub = hubTunnel({ feed: bad });
+    const net = http.createServer((req, res) => { if (req.url === '/stable.json') { res.end(JSON.stringify({ ...bad, assets: bad.assets.map((a) => ({ ...a, url: 'https://example.invalid/x.exe' })) })); return; } res.writeHead(404); res.end(); });
+    await new Promise<void>((r) => net.listen(0, '127.0.0.1', r));
+    closers.push(() => net.close());
+    const base = `http://127.0.0.1:${(net.address() as AddressInfo).port}`;
+    const u = make({ feedBase: base, mirrorBase: base, tunnel: () => hub.tunnel });
+    await u.check(true);
+    assert.equal(u.state.available ?? null, null);
+    assert.notEqual(u.state.phase, 'ready');
+    assert.ok(!hub.seen.some((x) => x.includes('/updates/files/')), 'nothing is downloaded');
+    u.stop();
+  }
+});
+
+test('changeover: an office hub from before signed feeds is passed over for the internet', async () => {
+  const { signature: _s, ...stripped } = feed(`/updates/files/${VERSION}/${FILE}`);
+  const hub = hubTunnel({ feed: stripped });
+  const net = http.createServer((req, res) => {
+    if (req.url === '/stable.json') { res.end(JSON.stringify(feed(`http://127.0.0.1:${(net.address() as AddressInfo).port}/build.exe`))); return; }
+    if (req.url === '/build.exe') { res.end(exe); return; }
+    res.writeHead(404); res.end();
+  });
+  await new Promise<void>((r) => net.listen(0, '127.0.0.1', r));
+  closers.push(() => net.close());
+  const u = make({ feedBase: `http://127.0.0.1:${(net.address() as AddressInfo).port}`, mirrorBase: await deadBase(), tunnel: () => hub.tunnel });
+  await u.check(true);
+  assert.equal(u.state.phase, 'ready', u.state.error ?? '');
+  assert.equal(u.state.available?.source, 'internet');
+  assert.ok(!hub.seen.some((x) => x.includes('/updates/files/')));
+  u.stop();
+});
+
+test('an installer that changed after it was downloaded is not run, and is fetched again', async () => {
+  const gh = await deadBase();
+  const hub = hubTunnel();
+  const dir = tmp();
+  const told: string[] = [];
+  let quits = 0;
+  const u = make({ feedBase: gh, mirrorBase: gh, tunnel: () => hub.tunnel, downloadDir: dir, beforeInstall: (v) => { told.push(v); }, quit: () => { quits++; } });
+  for (const [what, change] of [['same size', (f: string) => fs.writeFileSync(f, crypto.randomBytes(exe.length))], ['longer', (f: string) => fs.appendFileSync(f, 'x')]] as Array<[string, (f: string) => void]>) {
+    await u.check(true);
+    assert.equal(u.state.phase, 'ready', `${what}: ${u.state.error}`);
+    const file = path.join(dir, FILE);
+    change(file);
+    assert.equal(u.install(false), false, what);
+    assert.equal(u.state.phase, 'error');
+    assert.match(u.state.error ?? '', /integrity check/);
+    assert.ok(!fs.existsSync(file), 'it is not kept');
+  }
+  // restarting into it: the same, and the app stays open
+  await u.check(true);
+  fs.writeFileSync(path.join(dir, FILE), 'other');
+  assert.equal(u.install(true), false);
+  assert.deepEqual([told, quits], [[], 0]);
+  await u.check(true);
+  assert.equal(u.state.phase, 'ready', 'and the next check gets a good one');
   u.stop();
 });

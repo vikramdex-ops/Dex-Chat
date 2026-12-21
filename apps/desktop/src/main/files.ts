@@ -14,6 +14,8 @@ import type { TunnelRequest, TunnelResponse } from '@dex/core/remote';
 import type { UploadPlan } from '@dex/core/e2e-client';
 import { DAMAGED_FILE } from '@dex/core/e2e-files';
 import { MINIAPP_PRIVILEGES } from './miniapps.ts';
+import { markReceived, openReceived, receivedName as safeName } from './opening.ts';
+import type { Opened } from './opening.ts';
 
 export interface HubAccess {
   host: string; port: number; fp: string; token: string;
@@ -138,7 +140,6 @@ async function writeDownload(id: string, body: Bytes, part: string, total: numbe
 }
 
 const cacheDir = () => path.join(app.getPath('userData'), 'file-cache');
-const safeName = (n: string) => n.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').slice(0, 150) || 'file';
 
 /** Download a file into the local cache (once) and return its path. */
 /** Downloads in progress, so two requests for one file (a video asks more than once) share one. */
@@ -147,6 +148,8 @@ const inFlight = new Map<string, Promise<string>>();
 type Progress = (got: number, total: number) => void;
 
 function fetchToCache(access: HubAccess, id: string, name: string, onProgress?: Progress): Promise<string> {
+  // the id comes from the window and becomes a folder's name: only a real one
+  if (!/^[0-9A-Z]{26}$/.test(id)) return Promise.reject(new Error('That file cannot be opened here.'));
   const target = path.join(cacheDir(), id, safeName(name));
   if (fs.existsSync(target)) { if (onProgress) { const n = fs.statSync(target).size; onProgress(n, n); } return Promise.resolve(target); }
   const running = inFlight.get(target);
@@ -180,20 +183,21 @@ async function download(access: HubAccess, id: string, target: string, onProgres
 /** The file downloaded into the local cache (for handing to another program). */
 export const cachedFile = (access: HubAccess, id: string, name: string) => fetchToCache(access, id, name);
 
-export async function openFile(access: HubAccess, id: string, name: string): Promise<void> {
-  const p = await fetchToCache(access, id, name);
-  const err = await shell.openPath(p);
-  if (err) { shell.showItemInFolder(p); }
+/** Open a file from a conversation; one that would run is shown in its folder instead (see opening.ts). */
+export async function openFile(access: HubAccess, id: string, name: string): Promise<Opened> {
+  return (await openReceived(await fetchToCache(access, id, name), name, shell)).how;
 }
 
 export async function saveFile(access: HubAccess, id: string, name: string, onProgress?: Progress): Promise<string> {
   const cached = await fetchToCache(access, id, name, onProgress);
   const dir = app.getPath('downloads');
-  const ext = path.extname(name);
-  const base = safeName(path.basename(name, ext));
-  let target = path.join(dir, `${base}${ext}`);
+  const clean = safeName(name);
+  const ext = path.extname(clean);
+  const base = path.basename(clean, ext);
+  let target = path.join(dir, clean);
   for (let i = 2; fs.existsSync(target); i++) target = path.join(dir, `${base} (${i})${ext}`);
   await fsp.copyFile(cached, target);
+  await markReceived(target);
   shell.showItemInFolder(target);
   return target;
 }
@@ -270,7 +274,7 @@ export const supportFolder = (ref: string) => path.join(app.getPath('downloads')
  */
 export async function saveSupportFile(access: HubAccess, id: string, ref: string, segs: string[]): Promise<string> {
   const root = supportFolder(ref);
-  const name = segs[segs.length - 1];
+  const name = safeName(segs[segs.length - 1]);
   const cached = await fetchToCache(access, id, name);
   const dir = path.join(root, ...segs.slice(0, -1));
   // the segments are clean already (safeRelativePath); stay inside the folder whatever happens
@@ -281,7 +285,7 @@ export async function saveSupportFile(access: HubAccess, id: string, ref: string
   // COPYFILE_EXCL: a name another save took in the meantime is never written over; the next number is tried
   for (let i = 1; i < 1000; i++) {
     const target = path.join(dir, i === 1 ? name : `${base} (${i})${ext}`);
-    try { await fsp.copyFile(cached, target, fs.constants.COPYFILE_EXCL); return target; } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e; }
+    try { await fsp.copyFile(cached, target, fs.constants.COPYFILE_EXCL); await markReceived(target); return target; } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e; }
   }
   throw new Error('Too many files of that name.');
 }

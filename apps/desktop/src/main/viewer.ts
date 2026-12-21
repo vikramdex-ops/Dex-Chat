@@ -8,9 +8,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { app, shell } from 'electron';
+import { markReceived, openReceived, receivedName as safeName } from './opening.ts';
+import type { Opened } from './opening.ts';
 
 const tempRoot = () => path.join(os.tmpdir(), 'dexterity-connect-open');
-const safeName = (n: string) => String(n || 'file').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/^\.+/, '_').slice(0, 150) || 'file';
 const MAX_BYTES = 2 * 1024 * 1024 * 1024;
 
 export interface ViewerSource { data?: ArrayBuffer | Uint8Array; path?: string }
@@ -27,14 +28,15 @@ async function writeFrom(src: ViewerSource, target: string): Promise<void> {
   }
 }
 
-/** Write a temporary copy and open it with the program the system uses for its type. */
-export async function openTempCopy(name: string, src: ViewerSource): Promise<void> {
+/** Write a temporary copy and open it with the program the system uses for its type; one that would run is shown in its folder instead. */
+export async function openTempCopy(name: string, src: ViewerSource): Promise<Opened> {
   const dir = path.join(tempRoot(), randomBytes(6).toString('hex'));
   await fsp.mkdir(dir, { recursive: true });
   const target = path.join(dir, safeName(name));
   await writeFrom(src, target);
-  const err = await shell.openPath(target);
-  if (err) { shell.showItemInFolder(target); throw new Error(`No program on this PC opens this kind of file. It is in the folder that just opened. (${err})`); }
+  const r = await openReceived(target, name, shell);
+  if (r.error) throw new Error(`No program on this PC opens this kind of file. It is in the folder that just opened. (${r.error})`);
+  return r.how;
 }
 
 /** Save into Downloads (a new name if one is taken) and show it in its folder. */
@@ -46,6 +48,7 @@ export async function saveBytes(name: string, src: ViewerSource): Promise<string
   let target = path.join(dir, clean);
   for (let i = 2; fs.existsSync(target); i++) target = path.join(dir, `${base} (${i})${ext}`);
   await writeFrom(src, target);
+  await markReceived(target);
   shell.showItemInFolder(target);
   return target;
 }

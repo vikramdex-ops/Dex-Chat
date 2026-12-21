@@ -6,17 +6,20 @@
 //   2. the same mirror through the internet gateway, when the app is connected that way (at home)
 //   3. the public release feed on GitHub
 //   4. the same feed through a second CDN (jsDelivr), for networks that block GitHub's raw files
-// The download falls back from one route to the next; every route ends in the same size and
-// SHA-512 check (downloadVerified / downloadVerifiedFrom).
+// A feed counts only when it is signed with a key built into the app (packages/core/src/feed.ts;
+// fetchFeed and parseFeed make the check), whichever of them it came from. The download falls back
+// from one route to the next; every route ends in the same check against the signed size and SHA-512
+// (downloadVerified / downloadVerifiedFrom).
 // When it checks: shortly after start-up, every 4 hours, when the hub (re)connects, and on demand.
 import { EventEmitter } from 'node:events';
 import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { checkSources, compareVersions, parseFeed, downloadVerified, downloadVerifiedFrom, fetchFeed, hubFeedPath, HttpError, internetFeedUrl, pickUpdate, reportOf, tryRoutes } from '@dex/core/updates';
-import type { Channel, Platform, Route, UpdateFeed, UpdatePick, UpdateSource } from '@dex/core/updates';
+import type { Channel, FeedOptions, Platform, Route, UpdateFeed, UpdatePick, UpdateSource } from '@dex/core/updates';
 import type { TunnelRequest, TunnelResponse } from '@dex/core/remote';
 import type { UpdateState } from '../shared/bridge.ts';
 
@@ -35,6 +38,8 @@ export interface UpdaterOptions {
   mirrorBase?: string;
   platformOverride?: Platform;
   allowHttp?: boolean;
+  /** Tests only: the keys a feed may be signed with, in place of the built-in ones. */
+  trustedKeys?: readonly string[];
   /** Called right before quitting into the installer, to remember the notes for "what's new". */
   beforeInstall: (version: string, notes: string) => void;
   quit: () => void;
@@ -114,16 +119,17 @@ export class Updater extends EventEmitter {
   /** How each source is asked for a channel's feed; a source that does not apply now is left out. */
   private fetchers(): Partial<Record<UpdateSource, (ch: Channel) => Promise<UpdateFeed | null>>> {
     const o = this.opts;
+    const checks: FeedOptions = { allowHttp: o.allowHttp, trustedKeys: o.trustedKeys };
     const quiet404 = (p: Promise<UpdateFeed | null>) => p.catch((err) => { if (err instanceof HttpError && err.status === 404) return null; throw err; });
     const out: Partial<Record<UpdateSource, (ch: Channel) => Promise<UpdateFeed | null>>> = {};
     const hub = o.hub();
-    if (hub) out['hub-lan'] = (ch) => quiet404(fetchFeed(`${hubBaseOf(hub)}${hubFeedPath(ch)}`, { pinnedFingerprint: hub.fp, timeoutMs: 10000, allowHttp: o.allowHttp }));
+    if (hub) out['hub-lan'] = (ch) => quiet404(fetchFeed(`${hubBaseOf(hub)}${hubFeedPath(ch)}`, { pinnedFingerprint: hub.fp, timeoutMs: 10000, ...checks }));
     const tunnel = o.tunnel?.();
-    if (tunnel) out['hub-gateway'] = (ch) => feedThroughTunnel(tunnel, hubFeedPath(ch), o.allowHttp);
+    if (tunnel) out['hub-gateway'] = (ch) => feedThroughTunnel(tunnel, hubFeedPath(ch), checks);
     // development: a local feed stands in for GitHub, and the mirror only when one is given
-    if (o.feedBase) out.internet = (ch) => quiet404(fetchFeed(`${o.feedBase}/${ch}.json`, { timeoutMs: 10000, allowHttp: o.allowHttp }));
+    if (o.feedBase) out.internet = (ch) => quiet404(fetchFeed(`${o.feedBase}/${ch}.json`, { timeoutMs: 10000, ...checks }));
     else out.internet = (ch) => quiet404(fetchFeed(internetFeedUrl('internet', ch), { timeoutMs: 10000 }));
-    if (o.mirrorBase) out.mirror = (ch) => quiet404(fetchFeed(`${o.mirrorBase}/${ch}.json`, { timeoutMs: 10000, allowHttp: o.allowHttp }));
+    if (o.mirrorBase) out.mirror = (ch) => quiet404(fetchFeed(`${o.mirrorBase}/${ch}.json`, { timeoutMs: 10000, ...checks }));
     else if (!o.feedBase) out.mirror = (ch) => quiet404(fetchFeed(internetFeedUrl('mirror', ch), { timeoutMs: 10000 }));
     return out;
   }
@@ -238,6 +244,14 @@ export class Updater extends EventEmitter {
     const file = this.readyFile;
     const c = this.candidate;
     if (!file || !c || !fs.existsSync(file)) return false;
+    // it may have waited here for days since it was checked: check it again right before it runs
+    if (!isBuild(file, c.asset)) {
+      this.opts.log?.('downloaded update changed on disk; not installed', { version: c.feed.version });
+      this.readyFile = null;
+      try { fs.rmSync(file, { force: true }); } catch { /* the next download replaces it */ }
+      this.set({ phase: 'error', error: 'The downloaded update failed its integrity check and was not installed. Check for updates to download it again.' });
+      return false;
+    }
     this.set({ phase: 'installing' });
     this.opts.beforeInstall(c.feed.version, c.feed.notes);
     try {
@@ -282,8 +296,21 @@ export class Updater extends EventEmitter {
   }
 }
 
+/** Whether a file is still the build the feed named. Not async: the app may be quitting. */
+function isBuild(file: string, asset: { size: number; sha512: string }): boolean {
+  let fd: number | null = null;
+  try {
+    fd = fs.openSync(file, 'r');
+    if (fs.fstatSync(fd).size !== asset.size) return false;
+    const h = crypto.createHash('sha512');
+    const buf = Buffer.allocUnsafe(4 * 1024 * 1024);
+    for (let n; (n = fs.readSync(fd, buf, 0, buf.length, null)) > 0;) h.update(buf.subarray(0, n));
+    return h.digest('base64') === asset.sha512;
+  } catch { return false; } finally { if (fd !== null) fs.closeSync(fd); }
+}
+
 /** A channel's feed from the hub through the gateway's channel (the hub's links are paths on the hub). */
-async function feedThroughTunnel(tunnel: (req: TunnelRequest) => Promise<TunnelResponse>, p: string, allowHttp?: boolean): Promise<UpdateFeed | null> {
+async function feedThroughTunnel(tunnel: (req: TunnelRequest) => Promise<TunnelResponse>, p: string, checks: FeedOptions): Promise<UpdateFeed | null> {
   const res = await tunnel({ method: 'GET', path: p, headers: { 'cache-control': 'no-cache' } });
   const parts: Uint8Array[] = [];
   let size = 0;
@@ -295,7 +322,7 @@ async function feedThroughTunnel(tunnel: (req: TunnelRequest) => Promise<TunnelR
   if (res.status === 404) return null;
   if (res.status !== 200) throw new HttpError(res.status, `HTTP ${res.status} from the hub through the gateway`);
   try {
-    return parseFeed(JSON.parse(Buffer.concat(parts).toString('utf8')), { allowHttp });
+    return parseFeed(JSON.parse(Buffer.concat(parts).toString('utf8')), checks);
   } catch {
     return null;
   }

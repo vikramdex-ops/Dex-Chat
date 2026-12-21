@@ -10,6 +10,7 @@ import type { AppState } from '../../shared/bridge.ts';
 import { Dialog, Icon, confirmAction, relativeTime, useToast } from '../ui.tsx';
 import { Qr } from './Remote.tsx';
 import { formatDateTime } from '../time.ts';
+import { amGuest } from '../chat/store.ts';
 
 type MyDevice = Ops['me.devices']['res'][number];
 // jsQR ships as a CommonJS bundle whose typings describe an ES default export
@@ -22,14 +23,16 @@ const kindOf = (d: MyDevice): 'phone' | 'laptop' => (/phone|ipad|pixel|samsung|g
 export function YourDevices({ state }: { state: AppState }) {
   const toast = useToast();
   const live = state.phase === 'ready';
+  // a guest comes in by their invite's browser link; only people in the office pair devices
+  const guest = amGuest();
   const [list, setList] = useState<MyDevice[] | null>(null);
   const [adding, setAdding] = useState<'phone' | 'laptop' | null>(null);
   const load = () => { void window.dex.request('me.devices').then(setList).catch(() => {}); };
   useEffect(() => { if (live) load(); }, [live]);
   useEffect(() => window.dex.onHubEvent((name) => { if (name === 'me.devicePaired' || name === 'device.updated') load(); }), []);
   const remove = async (d: MyDevice) => {
-    // it signs that device out at once, and only a new pairing code brings it back
-    if (!await confirmAction({ title: `Remove ${d.hostname}?`, body: 'It is signed out at once. To use it again, add it with a new pairing code.', confirm: 'Remove', danger: true })) return;
+    // it signs that device out at once, and only a new pairing code (a guest: a new invite) brings it back
+    if (!await confirmAction({ title: `Remove ${d.hostname}?`, body: guest ? 'It is signed out at once. To use it again, ask the person who invited you for a new link.' : 'It is signed out at once. To use it again, add it with a new pairing code.', confirm: 'Remove', danger: true })) return;
     try { await window.dex.request('me.devices.remove', { deviceId: d.id }); toast(`${d.hostname} was signed out and removed`); load(); }
     catch (e) { toast((e as Error).message, true); }
   };
@@ -42,17 +45,17 @@ export function YourDevices({ state }: { state: AppState }) {
             <Icon name={kindOf(d) === 'phone' ? 'mobile' : 'laptop'} size={22} />
             <div className="txt">
               <div className="name">{d.hostname}{d.current && <span className="chip">This one</span>}</div>
-              <div className="faint">{d.paired ? 'Added with a pairing code' : 'Approved by an administrator'} · {d.current ? 'in use now' : d.lastSeen ? `seen ${relativeTime(d.lastSeen)}` : `added ${relativeTime(d.createdAt)}`}</div>
+              <div className="faint">{guest ? 'Joined with an invite' : d.paired ? 'Added with a pairing code' : 'Approved by an administrator'} · {d.current ? 'in use now' : d.lastSeen ? `seen ${relativeTime(d.lastSeen)}` : `added ${relativeTime(d.createdAt)}`}</div>
             </div>
             {!d.current && <button className="icon-btn" title={`Remove ${d.hostname}`} aria-label={`Remove ${d.hostname}`} onClick={() => void remove(d)}><Icon name="trash" size={16} /></button>}
           </div>
         ))}
       </div>
-      <div className="row-actions">
+      {!guest && <div className="row-actions">
         <button className="btn" disabled={!live} title={live ? undefined : 'Waiting for the office hub…'} onClick={() => setAdding('phone')}><Icon name="mobile" size={16} />Add my phone</button>
         <button className="btn" disabled={!live} title={live ? undefined : 'Waiting for the office hub…'} onClick={() => setAdding('laptop')}><Icon name="laptop" size={16} />Add my laptop</button>
-      </div>
-      <p className="faint" style={{ fontSize: 12.5, margin: 0 }}>Your phone or home laptop joins as you, with no approval needed. It works at home and on mobile data once your office has turned on access from outside.</p>
+      </div>}
+      {!guest && <p className="faint" style={{ fontSize: 12.5, margin: 0 }}>Your phone or home laptop joins as you, with no approval needed. It works at home and on mobile data once your office has turned on access from outside.</p>}
       {adding && <AddDevice kind={adding} onClose={() => setAdding(null)} />}
     </section>
   );

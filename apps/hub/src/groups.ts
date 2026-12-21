@@ -9,7 +9,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { cleanProject, ulid } from '@dex/core';
 import { isSealed } from '@dex/core/e2e';
 import { BUILT_IN_TEMPLATES, MAX_LINKS, cleanKeywords, linkKind } from '@dex/core/groups';
-import type { Conversation, FindableGroup, GroupDirectoryRow, GroupLink, GroupSuggestion, GroupTemplate, JoinRequest, OfficePolicy, Ops, PublicUser } from '@dex/core';
+import type { EventName, Conversation, FindableGroup, GroupDirectoryRow, GroupLink, GroupSuggestion, GroupTemplate, JoinRequest, OfficePolicy, Ops, PublicUser } from '@dex/core';
 import { MsgError } from './messaging.ts';
 import type { ConvRow, Messaging } from './messaging.ts';
 
@@ -52,7 +52,7 @@ export interface GroupsDeps {
   db: DatabaseSync;
   messaging: Messaging;
   users: () => PublicUser[];
-  deliver: (userIds: string[], name: string, data: (uid: string) => unknown) => void;
+  deliver: (userIds: string[], name: EventName, data: (uid: string) => unknown) => void;
   policy: () => OfficePolicy;
   now?: () => number;
 }

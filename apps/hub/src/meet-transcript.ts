@@ -7,7 +7,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import {
   HEARD_BATCH_MAX, SUGGEST_MIN, TRANSCRIPT_PAGE, TRANSCRIPT_TEXT_MAX, isWebGuest, spokenAction, ulid, writeMinutes,
 } from '@dex/core';
-import type { AiLine, HeardLine, Minutes, MeetOccurrence, NibPerson, PublicUser, SpokenSuggestion, TranscriptLine } from '@dex/core';
+import type { EventName, AiLine, HeardLine, Minutes, MeetOccurrence, NibPerson, PublicUser, SpokenSuggestion, TranscriptLine } from '@dex/core';
 import { ThreadError } from './meet-threads.ts';
 import type { MeetThreads } from './meet-threads.ts';
 
@@ -42,7 +42,7 @@ export interface TranscriptDeps {
   allowed(): boolean;
   /** Colleagues, to recognise names in what was said. */
   activeUsers(): PublicUser[];
-  deliver(userIds: string[], name: string, data: unknown): void;
+  deliver(userIds: string[], name: EventName, data: unknown): void;
   /** The thread's kind (an end-to-end encrypted Direct conversation is never written down on the hub). */
   convKind(convId: string): 'direct' | 'space' | null;
   audit(actor: string | null, action: string, target: string | null, meta?: Record<string, unknown>): void;

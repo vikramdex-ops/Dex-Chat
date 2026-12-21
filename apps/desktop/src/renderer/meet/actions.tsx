@@ -144,7 +144,8 @@ const MAY_NOT = 'Only its owner, whoever logged it and the organiser can change 
 
 /** May I change this point? (The hub decides; this greys out what it would refuse.) */
 export function useMayChange(ap: Pick<ActionPoint, 'ownerId' | 'createdBy' | 'organiserId'>, users: Map<string, PublicUser>, meId: string): boolean {
-  return mayChangeAction(ap, { id: meId, role: users.get(meId)?.role ?? 'member' });
+  const role = users.get(meId)?.role ?? 'member';
+  return role !== 'guest' && mayChangeAction(ap, { id: meId, role });
 }
 
 export function ApStrip({ ap, users, meId, compact, title }: { ap: ActionPoint; users: Map<string, PublicUser>; meId: string; compact?: boolean; /** The point itself, drawn in the strip's top row (the recap). */ title?: React.ReactNode }) {

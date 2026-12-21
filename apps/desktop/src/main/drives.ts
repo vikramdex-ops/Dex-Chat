@@ -27,6 +27,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import { candidates, cleanMappings, looksLikeFile, parsePath, toUnc } from '@dex/core/sharepaths';
 import type { DriveMap, DriveMapping } from '@dex/core/sharepaths';
+import { runsWhenOpened } from '@dex/core/runnable';
 import { windowsFolderPath } from './folders.ts';
 
 const TTL = 60_000;
@@ -140,6 +141,8 @@ export interface DriveDeps {
   readdir?: (p: string) => Promise<string[]>;
   reach?: (host: string) => Promise<boolean>;
   open?: (p: string) => Promise<string>;
+  /** Show an item in the folder above it. */
+  show?: (p: string) => void;
   now?: () => number;
 }
 
@@ -309,6 +312,9 @@ export class Drives {
   async openFolder(raw: unknown): Promise<void> {
     const p = await this.reach(raw, 'folder');
     if (this.hook()) return;
+    // a folder called like a program: the server said "folder" a moment ago, but Windows would run a file of this
+    // name, so it is shown in the folder above instead of opened
+    if (runsWhenOpened(p.replace(/[\\/]+$/, ''))) { this.deps.show?.(p); return; }
     const err = await (this.deps.open ?? (async () => ''))(p);
     if (err) throw new Error(err);
   }

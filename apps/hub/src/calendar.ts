@@ -3,7 +3,7 @@
 // conversation, whose Room is then used for the call.
 import type { DatabaseSync } from 'node:sqlite';
 import { ulid } from '@dex/core';
-import type { CalEvent, Occurrence, Ops, PublicUser, Recurrence, Rsvp, Venue } from '@dex/core';
+import type { EventName, CalEvent, Occurrence, Ops, PublicUser, Recurrence, Rsvp, Venue } from '@dex/core';
 import type { Messaging } from './messaging.ts';
 
 export class CalError extends Error {}
@@ -35,6 +35,18 @@ CREATE TABLE IF NOT EXISTS event_attendees (
   PRIMARY KEY (event_id, user_id)
 );
 CREATE INDEX IF NOT EXISTS idx_attendees_user ON event_attendees(user_id);
+-- guests taken off a meeting: what they had answered, for its recaps, and to put back when a deleted Space is restored
+-- (why 'deleted'). Kept apart, so that nothing that asks who is on a meeting finds them.
+CREATE TABLE IF NOT EXISTS event_attendees_out (
+  event_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  response TEXT NOT NULL,
+  via_conv INTEGER,
+  conv_id TEXT,
+  why TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  PRIMARY KEY (event_id, user_id)
+);
 CREATE TABLE IF NOT EXISTS venues (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL UNIQUE COLLATE NOCASE,
@@ -110,8 +122,8 @@ export class Calendar {
   private readonly db: DatabaseSync;
   private readonly messaging: Messaging;
   private readonly users: () => PublicUser[];
-  private readonly deliver: (userIds: string[], name: string, data: (userId: string) => unknown) => void;
-  private readonly broadcast: (name: string, data: unknown) => void;
+  private readonly deliver: (userIds: string[], name: EventName, data: (userId: string) => unknown) => void;
+  private readonly broadcast: (name: EventName, data: unknown) => void;
   /** Told after a meeting is made, changed, cancelled or answered (Zoho sync marks it to copy). */
   changed: (eventId: string) => void = () => {};
   /** People's events from their own Zoho Calendar between two times (none when Zoho is not set up). */
@@ -128,6 +140,8 @@ export class Calendar {
     // calendar feeds: a change bumps the sequence, so Outlook and phones replace their copy
     try { db.exec('ALTER TABLE events ADD COLUMN seq INTEGER NOT NULL DEFAULT 0'); } catch { /* already there */ }
     try { db.exec('ALTER TABLE events ADD COLUMN updated_at INTEGER'); } catch { /* already there */ }
+    // how someone came to be on a meeting: 1, by answering it in its conversation; 0, invited by name; null, from before this was kept
+    try { db.exec('ALTER TABLE event_attendees ADD COLUMN via_conv INTEGER'); } catch { /* already there */ }
   }
 
   /** A meeting changed: calendars subscribed to it pick up the new version. */
@@ -148,6 +162,69 @@ export class Calendar {
     if (gone.length) this.deliver(gone, 'cal.removed', () => ({ eventId }));
   }
 
+  /**
+   * A guest is no longer in a conversation: they come off the meetings they were on only through it. In a meeting's
+   * own thread (`own`) the invitation and the thread are one, so that goes too; an invitation by name to a meeting
+   * set in a shared conversation stays. One from before invitations were told apart goes when they had answered it.
+   * A conversation that was `deleted` takes all of its meetings from its guests until it is restored.
+   */
+  guestOut(convId: string, guestId: string, own: boolean, deleted = false): void {
+    const ids = (this.db.prepare(`SELECT a.event_id FROM event_attendees a JOIN events e ON e.id = a.event_id WHERE e.conv_id = ? AND a.user_id = ? AND e.organizer_id != a.user_id
+      AND (? = 1 OR a.via_conv = 1 OR (a.via_conv IS NULL AND a.response != 'pending'))`).all(convId, guestId, own || deleted ? 1 : 0) as Array<{ event_id: string }>).map((r) => r.event_id);
+    this.takeOff(ids, guestId, deleted ? 'deleted' : 'out');
+    // the others in that conversation they simply no longer see
+    const rest = (this.db.prepare('SELECT * FROM events WHERE conv_id = ?').all(convId) as unknown as EventRow[]).filter((r) => !ids.includes(r.id) && !this.canSee(r, guestId));
+    for (const r of rest) this.deliver([guestId], 'cal.removed', () => ({ eventId: r.id }));
+  }
+
+  /** All of a guest's access is over: off every meeting still to come. */
+  guestEnded(guestId: string, now = Date.now()): void {
+    this.db.prepare("UPDATE event_attendees_out SET why = 'out' WHERE user_id = ? AND why = 'deleted'").run(guestId);
+    this.takeOff((this.db.prepare(`SELECT a.event_id FROM event_attendees a JOIN events e ON e.id = a.event_id WHERE a.user_id = ? AND e.organizer_id != a.user_id
+      AND (e.end_at > ? OR (e.recurrence != 'none' AND (e.until_at IS NULL OR e.until_at > ?)))`).all(guestId, now, now) as Array<{ event_id: string }>).map((r) => r.event_id), guestId);
+  }
+
+  /**
+   * A deleted conversation is back: so are its guests' places on its meetings, with what they answered, for those who are in
+   * it again; and an invitation by name, which did not hang on being in it.
+   */
+  restored(convId: string, own: boolean): void {
+    const rows = this.db.prepare("SELECT * FROM event_attendees_out WHERE conv_id = ? AND why = 'deleted'").all(convId) as Array<{ event_id: string; user_id: string; response: string; via_conv: number | null }>;
+    for (const r of rows) {
+      if (this.messaging.isMember(convId, r.user_id) || (!own && r.via_conv === 0)) {
+        this.db.prepare('INSERT OR IGNORE INTO event_attendees (event_id, user_id, response, via_conv) VALUES (?, ?, ?, ?)').run(r.event_id, r.user_id, r.response, r.via_conv);
+        this.backOn(r.event_id, r.user_id);
+      } else this.db.prepare("UPDATE event_attendees_out SET why = 'out' WHERE event_id = ? AND user_id = ?").run(r.event_id, r.user_id);
+    }
+    for (const id of new Set(rows.map((r) => r.event_id))) this.pushEvent(id);
+  }
+
+  /** On the meeting again: no longer among those taken off it. */
+  private backOn(eventId: string, userId: string): void {
+    this.db.prepare('DELETE FROM event_attendees_out WHERE event_id = ? AND user_id = ?').run(eventId, userId);
+  }
+
+  /** Guests who were on a meeting at that moment and have been taken off it since (recaps list who was invited). */
+  wereOn(eventId: string, at: number): string[] {
+    return (this.db.prepare('SELECT user_id FROM event_attendees_out WHERE event_id = ? AND at > ? ORDER BY rowid').all(eventId, at) as Array<{ user_id: string }>).map((r) => r.user_id);
+  }
+
+  /** A meeting with no time still to come shows who was on it to the end. */
+  private wasOn(r: EventRow, now = Date.now()): Array<{ userId: string; response: Rsvp }> {
+    if (r.recurrence === 'none' ? r.end_at > now : r.until_at === null || expand(r, now, r.until_at + DAY, 1).length > 0) return [];
+    return (this.db.prepare('SELECT user_id, response FROM event_attendees_out WHERE event_id = ? AND at > ? ORDER BY rowid').all(r.id, r.recurrence === 'none' ? r.end_at : r.until_at) as Array<{ user_id: string; response: Rsvp }>)
+      .map((a) => ({ userId: a.user_id, response: a.response }));
+  }
+
+  private takeOff(eventIds: string[], userId: string, why: 'out' | 'deleted' = 'out'): void {
+    for (const id of eventIds) {
+      this.db.prepare(`INSERT OR REPLACE INTO event_attendees_out (event_id, user_id, response, via_conv, conv_id, why, at)
+        SELECT a.event_id, a.user_id, a.response, a.via_conv, e.conv_id, ?, ? FROM event_attendees a JOIN events e ON e.id = a.event_id WHERE a.event_id = ? AND a.user_id = ?`).run(why, Date.now(), id, userId);
+      this.db.prepare('DELETE FROM event_attendees WHERE event_id = ? AND user_id = ?').run(id, userId);
+      this.pushEvent(id, [userId]);
+    }
+  }
+
   // ------------------------------------------------------------ views
   private row(id: unknown): EventRow | undefined {
     return typeof id === 'string' ? this.db.prepare('SELECT * FROM events WHERE id = ?').get(id) as EventRow | undefined : undefined;
@@ -162,7 +239,7 @@ export class Calendar {
     return {
       id: r.id, title: r.title, description: r.description, location: r.location, venueId: r.venue_id, startAt: r.start_at, endAt: r.end_at,
       allDay: !!r.all_day, organizerId: r.organizer_id, convId: r.conv_id, online: !!r.online, recurrence: r.recurrence, until: r.until_at,
-      reminderMin: r.reminder_min, attendees: this.attendees(r.id), cancelled: !!r.cancelled, createdAt: r.created_at, timeZone: r.time_zone ?? null,
+      reminderMin: r.reminder_min, attendees: [...this.attendees(r.id), ...this.wasOn(r)], cancelled: !!r.cancelled, createdAt: r.created_at, timeZone: r.time_zone ?? null,
     };
   }
 
@@ -283,6 +360,11 @@ export class Calendar {
 
     switch (op) {
       case 'cal.venues':
+        // a guest: the names of the rooms their own meetings are in
+        if (me.role === 'guest') {
+          const used = new Set((this.db.prepare('SELECT * FROM events WHERE venue_id IS NOT NULL').all() as unknown as EventRow[]).filter((r) => this.canSee(r, me.id)).map((r) => r.venue_id));
+          return this.venues().filter((v) => used.has(v.id)).map((v) => ({ id: v.id, name: v.name, capacity: null, note: null })) satisfies Ops['cal.venues']['res'];
+        }
         return this.venues() satisfies Ops['cal.venues']['res'];
 
       case 'admin.cal.saveVenue': {
@@ -355,7 +437,7 @@ export class Calendar {
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, v.title, v.description, v.location, v.venueId, v.startAt, v.endAt, v.allDay ? 1 : 0, me.id,
           v.convId, v.online ? 1 : 0, v.recurrence, v.until, v.reminderMin, Date.now());
         this.db.prepare('UPDATE events SET time_zone = ? WHERE id = ?').run(v.timeZone, id);
-        const ins = this.db.prepare('INSERT OR IGNORE INTO event_attendees (event_id, user_id, response) VALUES (?, ?, ?)');
+        const ins = this.db.prepare('INSERT OR IGNORE INTO event_attendees (event_id, user_id, response, via_conv) VALUES (?, ?, ?, 0)');
         ins.run(id, me.id, 'yes');
         for (const u of v.attendees ?? []) ins.run(id, u, 'pending');
         const r = this.row(id)!;
@@ -391,13 +473,21 @@ export class Calendar {
         let added: string[] = [];
         if (v.attendees) {
           const cur = new Set(this.attendees(r.id).map((a) => a.userId));
-          const want = new Set([r.organizer_id, ...v.attendees]);
+          // the app sends back the list it was shown: a guest taken off a meeting that is over is not invited again by that
+          const off = new Set(this.wasOn(r).map((a) => a.userId));
+          const want = new Set([r.organizer_id, ...v.attendees.filter((u) => !off.has(u))]);
           for (const u of cur) if (!want.has(u)) this.db.prepare('DELETE FROM event_attendees WHERE event_id = ? AND user_id = ?').run(r.id, u);
           added = [...want].filter((u) => !cur.has(u));
-          for (const u of added) this.db.prepare('INSERT OR IGNORE INTO event_attendees (event_id, user_id, response) VALUES (?, ?, ?)').run(r.id, u, 'pending');
+          for (const u of added) {
+            this.db.prepare('INSERT OR IGNORE INTO event_attendees (event_id, user_id, response, via_conv) VALUES (?, ?, ?, 0)').run(r.id, u, 'pending');
+            this.backOn(r.id, u);
+          }
         }
         // a new time needs everyone to answer again
-        if (timeChanged) this.db.prepare(`UPDATE event_attendees SET response = 'pending' WHERE event_id = ? AND user_id != ?`).run(r.id, r.organizer_id);
+        if (timeChanged) {
+          this.db.prepare(`UPDATE event_attendees SET response = 'pending' WHERE event_id = ? AND user_id != ?`).run(r.id, r.organizer_id);
+          this.db.prepare("UPDATE event_attendees_out SET response = 'pending' WHERE event_id = ? AND why = 'deleted'").run(r.id);
+        }
         const row = this.row(r.id)!;
         const ev = this.view(row);
         const after = new Set(this.audience(row));
@@ -424,8 +514,9 @@ export class Calendar {
         const response = d.response === 'yes' || d.response === 'no' || d.response === 'maybe' ? d.response : null;
         if (!response) throw new CalError('Answer yes, no or maybe.');
         // members of the meeting's conversation can join it by answering
-        this.db.prepare(`INSERT INTO event_attendees (event_id, user_id, response) VALUES (?, ?, ?)
+        this.db.prepare(`INSERT INTO event_attendees (event_id, user_id, response, via_conv) VALUES (?, ?, ?, 1)
           ON CONFLICT(event_id, user_id) DO UPDATE SET response = excluded.response`).run(r.id, me.id, response);
+        this.backOn(r.id, me.id);
         this.changed(r.id);
         const ev = this.view(r);
         this.deliver(this.audience(r), 'cal.updated', () => ev);

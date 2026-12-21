@@ -5,8 +5,8 @@ name: build
 # When run: tests, then the Windows installer, macOS DMGs, Android APK and hub package (zip and
 # DexterityConnectHub-Setup.exe), into a draft release in the public repository; the hub setup is
 # installed, repaired, upgraded, updated by the hub itself (and rolled back after a broken update)
-# and removed on a clean Windows runner; the last job writes the update feed (the hub's entry is
-# its setup) and publishes.
+# and removed on a clean Windows runner; the last job publishes the release. It does not write the
+# update feed: that is signed, with a key that is only on the release PC (Build-Release.cmd -Publish).
 # main = stable channel (everyone), other branches = beta (opt-in).
 on:
   workflow_dispatch:
@@ -144,6 +144,7 @@ jobs:
           Copy-Item node_modules/mediasoup/worker/out/Release/mediasoup-worker.exe $out
           Copy-Item apps/hub/packaging/* $out
           Invoke-WebRequest -Uri "https://github.com/winsw/winsw/releases/download/v2.12.0/WinSW-x64.exe" -OutFile "$out/DexterityConnectHubService.exe"
+          if ((Get-FileHash -LiteralPath "$out/DexterityConnectHubService.exe" -Algorithm SHA256).Hash -ne '05B82D46AD331CC16BDC00DE5C6332C1EF818DF8CEEFCD49C726553209B3A0DA') { throw 'WinSW v2.12.0 does not match its recorded SHA-256' }
           Compress-Archive -Path $out -DestinationPath "hub-package/DexterityConnectHub-$env:VERSION-win-x64.zip"
       - name: Build the hub setup (NSIS)
         shell: pwsh
@@ -318,11 +319,9 @@ jobs:
           gh release download "v$VERSION" --repo "$PUBLIC_REPO" -D release-files
           gh release view "v$VERSION" --repo "$PUBLIC_REPO" --json body -q .body > notes.md
           ls -la release-files
-      - name: Write the update feed and checksums
+      - name: Write the checksums
         run: |
-          node scripts/release/make-feed.mjs --dir release-files --channel "$CHANNEL" --version "$VERSION" \
-            --base-url "https://github.com/$PUBLIC_REPO/releases/download/v$VERSION" \
-            --notes-file notes.md --out "feed/$CHANNEL.json"
+          node scripts/release/make-feed.mjs --dir release-files --sums-only
           gh release upload "v$VERSION" release-files/SHA256SUMS.txt --repo "$PUBLIC_REPO" --clobber
       - name: Fixed-name copies for direct download links
         # releases/latest/download/<name> always points at the newest stable build, so the landing
@@ -373,23 +372,10 @@ jobs:
           } > release-notes.md
           if [ "$CHANNEL" = "beta" ]; then FLAGS="--prerelease --latest=false"; else FLAGS="--latest"; fi
           gh release edit "v$VERSION" --repo "$PUBLIC_REPO" --draft=false --notes-file release-notes.md $FLAGS
-      - name: Update the feed installed apps read
+      - name: The update feed is not written here
         run: |
-          git config --global user.name "Dexterity Connect release bot"
-          git config --global user.email "noreply@users.noreply.github.com"
-          URL="https://x-access-token:${GH_TOKEN}@github.com/${PUBLIC_REPO}.git"
-          if ! git clone --quiet --depth 1 --branch update-feed "$URL" feedrepo 2>/dev/null; then
-            mkdir feedrepo && cd feedrepo && git init -q -b update-feed && git remote add origin "$URL" && cd ..
-          fi
-          cp "feed/$CHANNEL.json" "feedrepo/$CHANNEL.json"
-          cd feedrepo
-          git add "$CHANNEL.json"
-          git commit -q -m "$CHANNEL: $VERSION"
-          for i in 1 2 3 4; do
-            git push -q origin update-feed && break
-            git pull -q --rebase origin update-feed || true
-            sleep $((i * 3))
-          done
+          # installed apps refuse a feed that is not signed, and the key is only on the release PC, never on GitHub
+          echo "::warning::Release v$VERSION is published, but installed apps do not update to it: only Build-Release.cmd -Publish on the release PC writes the signed update feed (docs/RELEASING.md)."
 
   # A build that failed half-way leaves an unpublished draft behind: remove it.
   cleanup:

@@ -8,6 +8,7 @@ import { Fragment, createContext, useCallback, useContext, useEffect, useLayoutE
 import { createPortal } from 'react-dom';
 import type { ReactNode } from 'react';
 import type { PublicUser } from '@dex/core';
+import { shownNotOpened, shownUnmarked } from '@dex/core/runnable';
 import { installTooltips } from './tooltip.ts';
 
 const PATHS = {
@@ -459,6 +460,8 @@ export function ToastHost({ children }: { children: ReactNode }) {
     window.addEventListener('dex-toast', on);
     return () => window.removeEventListener('dex-toast', on);
   }, [push]);
+  // a program or script someone asked to open was shown in its folder instead: say why, wherever it was asked
+  useEffect(() => window.dex?.onShownInFolder?.((name, why) => push(why === 'unmarked' ? shownUnmarked(name) : shownNotOpened(name))), [push]);
   return (
     <ToastCtx.Provider value={push}>
       <Fragment key={epoch}>{children}</Fragment>

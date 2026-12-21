@@ -5,7 +5,8 @@
 import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { ActionPoint, DecisionDraft, DecisionLinkKind, DecisionPage, DecisionPerson, DecisionRecord, DecisionStatus, FileInfo, ImplementationState, PublicUser } from '@dex/core';
-import { Avatar, Icon, useToast } from '../ui.tsx';
+import { Avatar, Icon, sayProblem, useToast } from '../ui.tsx';
+import { openWords } from '../chat/files.tsx';
 import { openRecap } from './threadcards.tsx';
 import { ApStrip } from './actions.tsx';
 import { formatTime } from '../time.ts';
@@ -237,7 +238,7 @@ function DecisionSheet({ id, users, meId, onClose }: { id: string; users: Map<st
                 {!r.documents.length && <p className="faint">None linked.</p>}
                 <ul className="recap-files">{r.documents.map((d, i) => (
                   <li key={i}><Icon name="paperclip" size={14} /><span className="rf-name" translate="no">{d.name}</span>
-                    {d.kind === 'file' && d.id && window.dex.openFile && <button className="link sm" onClick={() => void window.dex.openFile!(d.id!, d.name)}>Open</button>}</li>
+                    {d.kind === 'file' && d.id && window.dex.openFile && <button className="link sm" onClick={() => void window.dex.openFile!(d.id!, d.name).catch(sayProblem)}>{openWords(d.name).label}</button>}</li>
                 ))}</ul>
               </section>
               <section className="recap-sec"><h3 className="recap-label"><span className="mono">04</span>THE SUBJECT OVER TIME</h3>

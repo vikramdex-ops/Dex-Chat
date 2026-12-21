@@ -79,17 +79,19 @@ meeting links in it. On the office network the same feed comes straight from the
 ## Guests with an invite, from anywhere
 
 When access from outside is on and **New devices may ask to join from outside** is on, a guest
-invite (**Control room → Guests**) comes with two more things to send besides the short
-`DEX-XXXXX-XXXXX` code:
+invite (**Control room → Guests**) comes with the one thing to send: **the browser link**,
+`<gateway>/app/#DXC1-…`. It opens the web app in any browser, on a phone or a computer, with nothing to
+install. A computer's browser goes straight to the join screen (there is no Home Screen to add the app
+to). Guests join this way only and are never asked to install the app (management ruling, 11 December
+2026). The link is given only when the office's meeting site is set up, because that site serves the
+page.
 
-- **The browser link**, `<gateway>/app/#DXC1-…`. It opens the web app in any browser, on a phone
-  or a computer, with nothing to install. A computer's browser goes straight to the join screen
-  (there is no Home Screen to add the app to).
-- **The code for the app**, `DXC1-…`: a setup code that also carries the invite. It is pasted on
-  the app's welcome screen (Windows, macOS, Android), or into the guest invite box, which switches
-  to it.
+The `DXC1-…` part of the link is a setup code that also carries the invite. Opened at
+`<gateway>/join#DXC1-…` (the address for staff setup codes), a guest's code leads to the same browser
+page; before the meeting site is set up, that page tells the guest so, and to ask the person who
+invited them. The short `DEX-XXXXX-XXXXX` code is for staff testing an invite on the office network.
 
-Either way the guest gives their name and is approved at once as a guest: only the Spaces the
+The guest gives their name and is approved at once as a guest: only the Spaces the
 invite names, the same expiry, uses and audit entries as the short code. The setup code carries the
 gateway's address, the hub's ID and its certificate fingerprint, so the guest's device checks it
 is talking to this office's hub; everything stays end-to-end encrypted, as for staff outside the
