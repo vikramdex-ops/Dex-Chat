@@ -411,6 +411,7 @@ class MobileApp {
       publicKey: this.identity.publicKey,
       sign: (payload) => b64(ed25519.sign(payload, secret)),
       account: this.account,
+      version: this.version,
       invite: this.invite,
       // on mobile data, or where the gateway worked last time, the gateway first (route.ts)
       preferRemote: () => preferGateway({

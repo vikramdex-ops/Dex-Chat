@@ -152,6 +152,30 @@ test('declined and removed devices are locked out', async () => {
   assert.ok(audit.some((a) => a.action === 'device.rejected'));
 });
 
+test('the list of devices shows the version each app says it is', async () => {
+  const hub = await startHub();
+  cleanups.push(() => hub.stop());
+  const identity = createIdentity();
+  const app = (version?: string) => {
+    const c = new HubClient({ identity, account: account('vikram'), maxBackoffMs: 200, version });
+    cleanups.push(() => c.disconnect());
+    c.connect({ host: '127.0.0.1', port: hub.port, fp: hub.fingerprint });
+    return c;
+  };
+  const versionNow = async (c: HubClient) => (await c.request('admin.devices'))[0].appVersion;
+  const first = app('0.1.5');
+  await until(first, isKind('ready'));
+  assert.equal(await versionNow(first), '0.1.5');
+  first.disconnect();
+  const updated = app('0.1.6');
+  await until(updated, isKind('ready'));
+  assert.equal(await versionNow(updated), '0.1.6');
+  updated.disconnect();
+  const silent = app(); // an app from before versions were sent: what is known stays
+  await until(silent, isKind('ready'));
+  assert.equal(await versionNow(silent), '0.1.6');
+});
+
 test('only administrators can manage devices and roles', async () => {
   const hub = await startHub();
   cleanups.push(() => hub.stop());

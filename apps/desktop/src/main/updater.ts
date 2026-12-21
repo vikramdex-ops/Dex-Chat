@@ -9,12 +9,18 @@
 // The download falls back from one route to the next; every route ends in the same size and
 // SHA-512 check (downloadVerified / downloadVerifiedFrom).
 // When it checks: shortly after start-up, every 4 hours, when the hub (re)connects, and on demand.
+// When it installs: when the person asks, when the app quits, and otherwise at the next start on
+// Windows (resume). Shutting Windows down ends the app without a quit, so on a PC where nobody
+// clicks Restart to update, the next start is the only moment left. What is downloaded is
+// therefore kept, with a record of it (READY_RECORD), until it is installed or replaced.
 import { EventEmitter } from 'node:events';
 import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { pipeline } from 'node:stream/promises';
 import { checkSources, compareVersions, parseFeed, downloadVerified, downloadVerifiedFrom, fetchFeed, hubFeedPath, HttpError, internetFeedUrl, pickUpdate, reportOf, tryRoutes } from '@dex/core/updates';
 import type { Channel, Platform, Route, UpdateFeed, UpdatePick, UpdateSource } from '@dex/core/updates';
 import type { TunnelRequest, TunnelResponse } from '@dex/core/remote';
@@ -38,6 +44,8 @@ export interface UpdaterOptions {
   /** Called right before quitting into the installer, to remember the notes for "what's new". */
   beforeInstall: (version: string, notes: string) => void;
   quit: () => void;
+  /** Tests only: stands in for starting the Windows setup. */
+  launch?: (file: string, args: string[]) => void;
   log?: (msg: string, extra?: Record<string, unknown>) => void;
 }
 
@@ -54,6 +62,18 @@ export function currentPlatform(): Platform | null {
 const hubBaseOf = (hub: { host: string; port: number }) => `https://${hub.host.includes(':') ? `[${hub.host}]` : hub.host}:${hub.port}`;
 type Candidate = UpdatePick;
 
+const READY_RECORD = 'ready.json';
+/** A build that is downloaded, checked and waiting to be installed; kept across starts. */
+interface Ready {
+  available: NonNullable<UpdateState['available']>;
+  channel: Channel;
+  /** The file's name in the download folder. */
+  file: string;
+  sha512: string;
+  /** Its install was started once already (or refused): it is not started again unasked. */
+  tried: boolean;
+}
+
 export class Updater extends EventEmitter {
   state: UpdateState;
   private readonly opts: UpdaterOptions;
@@ -62,7 +82,7 @@ export class Updater extends EventEmitter {
   private retryTimer: NodeJS.Timeout | null = null;
   private retries = 0;
   private candidate: Candidate | null = null;
-  private readyFile: string | null = null;
+  private ready: Ready | null = null;
   private abort: AbortController | null = null;
   private lastProgressPush = 0;
 
@@ -106,9 +126,47 @@ export class Updater extends EventEmitter {
     try {
       for (const f of await fsp.readdir(this.opts.downloadDir)) {
         const full = path.join(this.opts.downloadDir, f);
-        if (full !== this.readyFile && !f.endsWith('.part')) await fsp.rm(full, { recursive: true, force: true });
+        if (f !== this.ready?.file && !(this.ready && f === READY_RECORD) && !f.endsWith('.part')) await fsp.rm(full, { recursive: true, force: true });
       }
     } catch { /* nothing downloaded yet */ }
+  }
+
+  private saveReady(): boolean {
+    try {
+      fs.writeFileSync(path.join(this.opts.downloadDir, READY_RECORD), JSON.stringify(this.ready));
+      return true;
+    } catch (err) {
+      this.opts.log?.('could not record the downloaded update', { error: (err as Error).message });
+      return false;
+    }
+  }
+
+  /**
+   * At start-up, before `start()`: take up the build an earlier run downloaded and, with
+   * `installNow` on Windows, install it. True when the installer was started and the app is quitting.
+   * One try for each version: an install that fails or is refused must not keep the app from opening.
+   * `declined`: the setup opened the app again because Windows was not allowed to run it.
+   */
+  async resume({ installNow, declined = false }: { installNow: boolean; declined?: boolean }): Promise<boolean> {
+    if (this.state.phase === 'disabled') return false;
+    let r: Ready;
+    try {
+      r = JSON.parse(await fsp.readFile(path.join(this.opts.downloadDir, READY_RECORD), 'utf8')) as Ready;
+      if (path.basename(r.file) !== r.file || compareVersions(r.available.version, this.opts.version) <= 0) return false;
+      if (r.channel === 'beta' && this.opts.channel() !== 'beta') return false;
+      const hash = crypto.createHash('sha512');
+      await pipeline(fs.createReadStream(path.join(this.opts.downloadDir, r.file)), hash);
+      if (hash.digest('base64') !== r.sha512) throw new Error('the downloaded file has changed');
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') this.opts.log?.('the downloaded update cannot be used', { error: (err as Error).message });
+      return false;
+    }
+    this.ready = r;
+    this.set({ phase: 'ready', available: r.available, progress: { received: r.available.size, total: r.available.size } });
+    if (declined && !r.tried) { r.tried = true; this.saveReady(); }
+    if (!installNow || r.tried || this.platform !== 'win-x64') return false;
+    this.opts.log?.('installing the update downloaded earlier', { version: r.available.version });
+    return this.install(true, true);
   }
 
   /** How each source is asked for a channel's feed; a source that does not apply now is left out. */
@@ -142,22 +200,22 @@ export class Updater extends EventEmitter {
 
     if (!pick) {
       if (!results.some((r) => r.reachable)) {
-        this.set({ phase: this.readyFile ? 'ready' : 'error', lastCheck: Date.now(), checked, error: 'Could not check for updates: neither the office hub nor the update servers on the internet answered.' });
-        if (!manual) this.set({ phase: this.readyFile ? 'ready' : 'idle' });
+        this.set({ phase: this.ready ? 'ready' : 'error', lastCheck: Date.now(), checked, error: 'Could not check for updates: neither the office hub nor the update servers on the internet answered.' });
+        if (!manual) this.set({ phase: this.ready ? 'ready' : 'idle' });
         return;
       }
-      this.set({ phase: this.readyFile ? 'ready' : 'up-to-date', lastCheck: Date.now(), checked });
+      this.set({ phase: this.ready ? 'ready' : 'up-to-date', lastCheck: Date.now(), checked });
       return;
     }
 
     // Already downloaded this (or something newer)? Nothing to do.
-    if (this.readyFile && this.candidate && compareVersions(this.candidate.feed.version, pick.feed.version) >= 0) {
+    if (this.ready && compareVersions(this.ready.available.version, pick.feed.version) >= 0) {
       this.set({ phase: 'ready', lastCheck: Date.now() });
       return;
     }
 
     this.candidate = pick;
-    this.readyFile = null;
+    this.ready = null;
     this.set({
       phase: 'available', lastCheck: Date.now(), progress: null, checked,
       available: {
@@ -187,7 +245,9 @@ export class Updater extends EventEmitter {
       await this.ensureSpace(c.asset.size);
       const { route } = await tryRoutes(c.routes, (r) => this.downloadFrom(r, dest, c, signal, onProgress),
         (r, err) => this.opts.log?.('update download failed; trying the next source', { route: r.route, error: err.message }));
-      this.readyFile = dest;
+      const available = this.state.available!;
+      this.ready = { available, channel: c.feed.channel, file: c.asset.file, sha512: c.asset.sha512, tried: false };
+      this.saveReady();
       this.retries = 0;
       this.set({ phase: 'ready', progress: { received: c.asset.size, total: c.asset.size } });
       this.opts.log?.('update downloaded', { version: c.feed.version, route: route.route });
@@ -234,17 +294,24 @@ export class Updater extends EventEmitter {
    * Install the downloaded build. `relaunch` = restart into the new version now; otherwise the
    * install happens silently as the app quits (install-on-quit).
    */
-  install(relaunch = true): boolean {
-    const file = this.readyFile;
-    const c = this.candidate;
-    if (!file || !c || !fs.existsSync(file)) return false;
+  install(relaunch = true, atStart = false): boolean {
+    const r = this.ready;
+    const file = r && path.join(this.opts.downloadDir, r.file);
+    if (!r || !file || !fs.existsSync(file)) return false;
+    // an install at quit may be cut short by Windows shutting down, so the next start may try again
+    if (relaunch) { r.tried = true; if (!this.saveReady() && atStart) return false; }
     this.set({ phase: 'installing' });
-    this.opts.beforeInstall(c.feed.version, c.feed.notes);
+    this.opts.beforeInstall(r.available.version, r.available.notes);
     try {
-      if (process.platform === 'win32') {
+      if (process.platform === 'win32' || this.opts.launch) {
         // NSIS: /S silent, --updated keeps settings, --force-run starts the new version afterwards
         const args = ['/S', '--updated', ...(relaunch ? ['--force-run'] : [])];
-        spawn(file, args, { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+        if (this.opts.launch) this.opts.launch(file, args);
+        else {
+          const setup = spawn(file, args, { detached: true, stdio: 'ignore', windowsHide: true });
+          setup.on('error', (err) => this.opts.log?.('the setup did not start', { error: err.message }));
+          setup.unref();
+        }
       } else if (process.platform === 'darwin') {
         this.installMac(file, relaunch);
       } else {
@@ -278,7 +345,7 @@ export class Updater extends EventEmitter {
 
   /** Called when the user quits normally: install silently if a build is ready. */
   installOnQuit(): void {
-    if (this.state.phase === 'ready' && this.readyFile) this.install(false);
+    if (this.state.phase === 'ready' && this.ready) this.install(false);
   }
 }
 

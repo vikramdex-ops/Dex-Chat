@@ -215,6 +215,7 @@ class WebApp {
       publicKey: this.identity.publicKey,
       sign: (payload) => b64(ed25519.sign(payload, secret)),
       account: this.account,
+      version: VERSION,
       // a browser cannot reach the hub on the office network (its certificate is the office's own)
       open: (_t, h) => { setTimeout(() => h.onClose('A browser cannot reach the office network directly.'), 0); return { send: () => {}, close: () => {} }; },
       openRemote: (target, h) => openRemoteSocket((url, rh) => {

@@ -113,3 +113,87 @@ test('every route broken: the download fails with the last reason and no file is
   assert.equal(u.install(false), false);
   u.stop();
 });
+
+// ---- a build downloaded earlier goes in at the next start (Windows ending the app is not a quit)
+type Launch = { file: string; args: string[] };
+async function downloaded(o: Partial<ConstructorParameters<typeof Updater>[0]> = {}) {
+  const downloadDir = tmp();
+  const launched: Launch[] = [];
+  let quits = 0;
+  const again = (more: typeof o = {}) => make({ downloadDir, launch: (file, args) => { launched.push({ file, args }); }, quit: () => { quits++; }, ...o, ...more });
+  const u = again({ tunnel: () => hubTunnel().tunnel, feedBase: await deadBase(), mirrorBase: await deadBase() });
+  await u.check(true);
+  assert.equal(u.state.phase, 'ready', u.state.error ?? '');
+  return { downloadDir, launched, again, quits: () => quits, setup: path.join(downloadDir, FILE) };
+}
+
+test('an update nobody clicked is installed at the next start, once', async () => {
+  const d = await downloaded();
+  const next = d.again();
+  assert.equal(await next.resume({ installNow: true }), true);
+  assert.deepEqual(d.launched, [{ file: d.setup, args: ['/S', '--updated', '--force-run'] }]);
+  assert.equal(d.quits(), 1);
+  // the setup failed and the old version starts again: it opens, with the update still offered
+  const after = d.again();
+  assert.equal(await after.resume({ installNow: true }), false);
+  assert.equal(after.state.phase, 'ready');
+  assert.equal(after.state.available?.version, VERSION);
+  assert.equal(d.launched.length, 1);
+  after.install(true);
+  assert.equal(d.launched.length, 2);
+});
+
+test('started for a link: the update waits, and its file is kept for the start after', async () => {
+  const d = await downloaded();
+  const link = d.again();
+  assert.equal(await link.resume({ installNow: false }), false);
+  assert.equal(link.state.phase, 'ready');
+  link.start();
+  await new Promise((r) => setTimeout(r, 100));
+  link.stop();
+  assert.ok(fs.existsSync(d.setup));
+  assert.equal(await d.again().resume({ installNow: true }), true);
+});
+
+test('an install at quit that was cut short is tried again at the next start; a refused one is not', async () => {
+  const cut = await downloaded();
+  const c = cut.again();
+  await c.resume({ installNow: false });
+  c.installOnQuit();
+  assert.deepEqual(cut.launched[0].args, ['/S', '--updated']);
+  assert.equal(await cut.again().resume({ installNow: true }), true);
+
+  const no = await downloaded();
+  assert.equal(await no.again().resume({ installNow: false, declined: true }), false);
+  assert.equal(await no.again().resume({ installNow: true }), false);
+  assert.equal(no.launched.length, 0);
+});
+
+test('a downloaded build is left alone when it is installed already, changed, or from a channel no longer chosen', async () => {
+  const done = await downloaded();
+  const now = done.again({ version: VERSION });
+  assert.equal(await now.resume({ installNow: true }), false);
+  assert.equal(now.state.phase, 'idle');
+  now.start();
+  await new Promise((r) => setTimeout(r, 100));
+  now.stop();
+  assert.deepEqual(fs.readdirSync(done.downloadDir), []);
+
+  const changed = await downloaded();
+  fs.appendFileSync(changed.setup, 'x');
+  assert.equal(await changed.again().resume({ installNow: true }), false);
+
+  const beta = await downloaded();
+  const record = path.join(beta.downloadDir, 'ready.json');
+  fs.writeFileSync(record, JSON.stringify({ ...JSON.parse(fs.readFileSync(record, 'utf8')), channel: 'beta' }));
+  assert.equal(await beta.again().resume({ installNow: true }), false);
+  assert.equal(await beta.again({ channel: () => 'beta' }).resume({ installNow: true }), true);
+  assert.equal(changed.launched.length + done.launched.length, 0);
+});
+
+test('on a Mac the update waits for a click or a quit, which a shutdown is there', async () => {
+  const d = await downloaded();
+  const mac = d.again({ platformOverride: 'mac-arm64' });
+  assert.equal(await mac.resume({ installNow: true }), false);
+  assert.equal(mac.state.phase, 'ready');
+});
