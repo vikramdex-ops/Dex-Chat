@@ -125,3 +125,57 @@ hub-written topics are not read. Running it again changes nothing.
 Apps from before the field ignore it and keep reading the name and description, so a project group
 whose number is in its name looks the same to them. They do not show a number that is only in the
 field. When such an app makes or renames a Space, the hub reads the number from the name it sent.
+
+## Group controls: alerts, @everyone, pins, links, templates, join requests, quiet groups
+
+Code: `apps/hub/src/groups.ts` (links, templates, join requests, Desk items, Control room list,
+quiet groups, keywords), `apps/hub/src/messaging.ts` (`conv.notify`, the policies in
+`conv.settings`, the @everyone and pin checks), `packages/core/src/groups.ts` (shared rules:
+levels, keywords, link kinds, the built-in templates). App: `chat/groupRules.ts`,
+`chat/GroupLinks.tsx`, `chat/GroupTemplates.tsx`, `views/DeskGroups.tsx`, `views/GroupsAdmin.tsx`.
+Tests: `apps/hub/test/group-controls.test.ts`; the walk `apps/desktop/e2e/group-controls.mts`.
+
+Every rule below is enforced by the hub; the app hides only what the hub would refuse. Guests gain
+no new list or tool: no templates, no Find Spaces closed groups, no Desk ▸ Groups, and in the links
+bar only the links marked for them.
+
+| Control | Where | Who | Default |
+|---|---|---|---|
+| **Notify me**: Everything / Mentions and replies only / Nothing | Hush menu (Switchboard row, the Pane's "..." menu); just for you (`conv_members.notify`) | Each member | Everything |
+| **My keywords** (up to 20) | Preferences ▸ Notifications | Each person (`notify_keywords`) | None |
+| **Who can @everyone** | Group details ▸ Admin settings (`conversations.mention_policy`) | Owner and admins | Anyone; new project groups: owner and admins |
+| **Who can pin** (and unpin) | Group details ▸ Admin settings (`pin_policy`) | Owner and admins | Anyone |
+| **Group links** (up to 10) | The bar under the header; "Group links..." in the "..." menu (`conv_links`) | `link_policy`: owner and admins, or anyone from the office | Owner and admins |
+| **Templates**, **Duplicate this group**, **Save as a template** | New Space ▸ Start from; Group details ▸ Admin settings (`group_templates`) | Anyone from the office starts from one; owner and admins save and duplicate | Four built in |
+| **Findable by name** (closed groups) | Group details ▸ Details (`conversations.findable`) | Owner | Off (hidden) |
+| **Join requests** | Find Spaces ▸ Closed groups; Desk ▸ Groups (`join_requests`) | Office staff ask; owner and admins answer | - |
+| **Control room ▸ Groups** | Control room (`admin.groups.*`) | Office administrators | - |
+| **Quiet groups** | Control room ▸ Policies (`policy_quiet_groups`, `policy_quiet_group_days`; `group_suggestions`) | Office administrators turn it on; the owner answers | Off; 90 days (30 to 730) |
+
+- **Alert levels** filter alerts only (sound, pop-up, taskbar flash, phone and browser push); the
+  unread count still counts every message. At *Mentions and replies only* an @ of you, @everyone, a
+  reply to your message and one of your keywords alert; at *Nothing*, nothing does. Hush still
+  silences everything but an @ of you. Keywords match whole words or phrases, any case.
+- **@everyone** in a group that keeps it to its owner and admins is refused by the hub (send, edit
+  that adds it, forward). The Dock does not offer it there; typed anyway, it stays plain words. An
+  edit keeps an @everyone the message already had. Integrations are not limited.
+- **Links**: a share path (`\\server\share\...`, or this PC's mapped letter, kept as the share path)
+  opens like a share-path card; `https://` and `dexconnect://` open as links. Removing a link hides
+  it (`removed_at`); nothing is erased.
+- **Templates** carry open/closed, who posts, adds people, @everyone, pins and links, the links bar
+  and starter notes (pinned when the group is made). Never messages, people or guests. Built in:
+  Project group, Discipline team, Client or consultant channel, Announcements. A saved template is
+  removed (hidden) by whoever saved it or an administrator; the built-in ones stay.
+- **Duplicate** copies the same, plus the office members only when asked; never guests.
+- **New Space with a project number** lists the groups with that number the person may know of
+  (theirs, open ones, findable closed ones) to open, join or ask to join, and offers the office
+  people of the groups they can see as a starting list.
+- **Join requests**: a findable closed group shows its name, project number and head count, never
+  its contents. One open request per person; it can be withdrawn. The answer is posted in the group
+  (`added` with `why: joinApproved`, or `declined`) and the person is told (`group.join.answered`).
+  Clients one version older show the `declined` notice with the generic "changed" text.
+- **Control room ▸ Groups** shows facts only (owner, people, guests, last message, archived); an
+  administrator reads a group only by being in it. Archive and restore post a notice in the group;
+  *Put it on their Desk* asks the owner to look at it.
+- **Quiet groups** never archive or delete anything by themselves. The owner gets *Archive this
+  group?* once per quiet period; *Keep it* means it is not asked about again for as long.

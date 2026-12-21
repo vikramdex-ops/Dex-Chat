@@ -6,7 +6,7 @@ import { addWraps, isSealed, sealsFiles } from '@dex/core/e2e';
 import { encryptionRequiredMessage } from '@dex/core/e2e-client';
 import { applyDlp, dlpBlockedMessage } from '@dex/core/dlp';
 import type { DlpRule } from '@dex/core/dlp';
-import type { Conversation, DeletedGroup, FileInfo, FlowEvent, FormField, FormView, Message, MessagePreview, Ops, PollView, PublicUser, ReportItem } from '@dex/core';
+import type { Conversation, DeletedGroup, NotifyLevel, FileInfo, FlowEvent, FormField, FormView, Message, MessagePreview, Ops, PollView, PublicUser, ReportItem } from '@dex/core';
 import type { FileStore } from './files.ts';
 
 export class MsgError extends Error {}
@@ -23,9 +23,9 @@ const toReport = (r: ReportRow): ReportItem => ({
 function parseSystem(raw: string): Message['system'] {
   try {
     const s = JSON.parse(raw) as { kind?: string; users?: unknown; name?: unknown };
-    if (!['joined', 'left', 'added', 'removed', 'renamed', 'away', 'promoted', 'demoted', 'owner', 'archived', 'restored', 'opened', 'closed', 'described', 'deleted', 'undeleted'].includes(String(s.kind))) return null;
+    if (!['joined', 'left', 'added', 'removed', 'renamed', 'away', 'promoted', 'demoted', 'owner', 'archived', 'restored', 'opened', 'closed', 'described', 'deleted', 'undeleted', 'declined'].includes(String(s.kind))) return null;
     const why = (s as { why?: unknown }).why;
-    return { kind: s.kind as NonNullable<Message['system']>['kind'], users: Array.isArray(s.users) ? s.users.map(String).slice(0, 50) : [], ...(typeof s.name === 'string' ? { name: s.name } : {}), ...(typeof (s as { until?: unknown }).until === 'number' ? { until: (s as { until: number }).until } : {}), ...(why === 'guestEnded' || why === 'guestExpired' ? { why } : {}) };
+    return { kind: s.kind as NonNullable<Message['system']>['kind'], users: Array.isArray(s.users) ? s.users.map(String).slice(0, 50) : [], ...(typeof s.name === 'string' ? { name: s.name } : {}), ...(typeof (s as { until?: unknown }).until === 'number' ? { until: (s as { until: number }).until } : {}), ...(why === 'guestEnded' || why === 'guestExpired' || why === 'joinApproved' ? { why } : {}) };
   } catch { return null; }
 }
 
@@ -119,7 +119,7 @@ CREATE TABLE IF NOT EXISTS form_responses (
 CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(body, message_id UNINDEXED, conv_id UNINDEXED, tokenize = 'unicode61 remove_diacritics 2');
 `;
 
-interface ConvRow { id: string; kind: 'space' | 'direct'; name: string | null; topic: string | null; private: number; everyone: number; created_by: string; created_at: number; archived: number; post_policy: 'everyone' | 'moderators'; add_policy?: 'everyone' | 'moderators'; project?: string | null; deleted_at?: number | null; deleted_by?: string | null; deleted_members?: string | null }
+export interface ConvRow { id: string; kind: 'space' | 'direct'; name: string | null; topic: string | null; private: number; everyone: number; created_by: string; created_at: number; archived: number; post_policy: 'everyone' | 'moderators'; add_policy?: 'everyone' | 'moderators'; project?: string | null; mention_policy?: 'everyone' | 'moderators'; pin_policy?: 'everyone' | 'moderators'; link_policy?: 'everyone' | 'moderators'; findable?: number; deleted_at?: number | null; deleted_by?: string | null; deleted_members?: string | null }
 export interface MsgRow { id: string; conv_id: string; author_id: string; body: string; parent_id: string | null; created_at: number; edited_at: number | null; deleted: number; pinned: number; pin_until?: number | null; client_id: string | null; forwarded: string | null; ref?: string | null; system?: string | null; reply_to?: string | null; removed_by?: string | null; removed_reason?: string | null; plain?: string | null }
 
 const SEALED_FILES_ONLY = 'Encrypted files stay in the end-to-end encrypted Direct conversation they were sent in. Save the file and attach it again to share it somewhere else.';
@@ -140,6 +140,11 @@ function idFrom(time: number): string {
   for (let i = 0; i < 10; i++) { out = A[t % 32] + out; t = Math.floor(t / 32); }
   return out + '0'.repeat(16);
 }
+
+const notifyLevel = (v: unknown): NotifyLevel => (v === 'mentions' || v === 'none' ? v : 'all');
+/** Policy words a hub knows: anything else is refused by name, never skipped. */
+const POLICY_FIELDS = ['postPolicy', 'addPolicy', 'mentionPolicy', 'pinPolicy', 'linkPolicy'] as const;
+const POLICY_COLUMN: Record<(typeof POLICY_FIELDS)[number], string> = { postPolicy: 'post_policy', addPolicy: 'add_policy', mentionPolicy: 'mention_policy', pinPolicy: 'pin_policy', linkPolicy: 'link_policy' };
 
 const MAX_BODY = 8000;
 /** An end-to-end encrypted message is larger than its text (base64 and a key per device). */
@@ -263,6 +268,14 @@ export class Messaging {
     add('conversations', 'deleted_at', 'INTEGER');
     add('conversations', 'deleted_by', 'TEXT');
     add('conversations', 'deleted_members', 'TEXT');
+    // who may @everyone, who pins for everyone, who adds links (any member, or the owner and admins); a closed
+    // Space found by name, people asking to join (docs/GROUPS.md). Spaces from before keep what they had: anyone.
+    add('conversations', 'mention_policy', "TEXT NOT NULL DEFAULT 'everyone'");
+    add('conversations', 'pin_policy', "TEXT NOT NULL DEFAULT 'everyone'");
+    add('conversations', 'link_policy', "TEXT NOT NULL DEFAULT 'moderators'");
+    add('conversations', 'findable', 'INTEGER NOT NULL DEFAULT 0');
+    // each person's own alert level for a conversation: all, mentions (and replies, keywords) or none
+    add('conv_members', 'notify', "TEXT NOT NULL DEFAULT 'all'");
     this.migrateProjects();
     // people from the office who may open a deleted Space read its files too; guests never
     { const prev = files.extraRead; files.extraRead = (userId, fileId) => prev(userId, fileId) || this.deletedFileReadable(userId, fileId); }
@@ -590,7 +603,7 @@ export class Messaging {
 
   /** `lastReply`: the conversation's newest reply when already looked up (the same for every viewer). */
   view(c: ConvRow, viewer: string, lastReply: string | null | undefined = undefined): Conversation {
-    const m = this.db.prepare('SELECT last_read_id, muted, pinned_at, section, muted_until FROM conv_members WHERE conv_id = ? AND user_id = ?').get(c.id, viewer) as { last_read_id: string | null; muted: number; pinned_at: number | null; section: string | null; muted_until: number | null } | undefined;
+    const m = this.db.prepare('SELECT last_read_id, muted, pinned_at, section, muted_until, notify FROM conv_members WHERE conv_id = ? AND user_id = ?').get(c.id, viewer) as { last_read_id: string | null; muted: number; pinned_at: number | null; section: string | null; muted_until: number | null; notify: string | null } | undefined;
     const lastRead = m?.last_read_id ?? '';
     // a side-track reply counts like a message in the conversation itself
     const unread = m ? (this.db.prepare(`SELECT COUNT(*) AS n FROM messages INDEXED BY idx_messages_conv_id WHERE conv_id = ? AND id > ? AND (parent_id IS NULL OR id > ?) AND deleted = 0 AND system IS NULL AND author_id != ?`)
@@ -607,7 +620,24 @@ export class Messaging {
       pinnedAt: m?.pinned_at ?? null, section: m?.section ?? null, mutedUntil: m?.muted_until ?? null,
       archived: !!c.archived, postPolicy: c.post_policy ?? 'everyone', addPolicy: c.add_policy ?? 'everyone', project: c.project ?? null,
       moderators: (this.db.prepare('SELECT user_id FROM conv_members WHERE conv_id = ? AND moderator = 1').all(c.id) as Array<{ user_id: string }>).map((r) => r.user_id),
+      ...this.groupFields(c, viewer, m?.notify),
     };
+  }
+
+  /** Other parts of the hub add to a conversation as each person sees it (the group's links bar). */
+  readonly convExtras: Array<(convId: string, kind: 'space' | 'direct', viewer: string) => Partial<Conversation>> = [];
+
+  /** A group's rules and the viewer's own alert level (docs/GROUPS.md), and what other parts of the hub add. */
+  private groupFields(c: ConvRow, viewer: string, notify: string | null | undefined): Partial<Conversation> {
+    const out: Partial<Conversation> = { notify: notifyLevel(notify) };
+    if (c.kind === 'space') {
+      out.mentionPolicy = c.mention_policy === 'moderators' ? 'moderators' : 'everyone';
+      out.pinPolicy = c.pin_policy === 'moderators' ? 'moderators' : 'everyone';
+      out.linkPolicy = c.link_policy === 'everyone' ? 'everyone' : 'moderators';
+      out.findable = !!c.findable;
+    }
+    for (const extra of this.convExtras) Object.assign(out, extra(c.id, c.kind, viewer));
+    return out;
   }
 
   /**
@@ -628,7 +658,7 @@ export class Messaging {
       if (!list) byConv.set(r.conv_id, list = []);
       list.push(r);
     }
-    const own = new Map((this.db.prepare('SELECT conv_id, muted, pinned_at, section, muted_until FROM conv_members WHERE user_id = ?').all(viewer) as Array<{ conv_id: string; muted: number; pinned_at: number | null; section: string | null; muted_until: number | null }>).map((r) => [r.conv_id, r] as const));
+    const own = new Map((this.db.prepare('SELECT conv_id, muted, pinned_at, section, muted_until, notify FROM conv_members WHERE user_id = ?').all(viewer) as Array<{ conv_id: string; muted: number; pinned_at: number | null; section: string | null; muted_until: number | null; notify: string | null }>).map((r) => [r.conv_id, r] as const));
     const unread = new Map((this.db.prepare(`SELECT m.conv_id, COUNT(*) AS n FROM conv_members cm CROSS JOIN messages m INDEXED BY idx_messages_conv_id ON m.conv_id = cm.conv_id AND m.id > COALESCE(cm.last_read_id, '')
       WHERE cm.user_id = ? AND (m.parent_id IS NULL OR m.id > ?) AND m.deleted = 0 AND m.system IS NULL AND m.author_id != ? GROUP BY m.conv_id`).all(viewer, this.repliesAfter, viewer) as Array<{ conv_id: string; n: number }>).map((r) => [r.conv_id, r.n] as const));
     // the newest side-track reply: reading the conversation reads up to it
@@ -651,6 +681,7 @@ export class Messaging {
         pinnedAt: o?.pinned_at ?? null, section: o?.section ?? null, mutedUntil: o?.muted_until ?? null,
         archived: !!c.archived, postPolicy: c.post_policy ?? 'everyone', addPolicy: c.add_policy ?? 'everyone', project: c.project ?? null,
         moderators: list.filter((r) => r.moderator === 1).map((r) => r.user_id),
+        ...this.groupFields(c, viewer, o?.notify),
       };
     });
   }
@@ -979,8 +1010,9 @@ export class Messaging {
         const given = cleanProject(d.project);
         if (!given.ok) throw new MsgError('A project number looks like P-12513.');
         const project = d.project === undefined ? projectFromText(name, topic).project : given.project;
-        this.db.prepare(`INSERT INTO conversations (id, kind, name, topic, private, created_by, created_at, project) VALUES (?, 'space', ?, ?, ?, ?, ?, ?)`)
-          .run(id, name, topic, d.private === true ? 1 : 0, me.id, Date.now(), project);
+        // a new project group: only its owner and admins @everyone (a plain group, as before: anyone)
+        this.db.prepare(`INSERT INTO conversations (id, kind, name, topic, private, created_by, created_at, project, mention_policy) VALUES (?, 'space', ?, ?, ?, ?, ?, ?, ?)`)
+          .run(id, name, topic, d.private === true ? 1 : 0, me.id, Date.now(), project, project ? 'moderators' : 'everyone');
         for (const u of [me.id, ...others]) this.addMember(id, u);
         if (newGuests.length) this.guestEntry?.done(id, 'space', newGuests, me);
         this.pushConv(id);
@@ -1195,6 +1227,14 @@ export class Messaging {
         return this.view(c, me.id);
       }
 
+      case 'conv.notify': {
+        const c = this.requireMember(String(d.convId), me.id);
+        if (d.level !== 'all' && d.level !== 'mentions' && d.level !== 'none') throw new MsgError('Choose Everything, Mentions and replies only, or Nothing.');
+        this.db.prepare('UPDATE conv_members SET notify = ? WHERE conv_id = ? AND user_id = ?').run(d.level, c.id, me.id);
+        this.pushConv(c.id, [me.id]);
+        return this.view(c, me.id) satisfies Ops['conv.notify']['res'];
+      }
+
       case 'conv.organise': {
         const c = this.requireMember(String(d.convId), me.id);
         if (d.pinned !== undefined) {
@@ -1330,8 +1370,14 @@ export class Messaging {
         let demoted: string[] = [];
         let want: Set<string> | null = null;
         // a value the hub does not know is refused by name, never skipped while the rest is saved
-        for (const field of ['postPolicy', 'addPolicy'] as const) {
+        for (const field of POLICY_FIELDS) {
           if (d[field] !== undefined && d[field] !== 'everyone' && d[field] !== 'moderators') throw new MsgError(`Nothing was changed: ${field} must be "everyone" or "moderators".`);
+        }
+        if (d.findable !== undefined && typeof d.findable !== 'boolean') throw new MsgError('Nothing was changed: findable must be true or false.');
+        // found by name and asked to join: the owner's choice, as open or closed is (the Office space is never closed)
+        if (typeof d.findable === 'boolean' && (d.findable ? 1 : 0) !== (c.findable ?? 0)) {
+          if (c.everyone) throw new MsgError('Nothing was changed: the Office space is open to everyone.');
+          if (!this.owns(c, me)) throw new MsgError('Nothing was changed: only the owner of this Space or an administrator decides whether it can be found and asked to join.');
         }
         if (d.moderators !== undefined && (!Array.isArray(d.moderators) || d.moderators.some((x) => typeof x !== 'string'))) throw new MsgError('Nothing was changed: moderators must be a list of people.');
         if (Array.isArray(d.moderators)) {
@@ -1352,8 +1398,11 @@ export class Messaging {
         }
         this.db.exec('BEGIN');
         try {
-          if (d.postPolicy === 'everyone' || d.postPolicy === 'moderators') this.db.prepare('UPDATE conversations SET post_policy = ? WHERE id = ?').run(d.postPolicy, c.id);
-          if (d.addPolicy === 'everyone' || d.addPolicy === 'moderators') this.db.prepare('UPDATE conversations SET add_policy = ? WHERE id = ?').run(d.addPolicy, c.id);
+          for (const field of POLICY_FIELDS) {
+            const v = d[field];
+            if (v === 'everyone' || v === 'moderators') this.db.prepare(`UPDATE conversations SET ${POLICY_COLUMN[field]} = ? WHERE id = ?`).run(v, c.id);
+          }
+          if (typeof d.findable === 'boolean') this.db.prepare('UPDATE conversations SET findable = ? WHERE id = ?').run(d.findable ? 1 : 0, c.id);
           if (want) {
             this.db.prepare('UPDATE conv_members SET moderator = 0 WHERE conv_id = ?').run(c.id);
             for (const u of want) this.db.prepare('UPDATE conv_members SET moderator = 1 WHERE conv_id = ? AND user_id = ?').run(c.id, u);
@@ -1650,6 +1699,8 @@ export class Messaging {
         if (this.files.forMessage(msg.id).some((f) => f.sealed) && !sealsFiles(raw)) throw new MsgError('This message has encrypted files. Edit it in an app that can encrypt them, or delete it and send it again.');
         const body = this.guardText(raw, msg.conv_id);
         const conv = this.db.prepare('SELECT * FROM conversations WHERE id = ?').get(msg.conv_id) as unknown as ConvRow;
+        // an edit cannot add an @everyone the author may not send (one that was there already may stay)
+        if (!msg.body.includes('<@all>')) this.checkEveryone(conv, me, body);
         const plain = msg.system || msg.ref || this.db.prepare('SELECT 1 FROM polls WHERE message_id = ?').get(msg.id) ? null : this.plainReason(me, conv, body, false);
         this.beforeChange?.(msg, 'edit', me.id);
         this.db.prepare('UPDATE messages SET body = ?, edited_at = ?, plain = ? WHERE id = ?').run(body, Date.now(), plain ? JSON.stringify(plain) : null, msg.id);
@@ -1707,7 +1758,9 @@ export class Messaging {
       case 'msg.pin': {
         const msg = typeof d.messageId === 'string' ? this.message(d.messageId) : undefined;
         if (!msg || msg.deleted) throw new MsgError('Message not found.');
-        this.requireMember(msg.conv_id, me.id);
+        const pc = this.requireMember(msg.conv_id, me.id);
+        // a Space that keeps pins to its owner and admins: pinning and unpinning both
+        if (pc.kind === 'space' && pc.pin_policy === 'moderators' && !this.isModerator(pc, me)) throw new MsgError('Only the owner and admins pin messages in this Space.');
         if (d.pinned === true) {
           const n = (this.db.prepare('SELECT COUNT(*) AS n FROM messages WHERE conv_id = ? AND pinned = 1 AND deleted = 0').get(msg.conv_id) as { n: number }).n;
           if (n >= 50) throw new MsgError('A conversation can have up to 50 pinned messages.');
@@ -1812,6 +1865,12 @@ export class Messaging {
     return undefined;
   }
 
+  /** A Space that keeps @everyone to its owner and admins refuses it from anyone else (integrations post as before). */
+  private checkEveryone(c: ConvRow, me: PublicUser, body: string): void {
+    if (c.kind !== 'space' || c.mention_policy !== 'moderators' || me.role === 'bot' || !body.includes('<@all>') || isSealed(body)) return;
+    if (!this.isModerator(c, me)) throw new MsgError('Only the owner and admins can @everyone in this Space. Mention the people you need by name.');
+  }
+
   /** Post a message as someone (the person, a scheduled send, a bot or a forward). */
   sendAs(me: PublicUser, c: ConvRow, body: string, rawParent: unknown, fileIds: string[], rawClientId: unknown,
     extra: { forwarded?: string; ref?: string; skipFileCheck?: boolean; poll?: { options: string[]; multi: boolean; anonymous: boolean; closesAt: number | null } }): Message {
@@ -1828,6 +1887,7 @@ export class Messaging {
     if (c.archived) throw new MsgError('This Space is archived. Restore it to post again.');
     // announcement Spaces: only moderators start new messages (everyone can still reply in side-tracks)
     if (c.post_policy === 'moderators' && typeof rawParent !== 'string' && me.role !== 'bot' && !this.isModerator(c, me)) throw new MsgError('Only moderators post in this Space. You can reply in a side-track.');
+    this.checkEveryone(c, me, body);
     const clientId = typeof rawClientId === 'string' ? rawClientId.slice(0, 96) : null;
     if (clientId) {
       const dup = this.db.prepare('SELECT * FROM messages WHERE author_id = ? AND client_id = ?').get(me.id, clientId) as MsgRow | undefined;
@@ -1952,6 +2012,46 @@ export class Messaging {
     for (const u of [a, b]) this.addMember(id, u);
     this.pushConv(id);
     return id;
+  }
+
+  // ------------------------------------------------------------ for groups.ts (templates, links, join requests)
+  /** A conversation's row, deleted ones included. */
+  convRow(convId: string): ConvRow | undefined { return this.conv(convId); }
+  /** The Space's owner, one of its admins, or an administrator of the office (no membership asked). */
+  moderatesRow(c: ConvRow, user: PublicUser): boolean { return this.isModerator(c, user); }
+  /** The Space's owner, or an administrator (on its row). */
+  ownsRow(c: ConvRow, user: PublicUser): boolean { return this.owns(c, user); }
+  /** A conversation as one person sees it. */
+  viewOf(convId: string, viewer: string): Conversation | null { const c = this.conv(convId); return c ? this.view(c, viewer) : null; }
+  /** A notice in a conversation, from groups.ts. */
+  postNotice(convId: string, actorId: string, kind: NonNullable<Message['system']>['kind'], users: string[], why?: NonNullable<Message['system']>['why']): void {
+    this.notice(convId, actorId, kind, users, undefined, undefined, why);
+  }
+  /** Set a new group's rules (a template or a copy): only words the hub knows are written. */
+  setRules(convId: string, r: Partial<Record<(typeof POLICY_FIELDS)[number], string>> & { findable?: boolean }): void {
+    for (const field of POLICY_FIELDS) {
+      const v = r[field];
+      if (v === 'everyone' || v === 'moderators') this.db.prepare(`UPDATE conversations SET ${POLICY_COLUMN[field]} = ? WHERE id = ?`).run(v, convId);
+    }
+    if (typeof r.findable === 'boolean') this.db.prepare('UPDATE conversations SET findable = ? WHERE id = ?').run(r.findable ? 1 : 0, convId);
+    this.pushConv(convId);
+  }
+  /** A note pinned for everyone in a new group, posted by whoever made it (a template's or a copied pin). */
+  pinNote(me: PublicUser, convId: string, text: string, clientId: string): void {
+    const c = this.requireMember(convId, me.id);
+    const m = this.sendAs(me, c, cleanBody(text).slice(0, MAX_BODY), undefined, [], clientId, {});
+    this.db.prepare('UPDATE messages SET pinned = 1, pin_until = NULL WHERE id = ?').run(m.id);
+    const row = this.message(m.id);
+    if (row) this.pushMessage('msg.updated', row);
+  }
+  /** Archive or restore from the Control room (an administrator who may not be in it). */
+  setArchived(convId: string, actorId: string, archived: boolean): void {
+    const c = this.conv(convId);
+    if (!c || c.kind !== 'space' || c.everyone || c.deleted_at) throw new MsgError('Group not found.');
+    if (!!c.archived === archived) return;
+    this.db.prepare('UPDATE conversations SET archived = ? WHERE id = ?').run(archived ? 1 : 0, c.id);
+    this.pushConv(c.id);
+    this.notice(c.id, actorId, archived ? 'archived' : 'restored', []);
   }
 
   /** The Space's owner, or an administrator. */

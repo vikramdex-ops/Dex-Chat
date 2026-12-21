@@ -20,6 +20,7 @@ import type { PushPrefs } from '@dex/core';
 import { encryptPush, pushEndpointProblem, validVapidKeys, vapidAuthorization } from '@dex/core/webpush';
 import type { PushPayload, VapidKeys } from '@dex/core/webpush';
 import type { MissedNotices } from './missed.ts';
+import { missedAlerts } from '@dex/core/groups';
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS push_subs (
@@ -190,7 +191,8 @@ export class WebPush {
     this.o.db.prepare('UPDATE push_subs SET cursor = ? WHERE device_id = ?').run(page.cursor, deviceId);
     const prefs = cleanPrefs(JSON.parse(r.prefs));
     if (!page.items.length || prefs.notifyFor === 'none' || this.o.dnd(r.user_id) || quietNow(prefs)) return;
-    const wanted = page.items.filter((i) => !(i.muted && !i.mentioned) && (prefs.notifyFor !== 'mentions' || i.personal));
+    // the person's own level per conversation (Everything / Mentions and replies only / Nothing), then the device's
+    const wanted = page.items.filter((i) => missedAlerts(i) && !(i.muted && !i.mentioned) && (prefs.notifyFor !== 'mentions' || i.personal || !!i.keyword));
     if (!wanted.length) return;
     const badge = r.badge + wanted.length;
     this.o.db.prepare('UPDATE push_subs SET badge = ? WHERE device_id = ?').run(badge, deviceId);

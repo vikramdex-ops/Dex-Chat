@@ -14,6 +14,7 @@ import { syncSystemBars } from './systembars.ts';
 import { networkKind, preferGateway, rememberRoute } from './route.ts';
 import type { RouteMemory } from './route.ts';
 import type { MissedNotice } from '@dex/core/protocol';
+import { missedAlerts } from '@dex/core/groups';
 import { E2EClient } from '@dex/core/e2e-client';
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { sha256 } from '@noble/hashes/sha2.js';
@@ -521,7 +522,8 @@ class MobileApp {
     const meId = this.session.state.kind === 'ready' ? this.session.state.session.me.id : '';
     if (users.find((u) => u.id === meId)?.availability === 'dnd') return;
     const names = new Map(users.map((u) => [u.id, u.displayName]));
-    const wanted = items.filter((i) => !(i.muted && !i.mentioned) && (s.notifyFor !== 'mentions' || i.personal));
+    // the person's own level per conversation (Everything / Mentions and replies only / Nothing), then this phone's
+    const wanted = items.filter((i) => missedAlerts(i) && !(i.muted && !i.mentioned) && (s.notifyFor !== 'mentions' || i.personal || !!i.keyword));
     // one notification per conversation, with how many arrived
     const byConv = new Map<string, MissedNotice[]>();
     for (const i of wanted) byConv.set(i.convId, [...(byConv.get(i.convId) ?? []), i]);

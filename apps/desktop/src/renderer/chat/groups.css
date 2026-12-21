@@ -1,0 +1,66 @@
+/* Group controls (docs/GROUPS.md): my keywords, the links bar, templates on the New Space step, join requests,
+   Control room ▸ Groups. Drafting Table: ruled rows, mono labels, accent only where something can be done. */
+
+/* ---- Preferences ▸ Notifications ▸ My keywords */
+.keyword-setting { align-items: flex-start; flex-wrap: wrap; }
+.keyword-chips { margin-top: 8px; }
+.keyword-chips .chip { padding-right: 3px; }
+.chip-x { display: inline-grid; place-items: center; width: 16px; height: 16px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--text-3); cursor: pointer; }
+.chip-x:hover, .chip-x:focus-visible { background: var(--subtle-2); color: var(--text); }
+.keyword-add { display: flex; gap: 6px; align-items: center; flex: none; }
+.keyword-add .input { width: 150px; }
+
+/* ---- Group details ▸ Admin settings: @everyone, pins, links on one line each */
+.rule-grid { display: grid; gap: 6px; }
+.rule-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.rule-label { font-size: 12.5px; color: var(--text-2); }
+
+/* ---- the links bar under a group's header */
+.group-links { display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 4px 10px 4px 18px; border-bottom: 1px solid var(--stroke); background: var(--card); }
+.group-links-label { flex: none; font-size: 9.5px; letter-spacing: .12em; text-transform: uppercase; color: var(--text-3); }
+.group-links-row { flex: 1; min-width: 0; display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+.group-links-row::-webkit-scrollbar { display: none; }
+.group-link { flex: none; display: inline-flex; align-items: center; gap: 6px; max-width: 220px; height: 24px; padding: 0 9px; border: 1px solid var(--stroke-strong); border-radius: 3px; background: transparent; color: var(--text); font-size: 12.5px; cursor: pointer; }
+.group-link span:not(.group-link-guests) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.group-link svg { flex: none; color: var(--text-3); }
+.group-link:hover, .group-link:focus-visible { border-color: var(--accent); color: var(--accent-ink); }
+.group-link:hover svg, .group-link:focus-visible svg { color: var(--accent); }
+.group-link-guests { flex: none; font: 600 8.5px/1 var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--amber-ink); }
+.group-links-edit { flex: none; }
+@media (max-width: 720px) { .group-links { padding-left: 12px; } .group-links-label { display: none; } }
+
+.group-links-list { display: grid; gap: 6px; }
+.group-link-item { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--stroke); border-radius: var(--radius-s); }
+.group-link-item > svg { flex: none; color: var(--text-3); }
+.group-link-main { flex: 1; min-width: 0; display: grid; gap: 2px; padding: 0; border: 0; background: none; color: var(--text); text-align: left; cursor: pointer; }
+.group-link-main span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+.group-link-main:hover b { color: var(--accent-ink); }
+.group-link-form { display: grid; gap: 6px; padding: 10px; border: 1px dashed var(--stroke-strong); border-radius: var(--radius-s); }
+
+/* ---- New Space: start from a template; a project number someone already uses */
+.template-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
+.template-card { display: grid; gap: 4px; align-content: start; padding: 10px 12px; border: 1px solid var(--stroke-strong); border-radius: 3px; background: var(--card); color: var(--text); text-align: left; cursor: pointer; }
+.template-card b { font-size: 13px; }
+.template-card .faint { font-size: 11.5px; line-height: 1.35; }
+.template-card .template-rules { font: 500 9px/1.4 var(--font-mono); letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); }
+.template-card:hover { border-color: var(--accent); }
+.template-card[aria-pressed='true'] { border-color: var(--accent); background: var(--accent-soft); }
+.template-card.own { border-style: dashed; }
+.template-card-wrap { position: relative; display: grid; }
+.template-card-wrap .template-x { position: absolute; top: 4px; right: 4px; }
+.project-hint { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--accent); background: var(--accent-soft); border-radius: 3px; font-size: 12.5px; }
+.project-hint .row-actions { justify-content: flex-start; flex-wrap: wrap; }
+
+/* ---- Find Spaces ▸ Closed groups; Desk ▸ Groups */
+.browse-head { margin: 10px 0 4px; }
+.group-ask-note { width: 100%; }
+
+/* ---- Control room ▸ Groups */
+.groups-admin-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.groups-admin-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.groups-admin-table th { position: sticky; top: 0; background: var(--layer-solid); text-align: left; font: 600 9.5px/1.2 var(--font-mono); letter-spacing: .1em; text-transform: uppercase; color: var(--text-3); padding: 8px 8px; border-bottom: 1px solid var(--stroke-strong); }
+.groups-admin-table td { padding: 8px; border-bottom: 1px solid var(--stroke); vertical-align: middle; }
+.groups-admin-table td.num { font-family: var(--font-mono); font-size: 11.5px; text-align: right; }
+.groups-admin-table tr.archived td { color: var(--text-3); }
+.groups-admin-table .acts { display: flex; gap: 4px; justify-content: flex-end; }
+.groups-admin-wrap { overflow-x: auto; }

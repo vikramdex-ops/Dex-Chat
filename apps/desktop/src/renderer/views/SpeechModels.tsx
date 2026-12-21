@@ -40,11 +40,11 @@ export function ModelChooser({ onClose }: { onClose: () => void }) {
     const dl = s?.downloading?.id === m.id ? s.downloading : null;
     if (dl) {
       const pct = Math.round((dl.received / Math.max(1, dl.total)) * 100);
-      return <span className="smc-fill" style={{ ['--p' as string]: `${pct}%` }} role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label={`Downloading ${m.name}`}><span>{`Downloading · ${pct}%`}</span></span>;
+      return <span className="smc-fill" style={{ ['--p' as string]: `${pct}%` }} role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label={`Downloading ${m.name}`}><span>Downloading</span><span className="smc-size">{`${pct}%`}</span></span>;
     }
     if (m.id === s?.model) return <span className={`smc-inuse${s?.loading ? ' loading' : ''}`}><i />{s?.loading ? 'Loading' : 'In use'}</span>;
-    if (installed.has(m.id)) return <button className="btn sm" onClick={() => use(m)}>Use</button>;
-    return <button className="btn sm" disabled={!!s?.downloading} onClick={() => use(m)}><Icon name="download" size={13} />{`Download ${sizeLabel(m.sizeMb)}`}</button>;
+    if (installed.has(m.id)) return <button className="btn sm smc-btn" onClick={() => use(m)}>Use</button>;
+    return <button className="btn sm smc-btn" disabled={!!s?.downloading} onClick={() => use(m)} aria-label={`Download ${m.name}, ${sizeLabel(m.sizeMb)}`}><span className="smc-dl"><Icon name="download" size={13} />Download</span><span className="smc-size">{sizeLabel(m.sizeMb)}</span></button>;
   };
   return createPortal(
     <div className="smc-scrim" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
@@ -62,7 +62,7 @@ export function ModelChooser({ onClose }: { onClose: () => void }) {
           <div className="smc-body" key="main">
             <div className="smc-grid" role="table" aria-label="The speech models side by side" style={{ ['--n' as string]: featured.length }}>
               <div role="row" className="smc-r smc-heads">
-                <span role="columnheader" />
+                <span role="columnheader" className="smc-label" />
                 {featured.map((m) => (
                   <span role="columnheader" key={m.id} className={`smc-col${m.id === s?.model ? ' in-use' : ''}`}>
                     <span className="smc-tag">{m.recommended ? 'Recommended' : m.engine === 'flex' ? 'Indian languages' : m.multilingual ? 'Many languages' : ''}</span>
@@ -81,7 +81,7 @@ export function ModelChooser({ onClose }: { onClose: () => void }) {
                 );
               })}
               <div role="row" className="smc-r smc-acts">
-                <span role="rowheader" />
+                <span role="rowheader" className="smc-label" />
                 {featured.map((m) => (
                   <span role="cell" key={m.id} className={`smc-col${m.id === s?.model ? ' in-use' : ''}`}>
                     {action(m)}

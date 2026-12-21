@@ -23,8 +23,9 @@ import { auditLine } from './audit.ts';
 import { NibAdmin } from '../nib/NibAdmin.tsx';
 import { NoticeDesksAdmin } from '../notices/DesksAdmin.tsx';
 import { SetupCheck } from './SetupCheck.tsx';
+import { GroupsAdmin } from './GroupsAdmin.tsx';
 
-type Tab = 'approvals' | 'devices' | 'roles' | 'organisation' | 'guests' | 'compliance' | 'reports' | 'policies' | 'remote' | 'usage' | 'integrations' | 'automations' | 'bots' | 'nib' | 'notices' | 'continuity' | 'audit';
+type Tab = 'approvals' | 'devices' | 'roles' | 'organisation' | 'groups' | 'guests' | 'compliance' | 'reports' | 'policies' | 'remote' | 'usage' | 'integrations' | 'automations' | 'bots' | 'nib' | 'notices' | 'continuity' | 'audit';
 
 const STATUS_CHIP: Record<DeviceRecord['status'], { cls: string; label: string }> = {
   pending: { cls: 'warn', label: 'Waiting' },
@@ -219,6 +220,7 @@ export function Admin({ state, session }: { state: AppState; session: Session })
           { value: 'devices', label: 'Devices', icon: 'laptop' },
           { value: 'roles', label: 'People & roles', icon: 'people' },
           { value: 'organisation', label: 'Organisation', icon: 'list' },
+          { value: 'groups', label: 'Groups', icon: 'grid' },
           { value: 'guests', label: 'Guests', icon: 'user' },
           { value: 'compliance', label: 'Compliance', icon: 'archive' },
           { value: 'reports', label: 'Reports', icon: 'warning', badge: openReports },
@@ -336,6 +338,7 @@ export function Admin({ state, session }: { state: AppState; session: Session })
       )}
 
       {tab === 'organisation' && <OrgAdmin users={session.users} />}
+      {tab === 'groups' && <GroupsAdmin users={session.users} live={live} />}
       {tab === 'guests' && <GuestsAdmin users={session.users} />}
       {tab === 'compliance' && <ComplianceAdmin users={session.users} />}
       {tab === 'policies' && <PoliciesAdmin />}

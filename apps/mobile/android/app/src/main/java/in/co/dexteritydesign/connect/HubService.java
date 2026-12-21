@@ -219,8 +219,13 @@ public class HubService extends Service {
             if (it == null) continue;
             boolean personal = it.optBoolean("personal", false);
             boolean mentioned = it.optBoolean("mentioned", false);
+            boolean keyword = it.optBoolean("keyword", false);
+            // the person's own level for the conversation (missing from older hubs: everything), as packages/core/src/groups.ts
+            String level = it.optString("notify", "all");
+            if ("none".equals(level)) continue;
+            if ("mentions".equals(level) && !mentioned && !it.optBoolean("reply", false) && !keyword) continue;
             if (it.optBoolean("muted", false) && !mentioned) continue;
-            if ("mentions".equals(notifyFor) && !personal) continue;
+            if ("mentions".equals(notifyFor) && !personal && !keyword) continue;
             String text = it.optBoolean("sealed", false) ? "New encrypted message" : it.optString("text", "");
             if (!previews) text = "New message";
             if (text.isEmpty()) text = "New message";

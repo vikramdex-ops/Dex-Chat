@@ -95,6 +95,7 @@ button.sb-group-title.link { text-decoration: none; }
 body.resizing { user-select: none; cursor: col-resize; }
 .conv-menu { width: 260px; }
 .menu button .menu-note { margin-left: auto; font-size: 10.5px; color: var(--text-3); }
+.menu button .menu-tick { margin-left: auto; color: var(--accent); }
 
 /* folded: a 56 px strip of tiles */
 .switchboard.folded .sb-head { flex-direction: column; min-height: 0; padding: 10px 0 6px; gap: 6px; }
