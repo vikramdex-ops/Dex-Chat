@@ -42,7 +42,7 @@ export const SPEECH_MODELS: SpeechModel[] = [
   { id: 'moonshine-base', name: 'Moonshine Base', repo: 'onnx-community/moonshine-base-ONNX', dtype: 'q8', sizeMb: 67, languages: 'English', rtf: 0.11,
     blurb: 'Writes while you talk, so the text is ready when you stop', featured: true, bundled: true },
   { id: 'cohere-nano', name: 'Cohere Transcribe 2 Nano', repo: 'dexterity/cohere-transcribe-2-nano-int8', dtype: 'int8', sizeMb: 645, languages: 'English and 13 other languages', rtf: 0.2,
-    blurb: 'The fewest wrong words in Indian English, and quiet in background noise. Hindi comes out in English letters', featured: true, recommended: true, multilingual: true, engine: 'nano', fromHub: true,
+    blurb: 'The fewest wrong words in Indian English, and quiet in background noise. Hindi comes out roughly, in English letters', featured: true, recommended: true, multilingual: true, engine: 'nano', fromHub: true,
     credit: 'Cohere Transcribe 2 Nano by Cohere and Cohere Labs (Apache 2.0)' },
   { id: 'cohere-transcribe', name: 'Cohere Transcribe', repo: 'onnx-community/cohere-transcribe-03-2026-ONNX', dtype: 'q4', sizeMb: 2130, languages: '14 languages', rtf: 0.43,
     blurb: 'The fewest wrong words, in 14 languages. A big download', featured: true, multilingual: true, budget: true },
