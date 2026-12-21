@@ -112,6 +112,14 @@ function Check-Hub([string] $before) {
   $after = (@(Get-Process -Name 'DexterityConnectHub*' -ErrorAction SilentlyContinue | Sort-Object Id) | ForEach-Object { "$($_.ProcessName) $($_.Id)" }) -join ', '
   Check ($before -ne 'not running' -and $after -eq $before) "the update left the office hub running (before: $before; after: $after)"
 }
+# The setups ask Windows PowerShell these two things before they close programs by folder (electron-builder's
+# IS_POWERSHELL_AVAILABLE). Both say yes on an office PC; here too, or this test proves nothing about it.
+Step 'The setups close programs the way they do on an office PC'
+$ps = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+& $ps -NoProfile -NonInteractive -C 'if (Get-Command Get-CimInstance -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }'
+$first = $LASTEXITCODE
+& $ps -NoProfile -NonInteractive -C 'if ((Get-ExecutionPolicy -Scope Process) -eq ''Restricted'') { exit 1 } else { exit 0 }'
+Check ($first -eq 0 -and $LASTEXITCODE -eq 0) "by folder (checks: $first, $LASTEXITCODE)"
 if ($Hub) {
   Step 'Install the office hub beside the app'
   $code = Invoke-Setup $Hub '/S /NOPOWER' 'install-hub' 600

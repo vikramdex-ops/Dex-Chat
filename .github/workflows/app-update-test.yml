@@ -60,7 +60,9 @@ jobs:
           else { Invoke-WebRequest "$base/v$env:TO/DexterityConnect-Setup-$env:TO.exe" -OutFile setups/new.exe }
           Get-ChildItem setups | Format-Table Name, Length
       - name: Update with the app running, then with it closed
-        shell: pwsh
+        # Windows PowerShell, not pwsh: the setups inherit pwsh's module path, their own PowerShell
+        # check then fails, and they close the app another way than on an office PC
+        shell: powershell
         run: ./apps/desktop/build/update-test.ps1 -Old setups/old.exe -New setups/new.exe -Hub setups/hub.exe
       - name: Keep the logs
         if: always()
