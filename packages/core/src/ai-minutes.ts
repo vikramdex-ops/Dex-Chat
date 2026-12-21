@@ -5,7 +5,7 @@
 // approved must have been agreed to in the lines around it. What fails is dropped and counted;
 // a decision or action point is never dropped for a wrong line number alone: it is linked to the
 // one line that says it, or kept marked "please check".
-import { dueFrom, findPerson } from './nib.ts';
+import { dueFrom, findPerson, indianDays } from './nib.ts';
 import type { NibPerson } from './nib.ts';
 import { subjectWords } from './decisions.ts';
 import type { Minutes, MinutesAction, MinutesPoint, MinutesTopic } from './minutes.ts';
@@ -98,7 +98,7 @@ export function chunkLines(lines: AiLine[], maxTokens = 4_500): AiLine[][] {
 const words = (alts: string) => new RegExp(`(?<![\\p{L}\\p{M}])(?:${alts})(?![\\p{L}\\p{M}])`, 'iu');
 const either = (a: RegExp, b: RegExp) => ({ test: (t: string) => a.test(t) || b.test(t) });
 const APPROVE = either(/\b(?:agree[ds]?|approv\w*|decid\w*|go (?:ahead )?with|go ahead|fine|okay|ok|yes|yeah|sounds good|makes sense|let's|let us|we will|we'll|done|confirm\w*|settled|final\w*|accept\w*|sure|right|correct)\b/i,
-  words('ठीक है|ठीक|हाँ|हां|सही है|मंज़ूर|मंजूर|पक्का|तय है|तय हुआ|theek hai|thik hai|theek|haan|sahi hai|manzoor|manjoor|pakka|tay hai|சரி|ஆமா|ஆமாம்|சம்மதம்|ஓகே|பண்ணலாம்|போடலாம்|பண்ணுங்க|sari|seri|aama|aamam|sammatham|pannalam'));
+  words('ठीक है|ठीक|हाँ|हां|सही है|मंज़ूर|मंजूर|पक्का|तय है|तय हुआ|तय किया|फ़ैसला|फैसला|theek hai|thik hai|theek|haan|sahi hai|manzoor|manjoor|pakka|tay hai|சரி|ஆமா|ஆமாம்|சம்மதம்|ஓகே|பண்ணலாம்|போடலாம்|பண்ணுங்க|முடிவு[\\p{L}\\p{M}]*|sari|seri|aama|aamam|sammatham|pannalam'));
 const OWN_RULING = /\b(?:not|no|never|stays?|keeps?|kept|remains?|instead|rather than|without|in[- ]house)\b/i;
 const PROPOSES = either(/\b(?:propos\w*|suggest\w*|recommend\w*|how about|what if|why don't we|should we|shall we|could we)\b/i,
   words('क्यों न|सुझाव|प्रस्ताव|kyun na|kyon na|sujhav|பரிந்துரை|பண்ணலாமா|போடலாமா'));
@@ -110,6 +110,14 @@ const STRONG_NO = either(/^(?:no|nope)\b|\b(?:don't agree|do not agree|disagree|
   new RegExp(`^[\\s\\p{P}]*(?:नहीं|नही|nahi|nahin|இல்லை|இல்ல|illa|illai)(?![\\p{L}\\p{M}])|${words('नहीं करेंगे|नहीं करना|मत करो|मना है|nahi karenge|nahin karenge|mat karo|வேண்டாம்|வேணாம்|முடியாது|கூடாது|vendam|venam|venaam|mudiyathu|mudiyadhu|koodathu').source}`, 'iu'));
 const REJECT = either(/\b(?:no|not|don't|do not|won't|reject\w*|rather|instead|keep|disagree|against|let's not|not now|later|next week|hold)\b/i,
   words('नहीं|नही|मत|मना|रहने दो|बाद में|nahi|nahin|mat|mana|rehne do|baad mein|இல்லை|இல்ல|வேண்டாம்|வேணாம்|முடியாது|கூடாது|அப்புறம்|illa|illai|vendam|venam|venaam|mudiyathu|mudiyadhu|koodathu|appuram'));
+
+// the speaker takes the work on ("I will send…", "मैं … भेजूँगा", "நான் … அனுப்புகிறேன்"): the owner, when the model names none
+const MINE = either(/\bI(?:['’]ll| will| shall|['’]m going to| am going to)\b/, new RegExp(`${words('मैं|main|நான்|naan').source}.*(?:[ूऊ][ँं]ग[ाी]|oonga|unga|ூங்|றேன்|ேன்)(?![\\p{L}\\p{M}])`, 'u'));
+/**
+ * The model sometimes writes the line it cites into the words as well: "… is closed (line 8)."
+ * Taken out only beside the line the item cites (`n`): "(line 205)" may be a pipe's number.
+ */
+const uncite = (t: string, n: number): string => t.replace(/\s*[([](?:see )?lines? ([\d\s,&–-]+(?:and \d+)?)[)\]]/gi, (m, nums: string) => ((nums.match(/\d+/g) ?? []).some((x) => Math.abs(Number(x) - n) <= 5) ? '' : m)).trim();
 
 export interface CheckContext { lines: AiLine[]; people: NibPerson[]; today: string }
 
@@ -126,7 +134,7 @@ export function checkAiDraft(drafts: AiDraft[], ctx: CheckContext, meta: { model
   const enough = (text: string, said: string): boolean => {
     const want = subjectWords(text);
     if (!want.length) return false;
-    const have = new Set(subjectWords(said));
+    const have = new Set([...subjectWords(said), ...indianDays(said).flatMap(subjectWords)]);
     return want.filter((w) => have.has(w)).length >= Math.min(3, Math.max(1, Math.ceil(want.length * 0.4)));
   };
   /** Its words appear in the lines around the one it cites. */
@@ -138,6 +146,12 @@ export function checkAiDraft(drafts: AiDraft[], ctx: CheckContext, meta: { model
    * of `names`, takes its place ("line corrected"); with none, or more than one, it stays as cited
    * and is shown "please check" instead of being dropped.
    */
+  /** Who does it: the person named; the speaker, when nobody is and the line says "I will". */
+  const owner = (a: { owner: string | null; line: number }): string | null => {
+    const l = byN.get(a.line);
+    const named = person(a.owner, a.line);
+    return named ?? (l && MINE.test(l.text) && (!a.owner?.trim() || words('i|me|speaker|null|none|मैं|நான்').test(a.owner)) ? who(l.speaker) : null);
+  };
   const marks = new WeakMap<object, 'line' | 'unsure'>();
   const relink = <T extends { line: number }>(x: T, text: string, names: Array<string | null>): T => {
     if (supported(text, x.line)) return x;
@@ -153,8 +167,8 @@ export function checkAiDraft(drafts: AiDraft[], ctx: CheckContext, meta: { model
     if (!name || /^(?:null|none|nobody|n\/a|unknown|team|everyone|all)$/i.test(name.trim())) return null;
     const p = findPerson(name, ctx.people);
     if (p) return p.name;
-    const first = name.trim().split(/\s+/)[0].replace(/[^\p{L}]/gu, ''); // a name with no letters in it matches anything: nobody
-    if (first && new RegExp(`\\b${first}\\b`, 'iu').test(nearText(n, 3))) return name.trim();
+    const first = name.trim().split(/\s+/)[0].replace(/[^\p{L}\p{M}]/gu, ''); // a name with no letters in it matches anything: nobody
+    if (first && words(first).test(nearText(n, 3))) return name.trim();
     return null;
   };
   const accept = <T>(ok: boolean, v: T): T | null => { checked++; if (!ok) { dropped++; return null; } return v; };
@@ -173,8 +187,11 @@ export function checkAiDraft(drafts: AiDraft[], ctx: CheckContext, meta: { model
   const vetoed = new Set<AiDraft['decisions'][number]>();
   drafts = drafts.map((d) => ({
     ...d,
-    decisions: (d.decisions ?? []).map((x) => relink(x, x.decision, [x.proposed_by, x.approved_by])),
-    actions: (d.actions ?? []).map((a) => relink(a, a.task, [a.owner])),
+    summary: (d.summary ?? []).map((s) => ({ ...s, text: uncite(s.text, s.line) })),
+    topics: (d.topics ?? []).map((t) => ({ ...t, points: (t.points ?? []).map((s) => ({ ...s, text: uncite(s.text, s.line) })) })),
+    decisions: (d.decisions ?? []).map((x) => ({ ...x, decision: uncite(x.decision, x.line) })).map((x) => relink(x, x.decision, [x.proposed_by, x.approved_by])),
+    actions: (d.actions ?? []).map((a) => ({ ...a, task: uncite(a.task, a.line) })).map((a) => relink(a, a.task, [a.owner])),
+    open_questions: (d.open_questions ?? []).map((q) => ({ ...q, question: uncite(q.question, q.line) })),
   }));
   let unsure = 0;
   const all = drafts.flatMap((d) => d.decisions);
@@ -242,7 +259,7 @@ export function checkAiDraft(drafts: AiDraft[], ctx: CheckContext, meta: { model
         checked++;
         if (actions.some((y) => same(y.task, a.task))) continue;
         unsure++; // its owner only if in the meeting; its date was not found said, so none
-        actions.push({ task: a.task.trim().replace(/\.$/, ''), owner: person(a.owner, a.line), due: null, at: l?.at ?? 0, by: l?.speaker ?? '', logged: null, done: false, check: 'unsure' });
+        actions.push({ task: a.task.trim().replace(/\.$/, ''), owner: owner(a), due: null, at: l?.at ?? 0, by: l?.speaker ?? '', logged: null, done: false, check: 'unsure' });
         continue;
       }
       if (!accept(!!l && supported(a.task, a.line), true)) continue;
@@ -251,12 +268,13 @@ export function checkAiDraft(drafts: AiDraft[], ctx: CheckContext, meta: { model
       if (a.due) {
         const said = nearText(a.line, 2).toLowerCase();
         const dueWords = a.due.toLowerCase().split(/[\s,]+/).filter((w) => w.length > 2 && !/^(?:by|the|end|of|on|before)$/.test(w));
-        const meant = dueFrom(`by ${a.due}`, ctx.today)?.due ?? dueFrom(a.due, ctx.today)?.due ?? null;
+        // a bare Hindi or Tamil day ("गुरुवार") counts as "by" it
+        const meant = [`by ${a.due}`, a.due, `${a.due} तक`, `${a.due}கிழமை`].map((t) => dueFrom(t, ctx.today)?.due).find(Boolean) ?? null;
         // said in its words ("by Friday"), or the same day said another way ("बुधवार तक" for "Wednesday")
         if (dueWords.some((w) => said.includes(w)) || (meant && near(a.line, 2).some((l) => dueFrom(l.text, ctx.today)?.due === meant))) due = meant ?? a.due;
       }
       if (actions.some((y) => same(y.task, a.task))) continue;
-      actions.push({ task: a.task.trim().replace(/\.$/, ''), owner: person(a.owner, a.line), due, at: l!.at, by: l!.speaker, logged: null, done: false, ...(marks.get(a) === 'line' ? { check: 'line' as const } : {}) });
+      actions.push({ task: a.task.trim().replace(/\.$/, ''), owner: owner(a), due, at: l!.at, by: l!.speaker, logged: null, done: false, ...(marks.get(a) === 'line' ? { check: 'line' as const } : {}) });
     }
     for (const q of d.open_questions ?? []) { const p = pt({ text: q.question, line: q.line }); if (p && !questions.some((x) => same(x.text, p.text))) questions.push(p); }
   }

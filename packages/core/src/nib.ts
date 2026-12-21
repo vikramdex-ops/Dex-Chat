@@ -412,6 +412,12 @@ const TA_DAYS = ['ஞாயிற', 'திங்க', 'செவ்வா', '�
 const NL = '(?<![\\p{L}\\p{M}])', NR = '(?![\\p{L}\\p{M}])';
 const HI_BY = '(?:तक|को|से पहले|tak|ko|se pehle)';
 
+/** The weekdays a Hindi or Tamil sentence names, in English ("शनिवार को" → saturday): what English minutes of it say. */
+export function indianDays(text: string): string[] {
+  const t = text.toLowerCase();
+  return DAYS.filter((_, i) => new RegExp(`${NL}(?:(?:${HI_DAYS[i]})${NR}|${TA_DAYS[i]}[\\p{L}\\p{M}]*?(?:குள்|கிழமை))`, 'u').test(t));
+}
+
 /** Due dates in words: "by Friday", "kal tak", "EOD", "on 20 Nov", "20/11", "tomorrow", "बुधवार तक", "நாளைக்குள்", "… today". */
 export function dueFrom(s: string, today: string): { due: string; from: number; to: number } | null {
   const lower = s.toLowerCase();

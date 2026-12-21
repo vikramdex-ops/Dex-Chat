@@ -139,6 +139,44 @@ test('a Tamil meeting: agreed, turned down and dates in Tamil are kept', () => {
   assert.deepEqual(m.actions.map((a) => [a.owner, a.due]), [['Divya Sundaram', '2026-12-16'], ['Murugan Pillai', '2026-12-12']]);
 });
 
+// what the packaged app and the real model gave on 21 Dec 2026 (one person chairing, Hindi and Tamil among the English)
+test('Hindi and Tamil lines in an English meeting: weekdays, "I will" and names are read; cited lines leave the words', () => {
+  const l = mixed([
+    ['Vikram Shah', 'Ravi Pump Skid का drawing गुरुवार तक client को भेज देना'],
+    ['Vikram Shah', 'पाइप रैक पर painting का काम अभी बाक़ी है'],
+    ['Vikram Shah', 'हमने तय किया है कि Freshing का काम शनिवार को होगा'],
+    ['Vikram Shah', 'இப்போது support drawing பற்றி பேசலாம்'],
+    ['Vikram Shah', 'நான் நாளை support drawing-ஐ சரிபார்த்து அனுப்புகிறேன்.'],
+    ['Vikram Shah', 'வால்வ் list-ஐ வெள்ளிக்கிழமை வெளியிட முடிவுசெய்துள்ளோம்'],
+    ['Vikram Shah', 'I will send the revised stress report to the client by Friday.'],
+    ['Vikram Shah', 'रवि line list भेज देगा'],
+    ['Vikram Shah', 'Someone should call the pump vendor.'],
+  ]);
+  const m = checkAiDraft([{ overview: 'Lot 3 review', summary: [{ text: 'The valve list goes out on Friday (line 6), not that of (line 205).', line: 6 }], topics: [], open_questions: [],
+    decisions: [
+      { decision: 'Freshing work will be on Saturday', status: 'approved', proposed_by: null, approved_by: null, line: 3 },
+      { decision: 'Release the valve list on Friday', status: 'approved', proposed_by: null, approved_by: null, line: 6 },
+    ],
+    actions: [
+      { task: 'Send the Pump Skid drawing to the client', owner: 'Ravi', due: 'गुरुवार', line: 1 },
+      { task: 'Check and send the support drawing', owner: null, due: 'tomorrow', line: 5 },
+      { task: 'Send the revised stress report to the client (line 7)', owner: null, due: 'Friday', line: 7 },
+      { task: 'Send the line list', owner: 'रवि', due: null, line: 8 },
+      { task: 'Call the pump vendor', owner: null, due: null, line: 9 },
+    ] }], { lines: l, people: [{ id: 'v', name: 'Vikram Shah' }], today: '2026-12-21' }, meta);
+  assert.deepEqual(m.decisions.map((d) => [d.text, d.status, d.check]), [['Freshing work will be on Saturday', 'approved', undefined], ['Release the valve list on Friday', 'approved', undefined]]);
+  assert.deepEqual(m.actions.map((a) => [a.task, a.owner, a.due]), [
+    ['Send the Pump Skid drawing to the client', 'Ravi', '2026-12-24'],
+    ['Check and send the support drawing', 'Vikram Shah', '2026-12-22'],
+    ['Send the revised stress report to the client', 'Vikram Shah', '2026-12-25'],
+    ['Send the line list', 'रवि', null],
+    ['Call the pump vendor', null, null],
+  ]);
+  assert.equal(m.summary[0].text, 'The valve list goes out on Friday, not that of (line 205).');
+  assert.equal(m.ai?.dropped, 0);
+  assert.equal(m.ai?.unsure, undefined);
+});
+
 test('a "no" in Hindi or Tamil is not taken as agreement, and a date not said is not kept', () => {
   const l = mixed([
     ['Amit Sharma', 'मेरा proposal है कि pneumatic test कर लें.'],
