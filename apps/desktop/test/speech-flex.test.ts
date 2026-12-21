@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { flexDetect, flexFeatures, flexLoop, flexPieces, flexPrompt, flexText, nanoPrompt } from '../src/main/speech-flex.ts';
+import { flexDetect, flexFeatures, flexLoop, flexPieces, flexPrompt, flexRival, flexSurer, flexText, nanoPrompt } from '../src/main/speech-flex.ts';
 import { SPEECH_MODELS, DEFAULT_SPEECH_MODEL, HUB_SPEECH_MODEL, hubModelPath, speechModel } from '../src/shared/speech-models.ts';
 
 const tone = (seconds: number, hz = 440, amp = 0.3) => Float32Array.from({ length: Math.round(seconds * 16000) }, (_, i) => amp * Math.sin((2 * Math.PI * hz * i) / 16000));
@@ -80,6 +80,20 @@ test('Detect takes the likeliest of English, Hindi and Tamil, never a language o
   logits[185] = 8;
   assert.equal(flexDetect(vocab, logits), 'ta');
   assert.equal(flexDetect(vocab, logits, ['en']), 'en');
+});
+
+test('a close call between English and Hindi is written both ways, and the surer one is kept', () => {
+  const vocab = Array.from({ length: 200 }, (_, i) => `t${i}`);
+  vocab[66] = '<|en|>'; vocab[89] = '<|hi|>'; vocab[185] = '<|ta|>';
+  const scores = (en: number, hi: number, ta: number) => { const l = new Float32Array(200); l[66] = en; l[89] = hi; l[185] = ta; return l; };
+  // measured (en, hi, ta), 21 Dec 2026
+  assert.equal(flexRival(vocab, scores(11.84, 17.02, 8.22), 'hi'), 'en', '"Ravi, please update the line list by Wednesday", an Indian voice');
+  assert.equal(flexRival(vocab, scores(11.03, 25.84, 6.69), 'hi'), null, 'plain Hindi is not in doubt');
+  assert.equal(flexRival(vocab, scores(17.02, 16.99, 4.3), 'en'), 'hi', 'Hindi full of English words, taken as English');
+  assert.equal(flexRival(vocab, scores(20, 12, 5), 'en'), null, 'plain English is not in doubt');
+  // how sure of each word-piece: written as picked, then as the other
+  assert.equal(flexSurer(-0.089, -0.025), true, 'English after all');
+  assert.equal(flexSurer(-0.079, -0.049), false, 'Hindi with English words stays Hindi');
 });
 
 test('Nano: the audio is padded with quiet and only whole frames are kept', () => {

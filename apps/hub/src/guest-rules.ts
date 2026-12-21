@@ -49,7 +49,7 @@ export const GUEST_OPS: Record<OpName, GuestOpRule> = {
   'action.run': false,
   'actions.list': quiet([]),
   'activity.list': true, 'activity.tracks': true,
-  'admin.ai.download': false, 'admin.ai.get': false, 'admin.ai.remove': false, 'admin.audit': false, 'admin.backup.get': false,
+  'admin.ai.download': false, 'admin.ai.folder': false, 'admin.ai.get': false, 'admin.ai.remove': false, 'admin.audit': false, 'admin.backup.get': false,
   'admin.backup.run': false, 'admin.backup.set': false, 'admin.botflows.enable': false, 'admin.botflows.list': false, 'admin.botflows.remove': false,
   'admin.botflows.review': false, 'admin.botflows.save': false, 'admin.botjob.holidays': false, 'admin.bots': false, 'admin.bots.commands': false,
   'admin.bots.create': false, 'admin.bots.leave': false, 'admin.bots.notices': false, 'admin.bots.revoke': false, 'admin.cal.deleteVenue': false,

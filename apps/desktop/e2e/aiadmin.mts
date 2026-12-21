@@ -42,6 +42,8 @@ try {
     // the panel reads the file and its checksum mark; a stand-in file is enough for the picture (the engine is not started)
     try { fs.linkSync(file, path.join(dir, 'models', m.file)); } catch { fs.writeFileSync(path.join(dir, 'models', m.file), ''); }
     fs.writeFileSync(path.join(dir, 'models', `${m.file}.ok`), m.sha256);
+    // the model's draft head, when it has one
+    if ('helper' in m && m.helper) { fs.writeFileSync(path.join(dir, 'models', m.helper.file), ''); fs.writeFileSync(path.join(dir, 'models', `${m.helper.file}.ok`), m.helper.sha256); }
   }
   await page.keyboard.press('Escape');
   await sleep(400);

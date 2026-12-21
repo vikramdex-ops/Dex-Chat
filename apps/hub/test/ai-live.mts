@@ -1,6 +1,6 @@
 // AI minutes with the real engine and a real model (not part of npm test: it needs llama-server
-// and a 1–3 GB model). DEX_LLAMA_SERVER names llama-server.exe; DEX_AI_GGUF names the model file
-// (linked into the hub's models folder as if downloaded); DEX_AI_MODEL its id in llm.ts.
+// and a model of up to 10 GB). DEX_LLAMA_SERVER names llama-server.exe; DEX_AI_GGUF names the model file
+// (linked into the hub's models folder as if downloaded); DEX_AI_MODEL its id in llm.ts; DEX_AI_HELPER its draft head, if it has one.
 // Prints the minutes, the decision drafts and how long it took.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -20,6 +20,13 @@ const { priya, ravi, owner, dir } = o;
 fs.mkdirSync(path.join(dir, 'models'), { recursive: true });
 fs.linkSync(gguf, path.join(dir, 'models', m.file));
 fs.writeFileSync(path.join(dir, 'models', `${m.file}.ok`), m.sha256);
+// the model's draft head (DEX_AI_HELPER), when it has one
+if (m.helper) {
+  const h = process.env.DEX_AI_HELPER;
+  assert.ok(h && fs.existsSync(h), 'DEX_AI_HELPER');
+  try { fs.linkSync(h, path.join(dir, 'models', m.helper.file)); } catch { fs.copyFileSync(h, path.join(dir, 'models', m.helper.file)); }
+  fs.writeFileSync(path.join(dir, 'models', `${m.helper.file}.ok`), m.helper.sha256);
+}
 const embed = process.env.DEX_EMBED_GGUF;
 if (embed) { const e = EMBED_MODELS[0]; fs.linkSync(embed, path.join(dir, 'models', e.file)); fs.writeFileSync(path.join(dir, 'models', `${e.file}.ok`), e.sha256); }
 await owner.request('admin.policy.set', { aiModel: id, aiMinutes: true });

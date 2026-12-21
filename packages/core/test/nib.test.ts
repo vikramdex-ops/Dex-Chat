@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  addDays, buildLeadCard, buildRegister, buildWeek, checkNibConfig, effectiveWrapAt, findPerson, nudgePlan, nudgePolicy, nudgeTimes, parseWork,
+  addDays, buildLeadCard, dueFrom, buildRegister, buildWeek, checkNibConfig, effectiveWrapAt, findPerson, nudgePlan, nudgePolicy, nudgeTimes, parseWork,
   progressOf, projectsFromText, qtyText, sheetAccess, unitOf, unitTotals, visibleItems, whenFromWords, NIB_DEFAULTS,
   FIRST_WEEK_DAYS, firstWeekNext, isFirstWeekStep,
 } from '../src/nib.ts';
@@ -534,4 +534,24 @@ test('the first week: the first step neither done nor offered, one card a day, t
   assert.equal(firstWeekNext({ ...s, skipped: true }, '2026-12-07', true), null);
   assert.ok(isFirstWeekStep('room'));
   assert.ok(!isFirstWeekStep('drop table'));
+});
+
+test('due dates said in Hindi and Tamil, and "today" with no "by"', () => {
+  const fri = '2026-12-11';
+  const due = (s: string) => dueFrom(s, fri)?.due ?? null;
+  assert.equal(due('मैं P&ID update कर दूँगा, बुधवार तक.'), '2026-12-16');
+  assert.equal(due('budhvar tak bhej dunga'), '2026-12-16');
+  assert.equal(due('शुक्रवार को review है'), '2026-12-18');
+  assert.equal(due('मैं आज ही भेज दूँगी'), fri);
+  assert.equal(due('कल तक हो जाएगा'), '2026-12-12');
+  assert.equal(due('परसों'), '2026-12-13');
+  assert.equal(due('CAESAR rerun பண்ணி புதன்கிழமைக்குள்ள முடிச்சிடுவேன்'), '2026-12-16');
+  assert.equal(due('வியாழக்கிழமை meeting'), '2026-12-17');
+  assert.equal(due('drawing நாளைக்குள்ள குடுக்குறேன்'), '2026-12-12');
+  assert.equal(due('send it to the client today'), fri);
+  assert.equal(due('by day after tomorrow'), '2026-12-13');
+  // not a date: "today's agenda", and work already done today
+  assert.equal(due('आज का agenda है unit 200 का review'), null);
+  assert.equal(due('இன்னைக்கு agenda, steam line support review'), null);
+  assert.equal(due('finished the isometrics today'), null);
 });
