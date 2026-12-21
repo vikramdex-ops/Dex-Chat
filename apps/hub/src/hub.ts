@@ -56,7 +56,7 @@ import { KnockError, MeetLobby } from './meet-lobby.ts';
 import { MeetReports, ReportError } from './meet-reports.ts';
 import { MeetThreads, ThreadError } from './meet-threads.ts';
 import { MeetTranscripts, linesForAi } from './meet-transcript.ts';
-import { DEFAULT_LLM, EMBED_MODELS, LLM_MODELS, Llm, llmModel, modelBytes } from './llm.ts';
+import { EMBED_MODELS, LLM_MODELS, Llm, llmModel, modelBytes } from './llm.ts';
 import { MeetAi } from './meet-ai.ts';
 import { FollowUpError, FollowUps } from './meet-followup.ts';
 import { OfficeGraph } from './office-graph.ts';
@@ -764,7 +764,7 @@ export class Hub {
     // the office language model on the hub, the minutes it writes, and the decision register
     // the models' folder: the hub's data folder unless an administrator chose another (a bigger drive)
     const modelsDir = this.store.meta('ai_models_dir', () => '') || null;
-    this.llm = new Llm({ dataDir: opts.dataDir, modelsDir, model: () => this.policies.get().aiModel ?? DEFAULT_LLM, log: (level, msg, extra) => this.log(level, msg, extra) });
+    this.llm = new Llm({ dataDir: opts.dataDir, modelsDir, model: () => this.policies.get().aiModel, log: (level, msg, extra) => this.log(level, msg, extra) });
     this.embedder = new Llm({ dataDir: opts.dataDir, modelsDir, model: () => EMBED_MODELS[0].id, kind: 'embed', log: (level, msg, extra) => this.log(level, msg, extra) });
     this.embedder.onStatus = () => { const s = this.aiStatus(); this.deliver(this.store.activeUsers().filter((u) => isAdminRole(u.role)).map((u) => u.id), 'admin.ai', () => s); };
     this.llm.onStatus = () => { const s = this.aiStatus(); this.deliver(this.store.activeUsers().filter((u) => isAdminRole(u.role)).map((u) => u.id), 'admin.ai', () => s); };
@@ -796,7 +796,7 @@ export class Hub {
     this.meetAi = new MeetAi({
       db: this.store.db, llm: this.llm,
       enabled: () => this.policies.get().aiMinutes !== false,
-      modelId: () => this.policies.get().aiModel ?? DEFAULT_LLM,
+      modelId: () => this.llm.status().model,
       occurrence: (id) => this.meetThreads.occurrence(id),
       lines: (occId) => linesForAi(this.transcripts, this.store.db, this.meetThreads, occId),
       people: (occId) => this.occPeople(occId),
@@ -807,7 +807,7 @@ export class Hub {
       },
       tell: (occ, state, error) => this.deliver(this.messaging.members(occ.convId), 'meet.minutesState', () => ({ occurrenceId: occ.id, title: occ.title, state, error })),
       log: (level, msg, extra) => this.log(level, msg, extra),
-      context: () => llmModel(this.policies.get().aiModel).ctx,
+      context: () => llmModel(this.llm.status().model).ctx,
     });
     this.followUps = new FollowUps({
       db: this.store.db,
@@ -835,7 +835,7 @@ export class Hub {
       llm: this.llm,
       embedder: this.embedder,
       aiOn: () => this.policies.get().aiMinutes !== false,
-      model: () => this.policies.get().aiModel ?? DEFAULT_LLM,
+      model: () => this.llm.status().model,
     });
     this.meetThreads.onEnded = (occId) => this.meetAi.queue(occId);
     this.meetAi.onChange = () => this.llm.onStatus?.(this.llm.status());

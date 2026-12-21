@@ -53,6 +53,8 @@ export const LLM_MODELS: LlmModel[] = [
     file: 'Qwen3.5-2B-Q4_K_M.gguf', size: 1280835840, sha256: 'aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223' },
 ];
 export const DEFAULT_LLM = 'gemma4-26b-a4b';
+/** The default before Gemma: a hub that has it, and where nobody chose a model, goes on with it (see `pick`). */
+const FORMER_DEFAULT_LLM = 'qwen3-4b-2507';
 
 /** Everything a model needs on disk: the model, then its helper. */
 export const modelFiles = (m: LlmModel): LlmFile[] => (m.helper ? [m, m.helper] : [m]);
@@ -126,7 +128,7 @@ const freePort = () => new Promise<number>((res, rej) => {
 
 export class Llm {
   private dir: string;
-  private modelId: () => string;
+  private modelId: () => string | undefined;
   private proc: ChildProcess | null = null;
   private port = 0;
   private starting: Promise<void> | null = null;
@@ -145,7 +147,7 @@ export class Llm {
   private readonly catalog: LlmModel[];
 
   /** `modelsDir`: where the models are kept (default: the hub's data folder, models). */
-  constructor(opts: { dataDir: string; modelsDir?: string | null; model: () => string; log: Llm['log']; kind?: 'chat' | 'embed' }) {
+  constructor(opts: { dataDir: string; modelsDir?: string | null; model: () => string | undefined; log: Llm['log']; kind?: 'chat' | 'embed' }) {
     this.dir = opts.modelsDir || path.join(opts.dataDir, 'models');
     this.modelId = opts.model;
     this.log = opts.log;
@@ -153,7 +155,18 @@ export class Llm {
     this.catalog = this.kind === 'embed' ? EMBED_MODELS : LLM_MODELS;
   }
 
-  private pick(): LlmModel { return this.catalog.find((m) => m.id === this.modelId()) ?? this.catalog[0]; }
+  /**
+   * The model an administrator chose. Nobody chose: the default, unless this hub has only the former
+   * default. An update must not stop the office's minutes until 10 GB is downloaded, nor take the
+   * memory Gemma needs, before somebody decides so.
+   */
+  private pick(): LlmModel {
+    const chosen = this.modelId(), first = this.catalog[0];
+    if (chosen) return this.catalog.find((m) => m.id === chosen) ?? first;
+    const former = this.catalog.find((m) => m.id === FORMER_DEFAULT_LLM);
+    const here = (m: LlmModel) => modelFiles(m).every((f) => this.has(f));
+    return former && here(former) && !here(first) ? former : first;
+  }
 
   private file(f: LlmFile): string { return path.join(this.dir, f.file); }
   private okFile(f: LlmFile): string { return `${this.file(f)}.ok`; }

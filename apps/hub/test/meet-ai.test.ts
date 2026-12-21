@@ -163,6 +163,28 @@ test('listening along leaves out lines too new to have settled', async () => {
   }
 });
 
+test('nobody chose a model: a hub with only the former default goes on with it; a choice, or Gemma downloaded, wins', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dex-models-'));
+  const dir = path.join(root, 'models');
+  fs.mkdirSync(dir);
+  const gemma = LLM_MODELS[0], qwen = LLM_MODELS.find((m) => m.id === 'qwen3-4b-2507')!;
+  const put = (f: string) => { for (const x of [f, `${f}.ok`]) fs.writeFileSync(path.join(dir, x), 'x'); };
+  let chosen: string | undefined;
+  const llm = new Llm({ dataDir: root, model: () => chosen, log: () => {} });
+  const now = () => { const s = llm.status(); return [s.model, s.ready]; };
+  assert.deepEqual(now(), [gemma.id, false], 'a new hub: the default, to be downloaded');
+  put(qwen.file);
+  assert.deepEqual(now(), [qwen.id, true], 'updated: the minutes go on as before');
+  chosen = gemma.id;
+  assert.deepEqual(now(), [gemma.id, false], 'chosen by an administrator');
+  chosen = undefined;
+  put(gemma.file);
+  assert.deepEqual(now(), [qwen.id, true], 'Gemma without its helper is not all there');
+  put(gemma.helper!.file);
+  assert.deepEqual(now(), [gemma.id, true]);
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
 test('the models folder moves, the engine\'s files with it, and a second move to the same place does nothing', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dex-models-'));
   const m = LLM_MODELS[0];
