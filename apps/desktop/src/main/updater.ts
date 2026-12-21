@@ -318,9 +318,8 @@ export class Updater extends EventEmitter {
         const args = ['/S', '--updated', ...(relaunch ? ['--force-run'] : [])];
         if (this.opts.launch) this.opts.launch(file, args);
         else {
-          const setup = spawn(file, args, { detached: true, stdio: 'ignore', windowsHide: true });
-          setup.on('error', (err) => this.opts.log?.('the setup did not start', { error: err.message }));
-          setup.unref();
+          spawn(file, args, { detached: true, stdio: 'ignore', windowsHide: true })
+            .on('error', (err) => this.opts.log?.('the setup did not start', { error: err.message })).unref();
         }
       } else if (process.platform === 'darwin') {
         this.installMac(file, relaunch);
