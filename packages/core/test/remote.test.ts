@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import forge from 'node-forge';
-import { Channel, F, deviceFinish, deviceHello, fingerprintOf, hubAnswer, parseSetupCode, setupCode } from '../src/remote.ts';
+import { Channel, F, deviceFinish, deviceHello, fingerprintOf, hubAnswer, openRemoteSocket, parseSetupCode, setupCode } from '../src/remote.ts';
 
 function makeHub() {
   const keys = forge.pki.rsa.generateKeyPair(2048);
@@ -88,4 +88,26 @@ test('setup codes round-trip and reject anything malformed', () => {
   assert.equal(parseSetupCode(setupCode({ url: 'https://x.example', hubId: 'HUB123', fp: hub.fp, invite: 'not-a-code' })), null);
   assert.equal(parseSetupCode(setupCode({ url: 'http://insecure.example', hubId: 'HUB123', fp: hub.fp })), null, 'gateway must be https');
   assert.equal(parseSetupCode(setupCode({ url: 'https://x.example', hubId: 'HUB123', fp: 'AB:CD' })), null);
+});
+
+test('a connection closed while its handshake finishes stays closed: not reported open, no keep-alive left running', async () => {
+  for (const by of ['app', 'gateway'] as const) {
+    let handlers!: Parameters<Parameters<typeof openRemoteSocket>[0]>[1];
+    let hello: Uint8Array | null = null;
+    const seen: string[] = [];
+    const s = openRemoteSocket((_url, h) => { handlers = h; return { send: (d) => { hello ??= d; }, close: () => {} }; },
+      { host: '', port: 0, fp: hub.fp, remote: { url: 'https://gw.example', hubId: hub.id.hubId } },
+      { onOpen: () => seen.push('open'), onMessage: () => {}, onClose: () => seen.push('closed') });
+    handlers.onOpen();
+    const { answer } = await hubAnswer(hub.id, hello!);
+    const timers = () => process.getActiveResourcesInfo().filter((x) => x === 'Timeout').length;
+    const before = timers();
+    handlers.onBinary(answer);   // checked in the background
+    if (by === 'app') s.close(); else handlers.onClose('gone');
+    await new Promise((r) => setTimeout(r, 200));
+    const left = timers() - before;
+    s.close();
+    assert.deepEqual(seen, by === 'app' ? [] : ['closed'], by);
+    assert.equal(left, 0, `${by}: no timer left`);
+  }
 });
