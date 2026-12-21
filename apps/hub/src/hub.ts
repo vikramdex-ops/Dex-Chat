@@ -162,6 +162,8 @@ interface Conn {
   userId: string | null;
   ready: boolean;
   fileToken: string | null;
+  /** What the app said its version is ('' when it did not). */
+  appVersion?: string;
   idle: boolean;
   /** The iPhone web app is in the background (push.active false): pushes stand in for this connection. */
   background?: boolean;
@@ -1699,6 +1701,7 @@ export class Hub {
       if (id) conn.machineId = id;
       return;
     }
+    if ((frame.t === 'auth' || frame.t === 'register') && !conn.ready) conn.appVersion = clean(frame.version, 32);
     if (frame.t === 'auth') return this.onAuth(conn, frame);
     if (frame.t === 'register') return this.onRegister(conn, frame);
     if (frame.t === 'req') return this.onRequest(conn, frame);
@@ -1881,6 +1884,7 @@ export class Hub {
     conn.fileToken = crypto.randomBytes(24).toString('base64url');
     this.fileTokens.set(conn.fileToken, device.userId);
     this.store.touchDevice(device.id);
+    if (conn.appVersion) this.store.setDeviceVersion(device.id, conn.appVersion);
     this.send(conn, { t: 'ready', session: this.sessionFor(conn) });
     if (!wasOnline || this.isAway(device.userId) === false) this.announcePresence(device.userId, undefined);
     try { this.botflows.onReady(device.userId); } catch (err) { this.log('warn', 'resume offer failed', { error: (err as Error).message }); }

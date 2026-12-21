@@ -15,6 +15,8 @@ export type { ClientState, HubTarget } from './session.ts';
 export interface HubClientOptions {
   identity: DeviceIdentity;
   account: WindowsAccount;
+  /** The app's version, told to the hub at sign-in. */
+  version?: string;
   requestTimeoutMs?: number;
   maxBackoffMs?: number;
 }
@@ -69,6 +71,7 @@ export class HubClient extends HubSession {
       publicKey: opts.identity.publicKey,
       sign: (payload) => signWith(opts.identity, payload),
       account: opts.account,
+      version: opts.version,
       open: openNodeSocket,
       openRemote: openNodeRemote,
       requestTimeoutMs: opts.requestTimeoutMs,

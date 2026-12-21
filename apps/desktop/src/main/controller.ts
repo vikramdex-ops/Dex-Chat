@@ -133,7 +133,7 @@ export class Controller extends EventEmitter {
   private connect(target: HubTarget): void {
     this.client?.removeAllListeners();
     this.client?.disconnect();
-    const client = new HubClient({ identity: this.identity, account: this.account });
+    const client = new HubClient({ identity: this.identity, account: this.account, version: this.meta.version });
     if (this.invite) client.setInvite(this.invite);
     if (this.pair) client.setPair(this.pair);
     this.client = client;

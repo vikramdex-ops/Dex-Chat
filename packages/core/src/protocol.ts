@@ -341,6 +341,8 @@ export interface DeviceRecord {
   status: DeviceStatus;
   createdAt: number;
   lastSeen: number | null;
+  /** The app's version when it last signed in; null until it says (apps before this was added). */
+  appVersion: string | null;
   account: string;
   displayName: string;
 }
@@ -1042,8 +1044,8 @@ export type ServerFrame =
 
 // ---- client -> hub
 export type ClientFrame =
-  | { t: 'auth'; deviceId: string; sig: string }
-  | { t: 'register'; deviceId: string; publicKey: string; account: WindowsAccount; sig: string; /** guest invite code */ invite?: string; /** pairing token from one of the person's own devices */ pair?: string }
+  | { t: 'auth'; deviceId: string; sig: string; /** the app's version */ version?: string }
+  | { t: 'register'; deviceId: string; publicKey: string; account: WindowsAccount; sig: string; /** the app's version */ version?: string; /** guest invite code */ invite?: string; /** pairing token from one of the person's own devices */ pair?: string }
   | { t: 'req'; id: string; op: string; data?: unknown };
 
 /**

@@ -63,7 +63,8 @@ function linkIn(argv: string[]): string | null {
 }
 let pendingDeepLink: string | null = linkIn(process.argv);
 
-if (!app.requestSingleInstanceLock()) {
+const firstInstance = app.requestSingleInstanceLock();
+if (!firstInstance) {
   app.quit();
 } else {
   app.on('second-instance', (_e, argv) => {
@@ -670,8 +671,20 @@ void app.whenReady().then(async () => {
     // an installed app trusts the built-in keys only; a development run may be given a test feed's key
     trustedKeys: devUpdates && process.env.DEXCONNECT_UPDATE_KEY ? [process.env.DEXCONNECT_UPDATE_KEY] : undefined,
     beforeInstall: (v, notes) => { config.pendingNotes = { version: v, notes }; saveConfig(config); },
-    quit: () => { quitting = true; app.quit(); },
+    quit: () => {
+      quitting = true;
+      if (controller) { app.quit(); return; }
+      // at start-up nothing is open yet: say why, give the notification time to show, and leave at
+      // once (an ordinary quit took 12 s here, and the setup cannot replace files still in use)
+      notify('Updating Dexterity Connect', 'It opens by itself in about a minute.');
+      setTimeout(() => app.exit(0), 1500);
+    },
   }, justUpdated ?? null);
+  // an update an earlier run downloaded goes in now, before anything opens; not when the app was
+  // started for something (a meeting link, Send to), which must not wait for a setup, and never by
+  // a second copy, whose setup would close the one in use
+  const declined = process.argv.includes('--update-declined');
+  if (firstInstance && updater.resume({ installNow: !pendingDeepLink && !declined, declined })) return;
 
   controller = new Controller(account, identity, config, { platform: process.platform, version, update: () => updater!.state }, encKeys);
   // files in end-to-end encrypted Direct messages: encrypted before upload, decrypted after download

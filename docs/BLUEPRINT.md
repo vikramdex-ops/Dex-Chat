@@ -288,7 +288,7 @@ Each phase ends with installers built by CI, a test pass, and a short demo note.
   network, office hub through the gateway, GitHub, jsDelivr) and which answered, says what to do, and links
   the download page (`dexterity-admin.github.io/dexterity-connect/#download`) as a last resort.
 - **Flow:** "Update available" → background download with progress (resumable, so a dropped download
-  continues) → SHA-512 check against the release manifest → "Restart to update" (or install on quit) → the app
+  continues) → SHA-512 check against the release manifest → "Restart to update" (or install on quit, or else at the next start on Windows, once for each version) → the app
   relaunches into the new version and shows what changed.
 - **Edge cases handled:** no network, a hub without the mirror, a corrupted or partial download, a
   version older than the installed one (refused), the disk full, a second instance running, an update

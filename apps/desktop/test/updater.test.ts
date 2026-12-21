@@ -178,3 +178,102 @@ test('an installer that changed after it was downloaded is not run, and is fetch
   assert.equal(u.state.phase, 'ready', 'and the next check gets a good one');
   u.stop();
 });
+
+// ---- a build downloaded earlier goes in at the next start (Windows ending the app is not a quit)
+type Launch = { file: string; args: string[] };
+async function downloaded(o: Partial<ConstructorParameters<typeof Updater>[0]> = {}) {
+  const downloadDir = tmp();
+  const launched: Launch[] = [];
+  let quits = 0;
+  const again = (more: typeof o = {}) => make({ downloadDir, launch: (file, args) => { launched.push({ file, args }); }, quit: () => { quits++; }, ...o, ...more });
+  const u = again({ tunnel: o.tunnel ?? (() => hubTunnel().tunnel), feedBase: await deadBase(), mirrorBase: await deadBase() });
+  await u.check(true);
+  assert.equal(u.state.phase, 'ready', u.state.error ?? '');
+  return { downloadDir, launched, again, quits: () => quits, setup: path.join(downloadDir, FILE) };
+}
+
+test('an update nobody clicked is installed at the next start, once', async () => {
+  const d = await downloaded();
+  const next = d.again();
+  assert.equal(next.resume({ installNow: true }), true);
+  assert.deepEqual(d.launched, [{ file: d.setup, args: ['/S', '--updated', '--force-run'] }]);
+  assert.equal(d.quits(), 1);
+  // the setup failed and the old version starts again: it opens, with the update still offered
+  const after = d.again();
+  assert.equal(after.resume({ installNow: true }), false);
+  assert.equal(after.state.phase, 'ready');
+  assert.equal(after.state.available?.version, VERSION);
+  assert.equal(d.launched.length, 1);
+  after.install(true);
+  assert.equal(d.launched.length, 2);
+});
+
+test('started for a link: the update waits, and its file is kept for the start after', async () => {
+  const d = await downloaded();
+  const link = d.again();
+  assert.equal(link.resume({ installNow: false }), false);
+  assert.equal(link.state.phase, 'ready');
+  link.start();
+  await new Promise((r) => setTimeout(r, 100));
+  link.stop();
+  assert.ok(fs.existsSync(d.setup));
+  assert.equal(d.again().resume({ installNow: true }), true);
+});
+
+test('an install at quit that was cut short is tried again at the next start; a refused one is not', async () => {
+  const cut = await downloaded();
+  const c = cut.again();
+  c.resume({ installNow: false });
+  c.installOnQuit();
+  assert.deepEqual(cut.launched[0].args, ['/S', '--updated']);
+  assert.equal(cut.again().resume({ installNow: true }), true);
+
+  const no = await downloaded();
+  assert.equal(no.again().resume({ installNow: false, declined: true }), false);
+  assert.equal(no.again().resume({ installNow: true }), false);
+  assert.equal(no.launched.length, 0);
+});
+
+test('a downloaded build is left alone when it is installed already, changed, or from a channel no longer chosen', async () => {
+  const done = await downloaded();
+  const now = done.again({ version: VERSION });
+  assert.equal(now.resume({ installNow: true }), false);
+  assert.equal(now.state.phase, 'idle');
+  now.start();
+  await new Promise((r) => setTimeout(r, 100));
+  now.stop();
+  assert.deepEqual(fs.readdirSync(done.downloadDir), []);
+
+  const changed = await downloaded();
+  fs.appendFileSync(changed.setup, 'x');
+  assert.equal(changed.again().resume({ installNow: true }), false);
+
+  // the record is only as good as the signature on the feed in it
+  const record = path.join(changed.downloadDir, 'ready.json');
+  const forged = await downloaded();
+  const at = path.join(forged.downloadDir, 'ready.json');
+  const r = JSON.parse(fs.readFileSync(at, 'utf8'));
+  fs.writeFileSync(at, JSON.stringify({ ...r, feed: { ...r.feed, version: '0.1.121' } }));
+  assert.equal(forged.again().resume({ installNow: true }), false);
+  assert.equal(forged.launched.length, 0);
+  fs.writeFileSync(record, 'not json');
+  assert.equal(changed.again().resume({ installNow: true }), false);
+
+  // a beta waits only for someone who still takes betas
+  const beta = await downloaded();
+  const bat = path.join(beta.downloadDir, 'ready.json');
+  const { signature: _s, ...unsigned } = feed(`/updates/files/${VERSION}/${FILE}`);
+  fs.writeFileSync(bat, JSON.stringify({ feed: signFeed({ ...unsigned, channel: 'beta' }, key.privateKey), source: 'hub-lan', tried: false }));
+  assert.equal(beta.again().resume({ installNow: true }), false);
+  assert.equal(beta.again({ channel: () => 'beta' }).resume({ installNow: true }), true);
+  assert.equal(changed.launched.length + done.launched.length, 0);
+});
+
+test('on a Mac the update waits for a click or a quit, which a shutdown is there', async () => {
+  const { signature: _s, ...unsigned } = feed(`/updates/files/${VERSION}/${FILE}`);
+  const both = signFeed({ ...unsigned, assets: [...unsigned.assets, { ...unsigned.assets[0], platform: 'mac-arm64' }] }, key.privateKey);
+  const d = await downloaded({ platformOverride: 'mac-arm64', tunnel: () => hubTunnel({ feed: both }).tunnel });
+  const mac = d.again();
+  assert.equal(mac.resume({ installNow: true }), false);
+  assert.equal(mac.state.phase, 'ready');
+});

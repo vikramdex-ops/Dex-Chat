@@ -11,6 +11,10 @@
 // from one route to the next; every route ends in the same check against the signed size and SHA-512
 // (downloadVerified / downloadVerifiedFrom).
 // When it checks: shortly after start-up, every 4 hours, when the hub (re)connects, and on demand.
+// When it installs: when the person asks, when the app quits, and otherwise at the next start on
+// Windows (resume). Shutting Windows down ends the app without a quit, so on a PC where nobody
+// clicks Restart to update, the next start is the only moment left. What is downloaded is
+// therefore kept, with the signed feed it came from (READY_RECORD), until it is installed or replaced.
 import { EventEmitter } from 'node:events';
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -18,7 +22,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { checkSources, compareVersions, parseFeed, downloadVerified, downloadVerifiedFrom, fetchFeed, hubFeedPath, HttpError, internetFeedUrl, pickUpdate, reportOf, tryRoutes } from '@dex/core/updates';
+import { checkSources, chooseUpdate, compareVersions, parseFeed, downloadVerified, downloadVerifiedFrom, fetchFeed, hubFeedPath, HttpError, internetFeedUrl, pickUpdate, reportOf, tryRoutes } from '@dex/core/updates';
 import type { Channel, FeedOptions, Platform, Route, UpdateFeed, UpdatePick, UpdateSource } from '@dex/core/updates';
 import type { TunnelRequest, TunnelResponse } from '@dex/core/remote';
 import type { UpdateState } from '../shared/bridge.ts';
@@ -43,6 +47,8 @@ export interface UpdaterOptions {
   /** Called right before quitting into the installer, to remember the notes for "what's new". */
   beforeInstall: (version: string, notes: string) => void;
   quit: () => void;
+  /** Tests only: stands in for starting the Windows setup. */
+  launch?: (file: string, args: string[]) => void;
   log?: (msg: string, extra?: Record<string, unknown>) => void;
 }
 
@@ -57,7 +63,17 @@ export function currentPlatform(): Platform | null {
 }
 
 const hubBaseOf = (hub: { host: string; port: number }) => `https://${hub.host.includes(':') ? `[${hub.host}]` : hub.host}:${hub.port}`;
-type Candidate = UpdatePick;
+type Candidate = Omit<UpdatePick, 'routes'> & { routes?: Route[] };
+
+/** In the download folder: what is downloaded and waiting, for the next start. */
+const READY_RECORD = 'ready.json';
+interface ReadyRecord {
+  /** The feed that named it. Its signature is checked again when this is read. */
+  feed: UpdateFeed;
+  source: UpdateSource;
+  /** Its install was started once already (or refused): it is not started again unasked. */
+  tried: boolean;
+}
 
 export class Updater extends EventEmitter {
   state: UpdateState;
@@ -68,6 +84,7 @@ export class Updater extends EventEmitter {
   private retries = 0;
   private candidate: Candidate | null = null;
   private readyFile: string | null = null;
+  private tried = false;
   private abort: AbortController | null = null;
   private lastProgressPush = 0;
 
@@ -111,15 +128,56 @@ export class Updater extends EventEmitter {
     try {
       for (const f of await fsp.readdir(this.opts.downloadDir)) {
         const full = path.join(this.opts.downloadDir, f);
-        if (full !== this.readyFile && !f.endsWith('.part')) await fsp.rm(full, { recursive: true, force: true });
+        if (full !== this.readyFile && !(this.readyFile && f === READY_RECORD) && !f.endsWith('.part')) await fsp.rm(full, { recursive: true, force: true });
       }
     } catch { /* nothing downloaded yet */ }
   }
 
+  /** Remember what is waiting (`tried`: do not install it again unasked). False when that cannot be written. */
+  private remember(tried: boolean): boolean {
+    this.tried = tried;
+    const c = this.candidate!;
+    try {
+      fs.writeFileSync(path.join(this.opts.downloadDir, READY_RECORD), JSON.stringify({ feed: c.feed, source: c.source, tried } satisfies ReadyRecord));
+      return true;
+    } catch (err) {
+      this.opts.log?.('could not record the downloaded update', { error: (err as Error).message });
+      return false;
+    }
+  }
+
+  /**
+   * At start-up, before `start()`: take up the build an earlier run downloaded and, with
+   * `installNow` on Windows, install it. True when the setup was started and the app is quitting.
+   * One try for each version: an install that fails or is refused must not keep the app from opening.
+   * `declined`: the setup opened the app again because Windows was not allowed to run it.
+   */
+  resume({ installNow, declined = false }: { installNow: boolean; declined?: boolean }): boolean {
+    if (this.state.phase === 'disabled' || !this.platform) return false;
+    let r: ReadyRecord;
+    try { r = JSON.parse(fs.readFileSync(path.join(this.opts.downloadDir, READY_RECORD), 'utf8')) as ReadyRecord; } catch { return false; }
+    const feed = parseFeed(r?.feed, this.checks);
+    const choice = feed && (feed.channel === 'stable' || this.opts.channel() === 'beta') ? chooseUpdate(this.opts.version, [feed], this.platform) : null;
+    if (!choice) return false;
+    const file = path.join(this.opts.downloadDir, choice.asset.file);
+    if (!fs.existsSync(file)) return false;
+    this.candidate = { ...choice, source: r.source };
+    this.readyFile = file;
+    this.tried = r.tried !== false;
+    this.set({ phase: 'ready', available: availableOf(this.candidate), progress: { received: choice.asset.size, total: choice.asset.size } });
+    if (declined && !this.tried) this.remember(true);
+    // marked before it starts; when that cannot be written, a setup that fails would run at every start
+    if (!installNow || this.tried || this.platform !== 'win-x64' || !this.remember(true)) return false;
+    this.opts.log?.('installing the update downloaded earlier', { version: choice.feed.version });
+    return this.install(true);
+  }
+
+  private get checks(): FeedOptions { return { allowHttp: this.opts.allowHttp, trustedKeys: this.opts.trustedKeys }; }
+
   /** How each source is asked for a channel's feed; a source that does not apply now is left out. */
   private fetchers(): Partial<Record<UpdateSource, (ch: Channel) => Promise<UpdateFeed | null>>> {
     const o = this.opts;
-    const checks: FeedOptions = { allowHttp: o.allowHttp, trustedKeys: o.trustedKeys };
+    const checks = this.checks;
     const quiet404 = (p: Promise<UpdateFeed | null>) => p.catch((err) => { if (err instanceof HttpError && err.status === 404) return null; throw err; });
     const out: Partial<Record<UpdateSource, (ch: Channel) => Promise<UpdateFeed | null>>> = {};
     const hub = o.hub();
@@ -166,17 +224,14 @@ export class Updater extends EventEmitter {
     this.readyFile = null;
     this.set({
       phase: 'available', lastCheck: Date.now(), progress: null, checked,
-      available: {
-        version: pick.feed.version, notes: pick.feed.notes, releasedAt: pick.feed.releasedAt,
-        mandatory: pick.mandatory, size: pick.asset.size, source: pick.source === 'hub-lan' || pick.source === 'hub-gateway' ? 'hub' : 'internet',
-      },
+      available: availableOf(pick),
     });
     if (pick.mandatory || this.opts.autoDownload() || manual) await this.download();
   }
 
   async download(): Promise<void> {
     const c = this.candidate;
-    if (!c || this.state.phase === 'downloading' || this.state.phase === 'installing') return;
+    if (!c?.routes || this.state.phase === 'downloading' || this.state.phase === 'installing') return;
     if (this.retryTimer) { clearTimeout(this.retryTimer); this.retryTimer = null; }
     this.abort = new AbortController();
     const dest = path.join(this.opts.downloadDir, c.asset.file);
@@ -194,6 +249,7 @@ export class Updater extends EventEmitter {
       const { route } = await tryRoutes(c.routes, (r) => this.downloadFrom(r, dest, c, signal, onProgress),
         (r, err) => this.opts.log?.('update download failed; trying the next source', { route: r.route, error: err.message }));
       this.readyFile = dest;
+      this.remember(false);
       this.retries = 0;
       this.set({ phase: 'ready', progress: { received: c.asset.size, total: c.asset.size } });
       this.opts.log?.('update downloaded', { version: c.feed.version, route: route.route });
@@ -252,13 +308,19 @@ export class Updater extends EventEmitter {
       this.set({ phase: 'error', error: 'The downloaded update failed its integrity check and was not installed. Check for updates to download it again.' });
       return false;
     }
+    // an install at quit may be cut short by Windows shutting down, so the next start may try it again
+    if (relaunch && !this.tried) this.remember(true);
     this.set({ phase: 'installing' });
     this.opts.beforeInstall(c.feed.version, c.feed.notes);
     try {
-      if (process.platform === 'win32') {
+      if (process.platform === 'win32' || this.opts.launch) {
         // NSIS: /S silent, --updated keeps settings, --force-run starts the new version afterwards
         const args = ['/S', '--updated', ...(relaunch ? ['--force-run'] : [])];
-        spawn(file, args, { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+        if (this.opts.launch) this.opts.launch(file, args);
+        else {
+          spawn(file, args, { detached: true, stdio: 'ignore', windowsHide: true })
+            .on('error', (err) => this.opts.log?.('the setup did not start', { error: err.message })).unref();
+        }
       } else if (process.platform === 'darwin') {
         this.installMac(file, relaunch);
       } else {
@@ -295,6 +357,11 @@ export class Updater extends EventEmitter {
     if (this.state.phase === 'ready' && this.readyFile) this.install(false);
   }
 }
+
+const availableOf = (c: Candidate): NonNullable<UpdateState['available']> => ({
+  version: c.feed.version, notes: c.feed.notes, releasedAt: c.feed.releasedAt,
+  mandatory: c.mandatory, size: c.asset.size, source: c.source === 'hub-lan' || c.source === 'hub-gateway' ? 'hub' : 'internet',
+});
 
 /** Whether a file is still the build the feed named. Not async: the app may be quitting. */
 function isBuild(file: string, asset: { size: number; sha512: string }): boolean {

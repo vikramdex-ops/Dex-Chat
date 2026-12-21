@@ -18,7 +18,7 @@ interface UserRow {
 }
 interface DeviceRow {
   id: string; user_id: string; public_key: string; hostname: string; status: DeviceStatus;
-  created_at: number; last_seen: number | null; account: string; display_name: string;
+  created_at: number; last_seen: number | null; app_version?: string | null; account: string; display_name: string;
 }
 
 const SCHEMA = `
@@ -178,7 +178,7 @@ export function cacheStatements(db: DatabaseSync, max = 2000): void {
 
 const toDevice = (r: DeviceRow): DeviceRecord => ({
   id: r.id, userId: r.user_id, hostname: r.hostname, status: r.status, createdAt: r.created_at,
-  lastSeen: r.last_seen, account: r.account, displayName: r.display_name,
+  lastSeen: r.last_seen, appVersion: r.app_version ?? null, account: r.account, displayName: r.display_name,
 });
 
 const DEVICE_SELECT = `SELECT d.*, u.account, u.display_name FROM devices d JOIN users u ON u.id = d.user_id`;
@@ -194,7 +194,7 @@ export class Store {
     this.db.exec(SCHEMA);
     try { this.db.exec(`ALTER TABLE users ADD COLUMN availability TEXT NOT NULL DEFAULT 'available'`); } catch { /* already there */ }
     try { this.db.exec('ALTER TABLE profiles ADD COLUMN seat_id TEXT'); } catch { /* already there */ }
-    for (const col of ['enc_key TEXT', 'enc_sig TEXT']) { try { this.db.exec(`ALTER TABLE devices ADD COLUMN ${col}`); } catch { /* already there */ } }
+    for (const col of ['enc_key TEXT', 'enc_sig TEXT', 'app_version TEXT']) { try { this.db.exec(`ALTER TABLE devices ADD COLUMN ${col}`); } catch { /* already there */ } }
     for (const col of ['availability_until INTEGER', 'ooo TEXT', 'receipts INTEGER NOT NULL DEFAULT 1', 'status_emoji TEXT', 'guest_kind TEXT', 'guest_company TEXT', 'guest_inviter INTEGER']) { try { this.db.exec(`ALTER TABLE users ADD COLUMN ${col}`); } catch { /* already there */ } }
     // a count of changes to people, their profiles and devices (whatever part of the hub makes
     // them), so the people list is read again only after one (see activeUsers)
@@ -347,6 +347,10 @@ export class Store {
 
   touchDevice(id: string): void {
     this.db.prepare('UPDATE devices SET last_seen = ? WHERE id = ?').run(Date.now(), id);
+  }
+
+  setDeviceVersion(id: string, version: string): void {
+    this.db.prepare('UPDATE devices SET app_version = ? WHERE id = ?').run(version, id);
   }
 
   // ------------------------------------------------------------- bots
