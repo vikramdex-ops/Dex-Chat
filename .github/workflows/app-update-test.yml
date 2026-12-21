@@ -7,17 +7,21 @@ name: app update test
 on:
   # also when the test itself changes (a workflow can be started by hand only once it is on main)
   push:
-    paths: [".github/workflows/app-update-test.yml", "apps/desktop/build/update-test.ps1", "apps/desktop/build/installer.nsh"]
+    paths: [".github/workflows/app-update-test.yml", "apps/desktop/build/update-test.ps1", "apps/desktop/build/installer.nsh", "apps/desktop/build/closing.nsh"]
   workflow_dispatch:
     inputs:
       from:
         description: "version installed first (e.g. 0.1.106)"
         required: true
-        default: "0.1.106"
+        default: "0.1.26122118"
       to:
         description: "version updated to (e.g. 0.1.108), or 'build' for a setup built from this branch"
         required: true
         default: "build"
+      hub:
+        description: "hub version installed beside the app; every update must leave it running"
+        required: true
+        default: "0.1.26122118"
 
 permissions:
   contents: read
@@ -44,18 +48,22 @@ jobs:
       - name: Download the setups
         shell: pwsh
         env:
-          FROM: ${{ inputs.from || '0.1.106' }}
+          FROM: ${{ inputs.from || '0.1.26122118' }}
           TO: ${{ inputs.to || 'build' }}
+          HUB: ${{ inputs.hub || '0.1.26122118' }}
         run: |
           $base = 'https://github.com/dexterity-admin/dexterity-connect/releases/download'
           New-Item -ItemType Directory -Force setups | Out-Null
           Invoke-WebRequest "$base/v$env:FROM/DexterityConnect-Setup-$env:FROM.exe" -OutFile setups/old.exe
+          Invoke-WebRequest "$base/v$env:HUB/DexterityConnectHub-Setup-$env:HUB.exe" -OutFile setups/hub.exe
           if ($env:TO -eq 'build') { Copy-Item (Get-ChildItem apps/desktop/release/*.exe | Select-Object -First 1).FullName setups/new.exe }
           else { Invoke-WebRequest "$base/v$env:TO/DexterityConnect-Setup-$env:TO.exe" -OutFile setups/new.exe }
           Get-ChildItem setups | Format-Table Name, Length
       - name: Update with the app running, then with it closed
-        shell: pwsh
-        run: ./apps/desktop/build/update-test.ps1 -Old setups/old.exe -New setups/new.exe
+        # Windows PowerShell, not pwsh: the setups inherit pwsh's module path, their own PowerShell
+        # check then fails, and they close the app another way than on an office PC
+        shell: powershell
+        run: ./apps/desktop/build/update-test.ps1 -Old setups/old.exe -New setups/new.exe -Hub setups/hub.exe
       - name: Keep the logs
         if: always()
         uses: actions/upload-artifact@v4
