@@ -12,7 +12,7 @@ import { InputGate, decodeInputBatch } from '@dex/core/assist';
 import { decodeFrame, machineIdFor, machineInputs, verifyMachineSignature } from '@dex/core/machine';
 import type { ElevatedSession, MachineHello, MachineInfo } from '@dex/core/machine';
 import { authPayload, ulid } from '@dex/core';
-import type { OfficePolicy, PublicUser } from '@dex/core';
+import type { EventName, OfficePolicy, PublicUser } from '@dex/core';
 import type { Store } from './store.ts';
 import type { HelpDesk } from './helpdesk.ts';
 
@@ -52,9 +52,9 @@ export interface MachineHost {
   fingerprint: string;
   policy(): OfficePolicy;
   /** Send an event to one device of a person (the technician's app). */
-  toDevice(deviceId: string, name: string, data: unknown): void;
+  toDevice(deviceId: string, name: EventName, data: unknown): void;
   /** Tell the IT desk the list of PCs changed. */
-  tellIt(name: string, data: unknown): void;
+  tellIt(name: EventName, data: unknown): void;
   log(level: 'info' | 'warn', msg: string, extra?: Record<string, unknown>): void;
   /** Is this device connected on the office network now (not only through the internet gateway)? */
   onOfficeNetwork(deviceId: string): boolean;

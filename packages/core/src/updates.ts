@@ -1,5 +1,6 @@
 // Update feed format and the download machinery shared by the desktop app, the hub mirror and
-// (later) the Android app. A feed is a small JSON file per channel describing the newest build.
+// the hub's own updates. A feed is a small signed JSON file per channel describing the newest build
+// (feed.ts says what is trusted and why).
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -10,22 +11,26 @@ import { once } from 'node:events';
 import type { TLSSocket } from 'node:tls';
 
 export * from './feed.ts';
+export * from './feed-sign.ts';
 export * from './update-sources.ts';
 import { parseFeed } from './feed.ts';
-import type { UpdateFeed } from './feed.ts';
+import type { FeedOptions, UpdateFeed } from './feed.ts';
 
 // ------------------------------------------------------------------ transport
 
-export interface FetchOptions {
-  /** Tests only: accept plain-http asset links in a feed. */
-  allowHttp?: boolean;
+export interface FetchOptions extends FeedOptions {
   /** Pin a self-issued certificate (the hub) by SHA-256 fingerprint instead of normal TLS trust. */
   pinnedFingerprint?: string;
   headers?: Record<string, string>;
   timeoutMs?: number;
   signal?: AbortSignal;
   maxRedirects?: number;
+  /** Only these hosts, over https, for the address and everything it redirects to. */
+  hosts?: readonly string[];
 }
+
+/** Where releases are kept: the release page, and the stores GitHub sends its downloads to. */
+export const RELEASE_HOSTS = ['github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com'] as const;
 
 export class HttpError extends Error {
   readonly status: number;
@@ -40,6 +45,7 @@ export function httpGet(url: string, opts: FetchOptions = {}): Promise<http.Inco
   const { pinnedFingerprint, headers = {}, timeoutMs = 20000, signal, maxRedirects = 5 } = opts;
   return new Promise((resolve, reject) => {
     const u = new URL(url);
+    if (opts.hosts && (u.protocol !== 'https:' || u.port || !opts.hosts.includes(u.hostname))) { reject(new Error(`${u.host} is not where releases are kept`)); return; }
     const lib = u.protocol === 'https:' ? https : u.protocol === 'http:' ? http : null;
     if (!lib) { reject(new Error(`unsupported URL: ${url}`)); return; }
     const req = (lib as typeof https).request(u, {
@@ -87,6 +93,7 @@ export function httpGet(url: string, opts: FetchOptions = {}): Promise<http.Inco
   });
 }
 
+/** The feed at `url`; null when what is there is not a feed signed with a trusted key. */
 export async function fetchFeed(url: string, opts: FetchOptions = {}): Promise<UpdateFeed | null> {
   const res = await httpGet(url, { ...opts, headers: { 'cache-control': 'no-cache', ...opts.headers } });
   const chunks: Buffer[] = [];
@@ -97,7 +104,7 @@ export async function fetchFeed(url: string, opts: FetchOptions = {}): Promise<U
     chunks.push(c as Buffer);
   }
   try {
-    return parseFeed(JSON.parse(Buffer.concat(chunks).toString('utf8')), { allowHttp: opts.allowHttp });
+    return parseFeed(JSON.parse(Buffer.concat(chunks).toString('utf8')), opts);
   } catch {
     return null;
   }

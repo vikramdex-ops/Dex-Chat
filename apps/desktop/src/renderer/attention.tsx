@@ -5,6 +5,7 @@
 // - "While you were away" on coming back: what arrived, by conversation, to jump to or mark read.
 import { useSyncExternalStore } from 'react';
 import type { Conversation, PublicUser } from '@dex/core';
+import { authorOf } from './chat/author.ts';
 import { alertPrefs, alertUser, inQuietHours, isPopout, watchAlertPrefs } from './alerts.ts';
 import { AWAY_MIN_MS, AWAY_SHOWN, REMINDER_IDLE, REMINDER_TAG, addAway, awayFromHub, awayUpdated, attentionItems, attentionTotal, awayRows, badgeLabel, nextReminder, reminderDue, reminderText, remindMinutes, toastBook, toastShown, toastsOnReturn, toastsRead, trayTooltip, withdrawsReminder } from './attention-logic.ts';
 import type { AttentionConv, AwayItem, AwaySource, ReminderEvent, ReminderState } from './attention-logic.ts';
@@ -52,7 +53,7 @@ function syncAway(): void {
   const people = users();
   const convs = [...chatState().conversations.values()].filter((c) => c.joined && c.unread > 0).map((c): AwaySource => ({
     id: c.id, title: titleOf(c, people), unread: c.unread, mentions: c.mentions, muted: c.muted, direct: c.kind === 'direct',
-    last: c.lastMessage ? { id: c.lastMessage.id, at: c.lastMessage.createdAt, mine: c.lastMessage.authorId === meId, who: people.get(c.lastMessage.authorId)?.displayName ?? 'Someone', short: previewShort(c.lastMessage.body) } : null,
+    last: c.lastMessage ? { id: c.lastMessage.id, at: c.lastMessage.createdAt, mine: c.lastMessage.authorId === meId, who: authorOf(c.lastMessage, people) ?? 'Someone', short: previewShort(c.lastMessage.body) } : null,
     lastReplyId: c.lastReplyId ?? null,
   }));
   away = awayFromHub(away, convs, blurredAt);

@@ -12,8 +12,9 @@
 // handed over stays with the colleague. Every step is in the audit log.
 import type { DatabaseSync } from 'node:sqlite';
 import { ulid } from '@dex/core';
-import type { Departure, LeftPerson, MeetingHandover, OffboardPreview, OffboardSummary, PublicUser, Recurrence } from '@dex/core';
+import type { EventName, Departure, LeftPerson, MeetingHandover, OffboardPreview, OffboardSummary, PublicUser, Recurrence } from '@dex/core';
 import type { Store } from './store.ts';
+import type { Audience } from './guest-rules.ts';
 import type { Messaging } from './messaging.ts';
 import type { Calendar } from './calendar.ts';
 import type { HelpDesk } from './helpdesk.ts';
@@ -32,7 +33,7 @@ export interface OffboardHost {
   /** Close every connection of this person now (and the file links they were using). */
   signOut: (userId: string, reason: string) => void;
   /** An event to everyone signed in, or to administrators only. */
-  broadcast: (name: string, data: unknown, adminsOnly?: boolean) => void;
+  broadcast: (name: EventName, data: unknown, to: Audience) => void;
   /** Forget a device's background-notification token (the phone's service stops being answered). */
   forgetNotify: (deviceId: string) => void;
   /** Can this person use the office now (an approved device)? */
@@ -165,7 +166,7 @@ export class Offboarding {
       if (dev.status === 'approved') revoked.push(dev.id);
       this.h.forgetNotify(dev.id);
       audit('device.revoked', dev.id, { account: dev.account, hostname: dev.hostname, offboarding: true });
-      this.h.broadcast('device.updated', updated, true);
+      this.h.broadcast('device.updated', updated, 'admins');
     }
     s.devicesSignedOut = revoked.length;
     s.pairingCodesRevoked = Number(this.db.prepare('DELETE FROM pair_tokens WHERE user_id = ? AND used_at IS NULL').run(u.id).changes);
@@ -283,8 +284,8 @@ export class Offboarding {
       .run(id, u.id, now, me.id, to.id, mode, note, JSON.stringify(s), JSON.stringify(revoked));
     audit('person.offboarded', u.id, { account: u.account, to: to.id, meetings: mode, note, summary: s });
     const dep = this.view(this.current(u.id)!);
-    this.h.broadcast('user.left', { userId: u.id, leftAt: now, contactId: to.id });
-    this.h.broadcast('admin.offboarded', dep, true);
+    this.h.broadcast('user.left', { userId: u.id, leftAt: now, contactId: to.id }, { about: u.id });
+    this.h.broadcast('admin.offboarded', dep, 'admins');
 
     const lines = [
       s.spaces + s.moderated ? `- ${s.spaces + s.moderated} Space${s.spaces + s.moderated === 1 ? '' : 's'} to look after` : '',
@@ -314,13 +315,13 @@ export class Offboarding {
       const dev = this.h.store.device(id);
       if (!dev || dev.status !== 'revoked') continue;
       const updated = this.h.store.setDeviceStatus(id, 'approved', me.id);
-      this.h.broadcast('device.updated', updated, true);
+      this.h.broadcast('device.updated', updated, 'admins');
       restored++;
     }
     this.db.prepare('UPDATE departures SET returned_at = ?, returned_by = ? WHERE id = ?').run(now, me.id, dep.id);
     this.h.store.audit(me.id, 'person.reactivated', u.id, { account: u.account, devices: restored, departure: dep.id });
     const user = this.h.store.userById(u.id)!;
-    this.h.broadcast('user.added', user);
+    this.h.broadcast('user.added', user, { about: user.id });
     const colleague = this.h.store.userById(dep.to_id);
     this.h.system.tell(u.id, `Welcome back. ${me.displayName} gave you access to Dexterity Connect again.${colleague ? ` What was handed over to **${colleague.displayName}** when you left stays with them.` : ''}${restored ? '' : ' Your devices were removed, so join again from your PC; an administrator approves it.'}`, `offboard-back-${dep.id}`);
     return { user, devices: restored };

@@ -77,7 +77,9 @@ export function ShareDialog({ req, session, onDone }: { req: ShareRequest; sessi
     .sort((a, b) => (b.c.lastMessage?.createdAt ?? b.c.createdAt) - (a.c.lastMessage?.createdAt ?? a.c.createdAt))
     .slice(0, 30);
   const people = q ? session.users.filter((u) => u.role !== 'bot' && u.id !== meId && u.displayName.toLowerCase().includes(q.toLowerCase())).slice(0, 5) : [];
-  const usable = [...files.filter((f) => f.ok), ...sent.filter((s) => s.kind === 'file' && s.attach)];
+  // the hub takes no files from a guest: the words can still be shared
+  const guest = session.me.role === 'guest';
+  const usable = guest ? [] : [...files.filter((f) => f.ok), ...sent.filter((s) => s.kind === 'file' && s.attach)];
   const pathLines = sent.filter((s) => s.kind !== 'missing' && !s.attach).map((s) => pathLine(s.path));
   const body = [text.trim(), ...pathLines].filter(Boolean).join('\n');
   const setAttach = (path: string, attach: boolean) => setSent((list) => list.map((s) => (s.path === path ? { ...s, attach } : s)));
@@ -144,6 +146,7 @@ export function ShareDialog({ req, session, onDone }: { req: ShareRequest; sessi
           ))}
         </div>
       )}
+      {guest && (files.length > 0 || sent.some((s) => s.kind === 'file')) && <p className="faint" style={{ margin: 0 }}>Guests cannot add files. Only your message is shared.</p>}
       <textarea className="input" rows={3} maxLength={8000} value={text} onChange={(e) => setText(e.target.value)} placeholder="Add a message" />
       {chosen || person ? (
         <div className="share-to">

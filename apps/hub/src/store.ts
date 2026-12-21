@@ -18,7 +18,7 @@ interface UserRow {
 }
 interface DeviceRow {
   id: string; user_id: string; public_key: string; hostname: string; status: DeviceStatus;
-  created_at: number; last_seen: number | null; account: string; display_name: string;
+  created_at: number; last_seen: number | null; app_version?: string | null; account: string; display_name: string;
 }
 
 const SCHEMA = `
@@ -178,7 +178,7 @@ export function cacheStatements(db: DatabaseSync, max = 2000): void {
 
 const toDevice = (r: DeviceRow): DeviceRecord => ({
   id: r.id, userId: r.user_id, hostname: r.hostname, status: r.status, createdAt: r.created_at,
-  lastSeen: r.last_seen, account: r.account, displayName: r.display_name,
+  lastSeen: r.last_seen, appVersion: r.app_version ?? null, account: r.account, displayName: r.display_name,
 });
 
 const DEVICE_SELECT = `SELECT d.*, u.account, u.display_name FROM devices d JOIN users u ON u.id = d.user_id`;
@@ -194,7 +194,7 @@ export class Store {
     this.db.exec(SCHEMA);
     try { this.db.exec(`ALTER TABLE users ADD COLUMN availability TEXT NOT NULL DEFAULT 'available'`); } catch { /* already there */ }
     try { this.db.exec('ALTER TABLE profiles ADD COLUMN seat_id TEXT'); } catch { /* already there */ }
-    for (const col of ['enc_key TEXT', 'enc_sig TEXT']) { try { this.db.exec(`ALTER TABLE devices ADD COLUMN ${col}`); } catch { /* already there */ } }
+    for (const col of ['enc_key TEXT', 'enc_sig TEXT', 'app_version TEXT']) { try { this.db.exec(`ALTER TABLE devices ADD COLUMN ${col}`); } catch { /* already there */ } }
     for (const col of ['availability_until INTEGER', 'ooo TEXT', 'receipts INTEGER NOT NULL DEFAULT 1', 'status_emoji TEXT', 'guest_kind TEXT', 'guest_company TEXT', 'guest_inviter INTEGER']) { try { this.db.exec(`ALTER TABLE users ADD COLUMN ${col}`); } catch { /* already there */ } }
     // a count of changes to people, their profiles and devices (whatever part of the hub makes
     // them), so the people list is read again only after one (see activeUsers)
@@ -208,6 +208,21 @@ export class Store {
   private people: { rev: number; list: PublicUser[] } | null = null;
 
   close(): void { this.db.close(); }
+
+  /** All of these changes or none of them. Nothing may be told to anyone from inside: it might not come about. */
+  transaction<T>(work: () => T): T {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const out = work();
+      this.db.exec('COMMIT');
+      return out;
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      // the change count went back too, so a list read inside would pass for a later one
+      this.people = null;
+      throw err;
+    }
+  }
 
   meta(key: string, init: () => string): string {
     const row = this.db.prepare('SELECT value FROM meta WHERE key = ?').get(key) as { value: string } | undefined;
@@ -233,6 +248,12 @@ export class Store {
   }
 
   /** People with at least one approved device, plus integrations (bots): who colleagues can see. */
+  /** Is this a guest (a client too)? Someone the hub does not know counts as one. */
+  isGuest(id: string): boolean {
+    const u = this.activeUsers().find((x) => x.id === id) ?? this.userById(id);
+    return !u || u.role === 'guest';
+  }
+
   activeUsers(): PublicUser[] {
     // asked for many times per message sent (mentions, search text, out of office): read once per change
     const rev = (this.db.prepare('SELECT n FROM temp.people_rev').get() as { n: number }).n;
@@ -326,6 +347,10 @@ export class Store {
 
   touchDevice(id: string): void {
     this.db.prepare('UPDATE devices SET last_seen = ? WHERE id = ?').run(Date.now(), id);
+  }
+
+  setDeviceVersion(id: string, version: string): void {
+    this.db.prepare('UPDATE devices SET app_version = ? WHERE id = ?').run(version, id);
   }
 
   // ------------------------------------------------------------- bots

@@ -208,16 +208,16 @@ Ratings: **Offline** = can it work with no internet · **Fidelity** = how close 
 | 34 | Admin: user approval, roles, defaults, policies (edit window, uploads, P2P files, mention limits), usage reports | Full | 100% | M | Admin console inside the app |
 | 35 | Compliance: retention (90-day minimum), audit trail, legal hold, eDiscovery, DLP alerts, export (JSON/PDF) | Full (channels) | 90% | L | DMs excluded by design (E2E) |
 | 36 | Multi-account, tray, start at sign-in, deep links, downloads manager, update check | Full | 100% | S | Updates pushed from the hub, so no internet is needed |
-| 37 | Mobile | Office Wi-Fi only | 70% | M | Android app: chat, files, notifications through its own background connection (no Google push; see §3.5). |
-| — | **Not possible offline / out of scope**: Zia & all AI · Google Drive/WorkDrive attachments · Jira/GitHub/Zoho integrations (cloud) · PSTN phone calls · mobile push via Apple/Google · external cross-company channels | — | — | — | — |
+| 37 | Mobile | Android app, iPhone web app | 70% | M | Android app: chat, files, notifications through its own background connection (no Google push; see §3.5). iPhone and iPad: a web app on the Home Screen, with web push ([`IPHONE.md`](IPHONE.md)). Outside the office both go through the gateway. |
+| — | **Not possible offline / out of scope**: Zia & all AI · Google Drive/WorkDrive attachments · Jira/GitHub/Zoho integrations (cloud) · PSTN phone calls · mobile push via Google (the iPhone web app uses Apple's web push) · external cross-company channels | — | — | — | — |
 
 **Overall fidelity for the requested scope: about 97%** of Cliq's non-AI, non-cloud capability. The only shortfalls are
-Live Events (deferred), Office-document inline preview, and Deluge scripting (replaced by JavaScript).
+Office-document inline preview, and Deluge scripting (replaced by JavaScript).
 
-**Status against this plan (November 2026), from the code rather than the plan:**
+**Status against this plan (December 2026), from the code rather than the plan:**
 - **Not built:**
   - Office documents open in their own app; there is no inline Office preview.
-- **Being added:**
+- **Added since the plan:**
   - an in-app PDF viewer (row 17);
   - automatic hub backups;
   - offboarding;
@@ -288,7 +288,7 @@ Each phase ends with installers built by CI, a test pass, and a short demo note.
   network, office hub through the gateway, GitHub, jsDelivr) and which answered, says what to do, and links
   the download page (`dexterity-admin.github.io/dexterity-connect/#download`) as a last resort.
 - **Flow:** "Update available" → background download with progress (resumable, so a dropped download
-  continues) → SHA-512 check against the release manifest → "Restart to update" (or install on quit) → the app
+  continues) → SHA-512 check against the release manifest → "Restart to update" (or install on quit, or else at the next start on Windows, once for each version) → the app
   relaunches into the new version and shows what changed.
 - **Edge cases handled:** no network, a hub without the mirror, a corrupted or partial download, a
   version older than the installed one (refused), the disk full, a second instance running, an update

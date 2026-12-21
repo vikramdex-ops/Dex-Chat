@@ -48,6 +48,7 @@
     "./notices": "./src/notices.ts",
     "./zoho": "./src/zoho.ts",
     "./sheets": "./src/sheets.ts",
+    "./runnable": "./src/runnable.ts",
     "./share": "./src/share.ts",
     "./spaceguests": "./src/spaceguests.ts",
     "./cfsetup": "./src/cfsetup.ts",

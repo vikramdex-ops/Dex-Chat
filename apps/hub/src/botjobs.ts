@@ -6,7 +6,7 @@
 // The clock is injected (`now`), and the rules are pure functions in @dex/core/botjobs.
 import type { DatabaseSync } from 'node:sqlite';
 import { ulid } from '@dex/core';
-import type { BotFlowAnswer, BotFlowDefinition, BotJob, BotJobLane, BotJobPeople, BotJobRun, BotJobSheet, PublicUser } from '@dex/core';
+import type { EventName, BotFlowAnswer, BotFlowDefinition, BotJob, BotJobLane, BotJobPeople, BotJobRun, BotJobSheet, PublicUser } from '@dex/core';
 import { renderTemplate, testCondition } from '@dex/core/botflows';
 import { describeRule, hm, inQuiet, isWorkingDay, nextRuns, officeParts, parseSchedule, planDue, runsBetween } from '@dex/core/botjobs';
 import type { JobState, OfficeCalendar, ScheduleRule } from '@dex/core/botjobs';
@@ -62,7 +62,7 @@ export interface BotJobsDeps {
   calendar: () => OfficeCalendar;
   /** The office's days off, with their kinds and sources (holidays.ts). */
   days: Holidays;
-  deliver: (userIds: string[], name: string, data: unknown) => void;
+  deliver: (userIds: string[], name: EventName, data: unknown) => void;
   host: NetHost;
   net: BotNet;
   items: BotItems;

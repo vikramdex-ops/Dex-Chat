@@ -15,7 +15,7 @@ import crypto from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { DatabaseSync } from 'node:sqlite';
 import { ulid } from '@dex/core';
-import type { BotSession, Conversation, BotFlowAnswer, BotFlowCard, BotFlowDefinition, BotFlowInfo, BotFlowInput, BotMakerBot, BotScope, BotStats, BotStatus, Message, Ops, PublicUser, SlashCommand } from '@dex/core';
+import type { EventName, BotSession, Conversation, BotFlowAnswer, BotFlowCard, BotFlowDefinition, BotFlowInfo, BotFlowInput, BotMakerBot, BotScope, BotStats, BotStatus, Message, Ops, PublicUser, SlashCommand } from '@dex/core';
 import { BOTFLOW_DEFAULT_DAYS, BOTFLOW_NAME_RE, BotFlowError, checkAnswer, checkInput, doneLine, effectiveVars, flowPosition, hoursText, isUserVar, localDate, nextAfter, nextOpening, rememberable, renderTemplate, saveKey, startVars, stepById, stepCard, summaryLines, summaryText, validateFlow, voiceOf, withinHours } from '@dex/core/botflows';
 import type { BotFlowVars } from '@dex/core/botflows';
 import { isSealed } from '@dex/core/e2e';
@@ -34,6 +34,7 @@ import { DEFAULT_CALENDAR } from '@dex/core/botjobs';
 import type { OfficeCalendar } from '@dex/core/botjobs';
 import type { Holidays } from './holidays.ts';
 import { trailOf } from '@dex/core/botnet';
+import type { Audience } from './guest-rules.ts';
 
 export class BotFlowsError extends Error {
   readonly status: number;
@@ -172,10 +173,12 @@ export interface BotFlowsDeps {
   files: FileStore;
   desk: Desk;
   /** Tell every connected app (the list of flows changed). */
-  broadcast: (name: string, data: unknown) => void;
+  broadcast: (name: EventName, data: unknown, to: Audience) => void;
+  /** The people someone may know of: for a guest, those they share a conversation with. */
+  visibleTo: (viewer: PublicUser) => PublicUser[];
   log: (level: 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) => void;
   /** Tell some people's apps (the network sheet's pulses, the job sheet). */
-  deliver?: (userIds: string[], name: string, data: unknown) => void;
+  deliver?: (userIds: string[], name: EventName, data: unknown) => void;
   /** The office's working days, holidays and hours, in its time zone (Nib's working days). */
   calendar?: () => Pick<OfficeCalendar, 'workdays'>;
   /** The office's days off and compensatory working days (holidays.ts). */
@@ -218,6 +221,7 @@ export class BotFlows {
         return { def, bot: u.bot, ownerId: u.row.owner_id ?? null };
       },
       postCard: (bot, convId, body, kind, data) => this.postCard(bot, convId, body, kind, null, null, data as CardData),
+      closedTo: (flow, userId) => this.closedTo(flow, userId),
       refreshCard: (clientId) => this.refreshCard(clientId),
       dm: (bot, userId) => this.dm(bot, userId),
       say: (bot, convId, text) => this.say(bot, convId, text),
@@ -279,6 +283,12 @@ export class BotFlows {
     const u = this.usable(name);
     if (!u) return null;
     return { def: u.def, bot: u.bot, ownerId: u.row.owner_id ?? null, source: u.row.source, scope: u.row.scope ?? 'office', status: u.row.status ?? 'live', version: u.row.version ?? 1 };
+  }
+
+  /** A guest who is no longer in the Space a bot is shared with: nothing of it is theirs any more, what they began included. */
+  private closedTo(flow: string, userId: string): boolean {
+    const r = this.flowRow(flow);
+    return r?.scope === 'space' && this.d.store.isGuest(userId) && !this.d.messaging.members(r.space_id ?? '').includes(userId);
   }
 
   /** May this person (null: the office itself) start that bot? */
@@ -353,6 +363,8 @@ export class BotFlows {
   private canUse(r: FlowRow, me: PublicUser): boolean {
     if (r.owner_id && r.owner_id === me.id) return true;
     if (r.scope === 'private') return false;
+    // a guest: only a bot someone shared with a Space they are in, never the office's
+    if (me.role === 'guest' && r.scope !== 'space') return false;
     if (r.scope === 'space') return !!r.space_id && this.d.messaging.members(r.space_id).includes(me.id);
     return true;
   }
@@ -760,7 +772,8 @@ export class BotFlows {
   }
 
   private answerContext(me: PublicUser, def?: BotFlowDefinition | null) {
-    const people = () => this.d.store.activeUsers().filter((u) => u.role !== 'bot' && u.id !== me.id);
+    // a guest chooses among the people they know: an answer must not tell them who else works here
+    const people = () => (me.role === 'guest' ? this.d.visibleTo(me) : this.d.store.activeUsers()).filter((u) => u.role !== 'bot' && u.id !== me.id);
     return {
       now: Date.now(),
       tone: def?.persona?.tone,
@@ -1151,6 +1164,9 @@ export class BotFlows {
       return;
     }
     const flows = this.usableFlows(bot.id, author).map((r) => ({ r, def: parse<BotFlowDefinition | null>(r.def, null) })).filter((x): x is { r: FlowRow; def: BotFlowDefinition } => !!x.def);
+    // a guest talks to the bots shared with their Space; the rest, and their webhooks, are the office's
+    // (a conversation the integration itself opened with them goes on)
+    if (!s && !flows.length && author.role === 'guest') { this.say(bot, convId, `${bot.displayName} is for people in the office.`); return; }
     if (s || !flows.length) {
       // an integration with its own logic: what was written goes to its webhook
       const reply = await this.callWebhook(bot, {
@@ -1287,9 +1303,9 @@ export class BotFlows {
       ON CONFLICT(name) DO UPDATE SET def = excluded.def, source = excluded.source, updated_at = excluded.updated_at, updated_by = excluded.updated_by,
         version = excluded.version, pending_version = NULL, requested = NULL`)
       .run(def.name, bot.id, JSON.stringify(def), keep, Date.now(), actor, version);
-    if (keep === 'member' && bot.displayName !== def.title) this.d.broadcast('user.updated', this.d.store.updateUser(bot.id, { displayName: def.title }));
+    if (keep === 'member' && bot.displayName !== def.title) this.d.broadcast('user.updated', this.d.store.updateUser(bot.id, { displayName: def.title }), { about: bot.id });
     this.d.store.audit(actor, 'botflow.saved', bot.id, { flow: def.name, steps: def.steps.length, source, version });
-    this.d.broadcast('botflow.catalog', { changed: true });
+    this.d.broadcast('botflow.catalog', { changed: true }, 'staff');
     return this.info(this.flowRow(def.name)!);
   }
 
@@ -1303,7 +1319,7 @@ export class BotFlows {
     // a member's bot speaks for no one once it is gone (its old messages stay, read-only)
     if (r.source === 'member') this.d.store.revokeBotTokens(r.bot_id);
     this.d.store.audit(actor, 'botflow.removed', r.bot_id, { flow: name });
-    this.d.broadcast('botflow.catalog', { changed: true });
+    this.d.broadcast('botflow.catalog', { changed: true }, 'staff');
   }
 
   // ------------------------------------------------------------ bots members make
@@ -1333,8 +1349,8 @@ export class BotFlows {
     const account = `${MADE_PREFIX}${name}`;
     let bot = this.d.store.userByAccount(account);
     // everyone's apps learn the bot's name (and their tiles its mark) as soon as it exists
-    if (!bot) { bot = this.d.store.createUser(account, title, 'bot'); this.d.broadcast('user.added', bot); }
-    else if (bot.displayName !== title) { bot = this.d.store.updateUser(bot.id, { displayName: title }); this.d.broadcast('user.updated', bot); }
+    if (!bot) { bot = this.d.store.createUser(account, title, 'bot'); this.d.broadcast('user.added', bot, { about: bot.id }); }
+    else if (bot.displayName !== title) { bot = this.d.store.updateUser(bot.id, { displayName: title }); this.d.broadcast('user.updated', bot, { about: bot.id }); }
     // active while it has a token; no one is ever given this one
     if (!this.d.store.botActive(bot.id)) this.d.store.createBotToken(bot.id, crypto.createHash('sha256').update(crypto.randomBytes(32)).digest('hex'), me.id);
     return bot;
@@ -1403,7 +1419,7 @@ export class BotFlows {
     if (liveScope === 'space' && liveSpace && (existing?.scope !== 'space' || existing.space_id !== liveSpace)) {
       try { this.d.messaging.ensureMember(liveSpace, bot.id); this.offer(bot, def, liveSpace); } catch (err) { this.d.log('warn', 'bot offer not posted', { error: (err as Error).message }); }
     }
-    this.d.broadcast('botflow.catalog', { changed: true });
+    this.d.broadcast('botflow.catalog', { changed: true }, 'staff');
     return this.mineView(this.flowRow(def.name)!);
   }
 
@@ -1435,12 +1451,12 @@ export class BotFlows {
       const def = r.pending_version ? this.versionDef(name, r.pending_version) : null;
       this.db.prepare('UPDATE bot_flows SET scope = ?, space_id = NULL, requested = NULL, pending_version = NULL, review = ?, def = ?, version = ?, updated_at = ? WHERE name = ?')
         .run('office', review, def ? JSON.stringify(def) : r.def, r.pending_version ?? r.version, Date.now(), name);
-      if (def && this.d.store.userById(r.bot_id)?.displayName !== def.title) this.d.broadcast('user.updated', this.d.store.updateUser(r.bot_id, { displayName: def.title }));
+      if (def && this.d.store.userById(r.bot_id)?.displayName !== def.title) this.d.broadcast('user.updated', this.d.store.updateUser(r.bot_id, { displayName: def.title }), { about: r.bot_id });
     } else {
       this.db.prepare('UPDATE bot_flows SET requested = NULL, pending_version = NULL, review = ? WHERE name = ?').run(review, name);
     }
     this.d.store.audit(me.id, approve ? 'botflow.approved' : 'botflow.rejected', r.bot_id, { flow: name, version: r.pending_version ?? r.version, note });
-    this.d.broadcast('botflow.catalog', { changed: true });
+    this.d.broadcast('botflow.catalog', { changed: true }, 'staff');
     return this.info(this.flowRow(name)!);
   }
 
@@ -1455,6 +1471,10 @@ export class BotFlows {
     const isAdmin = me.role === 'owner' || me.role === 'admin';
     const admin = () => { if (!isAdmin) throw new BotFlowsError('Only administrators can do that.', 403); };
     const sid = typeof d.sessionId === 'string' ? d.sessionId : '';
+    const open = () => {
+      const flow = (this.db.prepare('SELECT flow FROM bot_sessions WHERE id = ?').get(sid) as { flow: string | null } | undefined)?.flow;
+      if (flow && this.closedTo(flow, me.id)) throw new BotFlowsError('That bot was not found.', 404);
+    };
     switch (op) {
       case 'botflow.list':
         return this.usableFlows(undefined, me).map((r) => this.info(r)) satisfies Ops['botflow.list']['res'];
@@ -1470,7 +1490,7 @@ export class BotFlows {
         // runs in progress may finish; only new runs are refused
         this.db.prepare('UPDATE bot_flows SET status = ?, updated_at = ?, updated_by = ? WHERE name = ?').run(st, Date.now(), me.id, r.name);
         this.d.store.audit(me.id, `botflow.${st === 'live' ? 'resumed' : st}`, r.bot_id, { flow: r.name });
-        this.d.broadcast('botflow.catalog', { changed: true });
+        this.d.broadcast('botflow.catalog', { changed: true }, 'staff');
         return this.info(this.flowRow(r.name)!) satisfies Ops['botflow.status']['res'];
       }
       case 'botflow.delete':
@@ -1520,17 +1540,18 @@ export class BotFlows {
       case 'botflow.marks':
         return (this.db.prepare("SELECT * FROM bot_flows WHERE source = 'member'").all() as unknown as FlowRow[])
           .map((r) => ({ r, p: parse<BotFlowDefinition | null>(r.def, null) }))
-          .filter((x) => !!x.p?.persona)
+          .filter((x) => !!x.p?.persona && (me.role !== 'guest' || this.canUse(x.r, me)))
           .map(({ r, p }) => ({ botId: r.bot_id, name: p!.title, mark: p!.persona!.mark, colour: p!.persona!.colour })) satisfies Ops['botflow.marks']['res'];
       case 'botflow.start':
         return await this.start(me, String(d.flow ?? ''), typeof d.convId === 'string' ? d.convId : null) satisfies Ops['botflow.start']['res'];
       case 'botflow.answer': {
+        open();
         const r = await this.answer(me, sid, String(d.stepId ?? ''), typeof d.value === 'string' ? d.value : String(d.value ?? ''));
         return { ok: true, done: r.done } satisfies Ops['botflow.answer']['res'];
       }
-      case 'botflow.back': await this.back(me, sid); return { ok: true } satisfies Ops['botflow.back']['res'];
+      case 'botflow.back': open(); await this.back(me, sid); return { ok: true } satisfies Ops['botflow.back']['res'];
       case 'botflow.cancel': await this.cancel(me, sid); return { ok: true } satisfies Ops['botflow.cancel']['res'];
-      case 'botflow.resume': await this.resume(me, sid, d.over === true); return { ok: true } satisfies Ops['botflow.resume']['res'];
+      case 'botflow.resume': open(); await this.resume(me, sid, d.over === true); return { ok: true } satisfies Ops['botflow.resume']['res'];
       case 'botflow.sessions':
         return (this.db.prepare("SELECT * FROM bot_sessions WHERE user_id = ? AND status = 'active' ORDER BY updated_at DESC LIMIT 50").all(me.id) as unknown as SessionRow[])
           .map((r) => this.sessionView(toS(r))) satisfies Ops['botflow.sessions']['res'];
@@ -1571,7 +1592,7 @@ export class BotFlows {
         this.db.prepare('UPDATE bot_flows SET enabled = ?, updated_at = ?, updated_by = ? WHERE name = ?').run(on ? 1 : 0, Date.now(), me.id, r.name);
         if (!on) for (const s of (this.db.prepare("SELECT * FROM bot_sessions WHERE flow = ? AND status = 'active'").all(r.name) as unknown as SessionRow[]).map(toS)) this.end(s, 'cancelled');
         this.d.store.audit(me.id, on ? 'botflow.enabled' : 'botflow.disabled', r.bot_id, { flow: r.name });
-        this.d.broadcast('botflow.catalog', { changed: true });
+        this.d.broadcast('botflow.catalog', { changed: true }, 'staff');
         return this.info(this.flowRow(r.name)!) satisfies Ops['admin.botflows.enable']['res'];
       }
       case 'admin.botflows.remove':

@@ -7,6 +7,7 @@
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import crypto from 'node:crypto';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
@@ -215,16 +216,20 @@ export class Llm {
 
   private async write(f: LlmFile, part: string, res: Response, hash: crypto.Hash, got: number, progress: (got: number) => void): Promise<void> {
     const out = fs.createWriteStream(part, { flags: got ? 'a' : 'w' });
+    // a disk that is full (or a file that cannot be made) fails the download, not the hub
+    let outError: Error | null = null;
+    out.on('error', (e) => { outError = e; });
     let last = 0;
     try {
       for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
         hash.update(chunk);
         got += chunk.length;
-        if (!out.write(chunk)) await new Promise<void>((r) => out.once('drain', () => r()));
+        if (outError) throw outError;
+        if (!out.write(chunk)) await once(out, 'drain');
         if (Date.now() - last > 500) { last = Date.now(); progress(got); }
       }
     } finally {
-      await new Promise<void>((r, j) => out.end((e?: Error | null) => (e ? j(e) : r())));
+      await new Promise<void>((r, j) => out.end((e?: Error | null) => (e ? j(outError ?? e) : r())));
     }
     const sum = hash.digest('hex');
     if (got !== f.size || sum !== f.sha256) { fs.rmSync(part, { force: true }); throw new Error('The downloaded model did not match its checksum; it was removed.'); }
@@ -321,6 +326,13 @@ export class Llm {
     this.loadedFile = this.file(m);
     let tail = '';
     p.stderr?.on('data', (b: Buffer) => { tail = (tail + b.toString()).slice(-2000); });
+    // Windows would not start it: there is no exit to wait for
+    p.on('error', (err) => {
+      tail = err.message;
+      if (this.proc === p) { this.proc = null; this.loadedFile = ''; }
+      this.log('warn', 'llama-server could not be started', { error: err.message });
+      this.emit();
+    });
     p.on('exit', (code) => {
       if (this.proc === p) { this.proc = null; this.loadedFile = ''; }
       if (code) this.log('warn', 'llama-server stopped', { code, tail: tail.slice(-400) });

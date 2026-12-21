@@ -11,6 +11,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createIdentity } from '@dex/core';
 import { HubClient } from '@dex/core/client';
 import type { Message } from '@dex/core';
+import { newUpdateKey, signFeed } from '@dex/core/updates';
 import { office, until, nextEvent, me, send, cleanups } from './office.ts';
 
 let gateway: { url: string; stop: () => Promise<void> } | null = null;
@@ -175,17 +176,18 @@ test('from outside the office: join, approval, messages both ways, files, and th
 
 test('from outside the office: the update mirror through the gateway (feed, then the build in two ranges)', async (t) => {
   if (skip) { t.skip(skip); return; }
+  const key = newUpdateKey();
   // a hub whose mirror already holds a build (the public feed itself is never asked here)
-  const { hub, owner, dir } = await office({ updates: { firstCheckDelayMs: 3_600_000 } });
+  const { hub, owner, dir } = await office({ updates: { firstCheckDelayMs: 3_600_000, trustedKeys: [key.publicKey] } });
   const apk = new Uint8Array(300_000).map((_, i) => (i * 7) % 253);
   const sha512 = crypto.createHash('sha512').update(apk).digest('base64');
   const version = '0.1.120';
   fs.mkdirSync(path.join(dir, 'updates', 'files', version), { recursive: true });
   fs.writeFileSync(path.join(dir, 'updates', 'files', version, `DexterityConnect-${version}.apk`), apk);
-  fs.writeFileSync(path.join(dir, 'updates', 'stable.json'), JSON.stringify({
+  fs.writeFileSync(path.join(dir, 'updates', 'stable.json'), JSON.stringify(signFeed({
     schema: 1, channel: 'stable', version, releasedAt: '2026-11-19T00:00:00Z', notes: 'Through the gateway',
     assets: [{ platform: 'android', file: `DexterityConnect-${version}.apk`, url: `https://github.com/dexterity-admin/dexterity-connect/releases/download/v${version}/DexterityConnect-${version}.apk`, size: apk.length, sha512 }],
-  }));
+  }, key.privateKey)));
   await owner.request('admin.remote.set', { url: gateway!.url, enabled: true });
   await connected(owner);
   const phone = outside('ravi-phone', hub, await deadPort());

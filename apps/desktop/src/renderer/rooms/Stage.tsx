@@ -21,7 +21,7 @@ import type { BackgroundId } from './backgrounds.ts';
 import { AudioOut, Clock, Glyph, Video } from './parts.tsx';
 import { ScreenPicker } from './RoomUi.tsx';
 import { confirmAction } from '../confirm.tsx';
-import { addConversation, chatState, useChat } from '../chat/store.ts';
+import { addConversation, amGuest, chatState, useChat } from '../chat/store.ts';
 import { recordSupported, startRecording, stopRecording, useRecorder } from './recorder.ts';
 import { usePolicy } from '../policy.ts';
 import { LobbySheet } from '../meet/Lobby.tsx';
@@ -344,7 +344,7 @@ function RoomSheet({ users: officeUsers, title, onOpenConversation, meDevice, me
   const ringAnyone = room.meetingKind === 'instant' && isHost;
   // a call in a Direct conversation is not written down; anyone in it may ask the others to make it a meeting that is
   const ask = room.writeAsk;
-  const canAskWrite = !room.transcribe && !room.writtenFrom && convKind === 'direct' && !room.purpose && !room.parentId
+  const canAskWrite = !amGuest() && !room.transcribe && !room.writtenFrom && convKind === 'direct' && !room.purpose && !room.parentId
     && (!room.meetingKind || room.meetingKind === 'conversation') && policy.allowTranscription !== false && others.length > 0;
   const askWrite = () => run(window.dex.request('room.write.ask', { roomId: room.id }).then(() => toast('Asked. It becomes a meeting when everyone here agrees.')));
   const answerWrite = (agree: boolean) => run(window.dex.request('room.write.answer', { roomId: room.id, agree }));

@@ -132,7 +132,8 @@ export default {
     const asset = path.match(ASSET_RE);
     if (asset) return siteAsset(asset[1], req);
     if (path === '/health') return text('Dexterity Connect gateway\n');
-    if (path === '/join') return joinPage();
+    // a relay that cannot answer must not take this page down: it then says there is no browser page
+    if (path === '/join') return joinPage(safeOrigin((await homeOf(env).catch(() => null))?.site ?? ''));
     if (path === '/hub' || path.startsWith('/hub/') || path.startsWith('/c/')) {
       const m = path.match(new RegExp(`^/(hub|c)/(${ID_RE})$`));
       if (!m) return text('Not found\n', 404);
@@ -593,21 +594,26 @@ export class Relay extends DurableObject<Env> {
 /** /app/ before the office's meeting site exists: what to do, in words (the iPhone app is served from the site). */
 function appNotReady(): Response {
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="color-scheme" content="light dark"><meta name="robots" content="noindex"><title>Dexterity Connect for iPhone</title><style>
+<meta name="color-scheme" content="light dark"><meta name="robots" content="noindex"><title>Dexterity Connect</title><style>
 body{margin:0;font:16px/1.5 system-ui,sans-serif;background:#eef3f3;color:#15191b;display:grid;place-items:center;min-height:100vh}
 @media(prefers-color-scheme:dark){body{background:#0e1b1d;color:#e8f2f3}.card{background:#172729!important;border-color:#2b4447!important}}
 .card{max-width:420px;margin:16px;padding:24px;background:#fff;border:1px solid #c9d6d7}h1{font-size:20px;margin:0 0 8px}
 </style></head><body><div class="card"><h1>Not ready yet</h1>
-<p>Dexterity Connect for iPhone is served from your office's meeting site, which has not been set up.</p>
-<p>Ask your administrator to open the Control room, then Outside the office, and choose <b>Set up with Cloudflare</b> (or <b>Update the gateway</b>). Then scan the code on your PC again.</p></div></body></html>`;
+<p>Dexterity Connect in the browser and on iPhone is served from the office's meeting site, which has not been set up.</p>
+<p><b>Invited as a guest?</b> Ask the person who invited you to let you know when the page is ready, then open your link again. There is nothing else you need.</p>
+<p><b>From the office?</b> Ask your administrator to open the Control room, then Outside the office, and choose <b>Set up with Cloudflare</b> (or <b>Update the gateway</b>). Then scan the code on your PC again.</p></div></body></html>`;
   return new Response(html, {
     status: 503,
     headers: { 'content-type': 'text/html; charset=utf-8', ...SECURITY_HEADERS, 'retry-after': '3600', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" },
   });
 }
 
-/** /join#DXC1-…: a QR code on a colleague's screen leads here; it opens the app with the code. */
-function joinPage(): Response {
+/**
+ * /join#DXC1-…: a QR code on a colleague's screen leads here; it opens the app with the code. A code that
+ * carries a guest's invite goes to the browser page instead (guests join in the browser only and are never
+ * asked to install anything). Only this page can tell which it is: the #fragment never reaches a server.
+ */
+function joinPage(site: string | null): Response {
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Dexterity Connect</title><style>
 :root{color-scheme:light dark;--a:#1c7680}body{margin:0;font:16px/1.5 system-ui,sans-serif;background:#f4f6f6;color:#15191b;display:grid;place-items:center;min-height:100vh}
@@ -616,13 +622,25 @@ function joinPage(): Response {
 h1{font-size:22px;margin:0 0 8px}a.btn,button{display:block;width:100%;box-sizing:border-box;text-align:center;padding:12px;border-radius:10px;border:0;margin-top:12px;font:600 15px system-ui;cursor:pointer;text-decoration:none}
 a.btn{background:var(--a);color:#fff}button{background:transparent;color:inherit;border:1px solid rgba(127,127,127,.4)}code{word-break:break-all;font-size:12px;opacity:.75}
 </style></head><body><div class="card"><h1>Join Dexterity Connect</h1>
+<noscript><p>This page needs JavaScript. Switch it on for this site, then open your link again.</p></noscript>
+<section id="staff" hidden>
 <p>Install Dexterity Connect, then open it with this code. Your office administrator approves the new device before it can see anything.</p>
 <a class="btn" id="open" href="#">Open Dexterity Connect</a><button id="copy">Copy the setup code</button>
 <p><a href="https://github.com/dexterity-admin/dexterity-connect/releases/latest" rel="noreferrer">Download the app</a></p>
-<p><code id="code"></code></p></div>
+<p><code id="code"></code></p></section>
+<section id="guest" hidden>
+<p>You are invited as a guest. You join in your browser, and there is nothing to install, but this office has not set up its browser page yet.</p>
+<p>Ask the person who invited you to let you know when it is ready, then open this link again.</p></section>
+<section id="none" hidden>
+<p>This link has no complete code in it. Open the whole link you were sent, or ask the person who sent it for a new one.</p></section></div>
 <script>
+const site=${JSON.stringify(site).replace(/</g, '\\u003c')};
 const code=(location.hash.slice(1).match(/DXC1-[A-Za-z0-9_-]+/)||[''])[0];
-document.getElementById('code').textContent=code||'No setup code in this link.';
+let kind='none';
+try{const j=JSON.parse(atob(code.slice(5).replace(/-/g,'+').replace(/_/g,'/')));kind=j.i?'guest':j.u&&j.h?'staff':'none'}catch{}
+if(kind==='guest'&&site)location.replace(site+'/app/#'+code);
+else document.getElementById(kind).hidden=false;
+document.getElementById('code').textContent=code;
 document.getElementById('open').href='dexconnect://remote?code='+encodeURIComponent(code);
 document.getElementById('copy').onclick=()=>navigator.clipboard.writeText(code).then(()=>{document.getElementById('copy').textContent='Copied'});
 </script></body></html>`;
@@ -681,7 +699,7 @@ function landingPage(ref: string, url: URL): Response {
 <title>Dexterity Meet</title><meta name="description" content="A meeting with Dexterity Design Services. Join from your browser.">
 <link rel="icon" href="${A(SITE_NAMES.mark)}" type="image/svg+xml">${display ? `<link rel="preload" href="${A(display)}" as="font" type="font/woff2" crossorigin>` : ''}
 <link rel="stylesheet" href="${A(SITE_NAMES.landingCss)}"></head>
-<body><div id="app" data-ref="${ref}" data-mark="${A(SITE_NAMES.mark)}" data-room-js="${A(SITE_NAMES.roomJs)}" data-room-css="${A(SITE_NAMES.roomCss)}"><noscript>This meeting page needs JavaScript. Switch it on for this site, or join from the Dexterity Connect app.</noscript></div><script src="${A(SITE_NAMES.landingJs)}" defer></script></body></html>`;
+<body><div id="app" data-ref="${ref}" data-mark="${A(SITE_NAMES.mark)}" data-room-js="${A(SITE_NAMES.roomJs)}" data-room-css="${A(SITE_NAMES.roomCss)}"><noscript>This meeting page needs JavaScript. Switch it on for this site, then open your link again.</noscript></div><script src="${A(SITE_NAMES.landingJs)}" defer></script></body></html>`;
   return new Response(html, { headers: pageHeaders(url, true) });
 }
 

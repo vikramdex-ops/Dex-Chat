@@ -23,6 +23,7 @@ import { createRequire } from 'node:module';
 import { createIdentity, signWith } from '../../../packages/core/src/index.ts';
 import { createEncKeys } from '../../../packages/core/src/e2e.ts';
 import { E2EClient } from '../../../packages/core/src/e2e-client.ts';
+import { newUpdateKey, signFeed } from '../../../packages/core/src/feed-sign.ts';
 import { HubClient } from '../../../packages/core/src/hub-client.ts';
 import type { CloudBundle } from '../../../apps/hub/src/cfdeploy.ts';
 import type { DiskLayout, DiskVolume } from '../../../apps/hub/src/firstrun.ts';
@@ -55,13 +56,14 @@ const W = 1440, H = 900;
 const HUB_RUNNING = '0.1.26111409', HUB_NEXT = '0.1.26111712';
 process.env.DEX_HUB_BUILD_VERSION ??= HUB_RUNNING;
 // the release feed, offering the next hub setup
+const updateKey = newUpdateKey();
 const hubExe = Buffer.concat([Buffer.from('MZ'), crypto.randomBytes(200_000)]);
 const hubExeName = `DexterityConnectHub-Setup-${HUB_NEXT}.exe`;
 const feed = http.createServer((req, res) => {
   const base = `http://127.0.0.1:${(feed.address() as net.AddressInfo).port}`;
   if (req.url === '/stable.json') {
-    res.end(JSON.stringify({ schema: 1, channel: 'stable', version: HUB_NEXT, releasedAt: new Date().toISOString(), notes: `Hub ${HUB_NEXT}`,
-      assets: [{ platform: 'hub-win-x64', file: hubExeName, url: `${base}/${hubExeName}`, size: hubExe.length, sha512: crypto.createHash('sha512').update(hubExe).digest('base64') }] }));
+    res.end(JSON.stringify(signFeed({ schema: 1, channel: 'stable', version: HUB_NEXT, releasedAt: new Date().toISOString(), notes: `Hub ${HUB_NEXT}`,
+      assets: [{ platform: 'hub-win-x64', file: hubExeName, url: `${base}/${hubExeName}`, size: hubExe.length, sha512: crypto.createHash('sha512').update(hubExe).digest('base64') }] }, updateKey.privateKey)));
     return;
   }
   if (req.url === `/${hubExeName}`) { res.end(hubExe); return; }
@@ -107,7 +109,7 @@ const hubDir = fs.mkdtempSync(path.join(fs.existsSync('/dev/shm') ? '/dev/shm' :
 const hub = new Hub({
   dataDir: hubDir, updates: false, port: 0, discoveryPort: false,
   firstRun: { detector: async () => disks, dataDrive: 'D', folderOn: () => backupDir, lockDown: async () => {} },
-  hubUpdate: { feedUrls: { stable: `${feedBase}/stable.json`, beta: `${feedBase}/beta.json` }, allowHttp: true, unsupported: null, version: HUB_RUNNING, firstCheckDelayMs: 1e9, launcher: async () => {} },
+  hubUpdate: { feedUrls: { stable: `${feedBase}/stable.json`, beta: `${feedBase}/beta.json` }, allowHttp: true, trustedKeys: [updateKey.publicKey], unsupported: null, version: HUB_RUNNING, firstCheckDelayMs: 1e9, launcher: async () => {} },
   cloudflare: { bundle, endpoints: { api: cf.apiBase, rtc: cf.rtcBase, workersDev: () => cf.workersDevUrl, pagesDev: () => cf.pagesDevUrl }, waits: { addressMs: 20_000, connectMs: 20_000, deployMs: 3000, pollMs: 300 } },
 });
 await hub.start();

@@ -266,7 +266,7 @@ export function Admin({ state, session }: { state: AppState; session: Session })
 
       {tab === 'devices' && (
         <div className="list">
-          <div className="list-row devices list-head"><span /><span>Person</span><span>PC</span><span>Status</span><span>Last seen</span><span /></div>
+          <div className="list-row devices list-head"><span /><span>Person</span><span>PC</span><span>Status</span><span>Version</span><span>Last seen</span><span /></div>
           {devices.map((d) => (
             <div key={d.id} className="list-row devices">
               <Avatar user={{ id: d.userId, displayName: d.displayName }} size="sm" />
@@ -276,6 +276,7 @@ export function Admin({ state, session }: { state: AppState; session: Session })
               </div>
               <div>{d.hostname}{d.id === session.deviceId && <span className="chip accent" style={{ marginLeft: 8 }}>This PC</span>}</div>
               <span><span className={`chip ${STATUS_CHIP[d.status].cls}`}>{STATUS_CHIP[d.status].label}</span></span>
+              <span className="faint" translate="no">{d.appVersion ?? '—'}</span>
               <span className="faint">{relativeTime(d.lastSeen)}</span>
               <span>
                 {d.status === 'approved' && d.id !== session.deviceId && (

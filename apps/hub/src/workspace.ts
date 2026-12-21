@@ -3,7 +3,7 @@
 // append-only log of drawing operations, relayed live to everyone in the conversation).
 import type { DatabaseSync } from 'node:sqlite';
 import { ulid } from '@dex/core';
-import type { Board, BoardOp, Note, NoteSummary, Ops, PublicUser } from '@dex/core';
+import type { EventName, Board, BoardOp, Note, NoteSummary, Ops, PublicUser } from '@dex/core';
 import type { Messaging } from './messaging.ts';
 
 export class WorkspaceError extends Error {}
@@ -91,7 +91,7 @@ export function cleanOp(raw: unknown): BoardOp {
 export class Workspace {
   private readonly db: DatabaseSync;
   private readonly messaging: Messaging;
-  private readonly deliver: (userIds: string[], name: string, data: (userId: string) => unknown) => void;
+  private readonly deliver: (userIds: string[], name: EventName, data: (userId: string) => unknown) => void;
 
   constructor(db: DatabaseSync, messaging: Messaging, deliver: Workspace['deliver']) {
     this.db = db;
@@ -108,6 +108,12 @@ export class Workspace {
     const r = typeof id === 'string' ? this.db.prepare('SELECT * FROM notes WHERE id = ?').get(id) as NoteRow | undefined : undefined;
     if (!r || (r.conv_id ? !this.messaging.isMember(r.conv_id, me.id) : r.owner_id !== me.id)) throw new WorkspaceError('Note not found.');
     return r;
+  }
+
+  /** Guests of two companies left alone in a conversation read what is there, and write nothing more (messaging.ts). */
+  private mayWrite(convId: string | null, me: PublicUser): void {
+    const apart = convId ? this.messaging.guestsApart(convId, me.id) : null;
+    if (apart) throw new WorkspaceError(apart);
   }
 
   private audience(r: { conv_id: string | null; owner_id: string }): string[] {
@@ -150,6 +156,7 @@ export class Workspace {
         let r: NoteRow;
         if (typeof d.id === 'string') {
           const cur = this.note(d.id, me);
+          this.mayWrite(cur.conv_id, me);
           if (typeof d.baseVersion === 'number' && d.baseVersion !== cur.version) {
             throw new WorkspaceError(`CONFLICT: changed meanwhile (version ${cur.version}).`);
           }
@@ -158,6 +165,7 @@ export class Workspace {
         } else {
           const convId = typeof d.convId === 'string' ? d.convId : null;
           if (convId && !this.messaging.isMember(convId, me.id)) throw new WorkspaceError('Conversation not found.');
+          this.mayWrite(convId, me);
           const n = (this.db.prepare('SELECT COUNT(*) AS n FROM notes WHERE owner_id = ?').get(me.id) as { n: number }).n;
           if (n >= 2000) throw new WorkspaceError('You have too many notes. Delete some first.');
           const id = ulid();
@@ -187,6 +195,7 @@ export class Workspace {
       case 'board.create': {
         const convId = String(d.convId);
         if (!this.messaging.isMember(convId, me.id)) throw new WorkspaceError('Conversation not found.');
+        this.mayWrite(convId, me);
         const n = (this.db.prepare('SELECT COUNT(*) AS n FROM boards WHERE conv_id = ?').get(convId) as { n: number }).n;
         if (n >= 100) throw new WorkspaceError('This conversation already has 100 whiteboards.');
         const id = ulid();
@@ -199,6 +208,7 @@ export class Workspace {
 
       case 'board.rename': {
         const r = this.board(d.boardId, me);
+        this.mayWrite(r.conv_id, me);
         this.db.prepare('UPDATE boards SET title = ? WHERE id = ?').run(title(d.title, r.title), r.id);
         const b = this.boardView(this.db.prepare('SELECT * FROM boards WHERE id = ?').get(r.id) as unknown as BoardRow);
         this.deliver(this.messaging.members(r.conv_id), 'board.updated', () => b);
@@ -225,6 +235,7 @@ export class Workspace {
 
       case 'board.draw': {
         const r = this.board(d.boardId, me);
+        this.mayWrite(r.conv_id, me);
         const op = cleanOp(d.op);
         const last = (this.db.prepare('SELECT MAX(seq) AS s FROM board_ops WHERE board_id = ?').get(r.id) as { s: number | null }).s ?? 0;
         if (last >= MAX_OPS && op.t !== 'clear') throw new WorkspaceError('This whiteboard is full. Clear it or start a new one.');

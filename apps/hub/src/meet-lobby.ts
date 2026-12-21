@@ -8,7 +8,7 @@
 //
 // Also the lighter "joined" notice: someone came into a meeting you organise while you are not in it.
 import { formatMeetingId, isWebGuest, knockWho, ulid } from '@dex/core';
-import type { HostedLive, JoinedNotice, KnockState, KnockView, LobbyBoard, PublicUser, RoomInfo } from '@dex/core';
+import type { EventName, HostedLive, JoinedNotice, KnockState, KnockView, LobbyBoard, PublicUser, RoomInfo } from '@dex/core';
 import type { Meeting } from './meetings.ts';
 import type { LobbySnapshot } from './rooms.ts';
 
@@ -50,7 +50,7 @@ export interface LobbyDeps {
   guestName(userId: string): string | null;
   /** The position a browser guest typed beside their name, or null. */
   guestPosition?(userId: string): string | null;
-  deliver(userIds: string[], name: string, data: unknown): void;
+  deliver(userIds: string[], name: EventName, data: unknown): void;
   /** A card in someone's conversation with Nib (once per knock and person); false when Nib cannot reach them. */
   card(userId: string, ref: string, body: string): boolean;
   /** The cards changed (the apps fetch them again). */

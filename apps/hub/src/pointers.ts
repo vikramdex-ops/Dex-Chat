@@ -2,7 +2,7 @@
 // looking (by device), who presents (whoever opened it first) and whether pointers are on, and
 // passes each pointer message to the other viewers. It never stores them. Rooms carry their own
 // pointers over the data channel (rooms.ts `room.data` when there is none).
-import type { PointSession, PublicUser } from '@dex/core';
+import type { EventName, PointSession, PublicUser } from '@dex/core';
 import type { FileStore } from './files.ts';
 import type { Messaging } from './messaging.ts';
 import type { DatabaseSync } from 'node:sqlite';
@@ -15,8 +15,10 @@ export interface PointerHost {
   db: DatabaseSync;
   files: FileStore;
   messaging: Messaging;
-  deliverToDevice(deviceId: string, name: string, data: unknown): void;
-  deliver(userIds: string[], name: string, data: unknown): void;
+  deliverToDevice(deviceId: string, name: EventName, data: unknown): void;
+  deliver(userIds: string[], name: EventName, data: unknown): void;
+  /** May the first person know of the second? (A guest, only of those they share a conversation with.) */
+  sees(viewerId: string, id: string): boolean;
 }
 
 const MAX_SURFACES = 500;
@@ -37,13 +39,14 @@ export class Pointers {
     return b && this.host.messaging.isMember(b.conv_id, userId) ? b.conv_id : false;
   }
 
-  private view(s: Surface): PointSession {
-    return { surface: s.id, presenter: s.presenter, enabled: s.enabled, viewers: [...s.viewers].map(([deviceId, userId]) => ({ userId, deviceId })) };
+  /** As one person sees it: a guest, only the viewers they share a conversation with (sees). */
+  private view(s: Surface, viewer: string): PointSession {
+    const known = [...s.viewers].filter(([, userId]) => this.host.sees(viewer, userId));
+    return { surface: s.id, presenter: this.host.sees(viewer, s.presenter) ? s.presenter : '', enabled: s.enabled, viewers: known.map(([deviceId, userId]) => ({ userId, deviceId })) };
   }
 
   private announce(s: Surface): void {
-    const v = this.view(s);
-    for (const dev of s.viewers.keys()) this.host.deliverToDevice(dev, 'point.session', v);
+    for (const [dev, userId] of s.viewers) this.host.deliverToDevice(dev, 'point.session', this.view(s, userId));
   }
 
   private viewing(surface: unknown, deviceId: string): Surface {
@@ -80,7 +83,7 @@ export class Pointers {
         if (!s.viewers.has(deviceId) && s.viewers.size >= MAX_VIEWERS) throw new PointerError(`Up to ${MAX_VIEWERS} people can look together.`);
         s.viewers.set(deviceId, me.id);
         // ask the conversation to look too (a file: only people who can open it hear about it)
-        if (d.invite === true && typeof d.convId === 'string' && this.host.messaging.isMember(d.convId, me.id)) {
+        if (d.invite === true && typeof d.convId === 'string' && this.host.messaging.isMember(d.convId, me.id) && !this.host.messaging.guestsApart(d.convId, me.id)) {
           const key = `${s.id}:${me.id}`;
           const last = this.invited.get(key) ?? 0;
           if (Date.now() - last > 30_000) {
@@ -92,7 +95,7 @@ export class Pointers {
           }
         }
         this.announce(s);
-        return this.view(s);
+        return this.view(s, me.id);
       }
       case 'point.leave': {
         this.dropDevice(deviceId, typeof d.surface === 'string' ? d.surface : undefined);
@@ -104,7 +107,7 @@ export class Pointers {
         if (this.limited(deviceId, 40)) return { ok: true, limited: true };
         if (!s.enabled && s.presenter !== me.id) return { ok: true, off: true };
         const evt = { surface: s.id, fromDevice: deviceId, fromUser: me.id, data: d.data ?? null };
-        for (const dev of s.viewers.keys()) if (dev !== deviceId) this.host.deliverToDevice(dev, 'point.data', evt);
+        for (const [dev, userId] of s.viewers) if (dev !== deviceId && this.host.sees(userId, me.id)) this.host.deliverToDevice(dev, 'point.data', evt);
         return { ok: true };
       }
       case 'point.set': {
@@ -112,10 +115,18 @@ export class Pointers {
         if (s.presenter !== me.id) throw new PointerError('Only the person presenting can turn pointers on or off.');
         s.enabled = d.enabled === true;
         this.announce(s);
-        return this.view(s);
+        return this.view(s, me.id);
       }
     }
     return undefined;
+  }
+
+  /** A guest is no longer in a conversation: they stop looking at what they may not open any more. */
+  recheck(userId: string): void {
+    for (const s of [...this.surfaces.values()]) {
+      const mine = [...s.viewers].filter(([, u]) => u === userId).map(([dev]) => dev);
+      if (mine.length && this.allowed(s.kind, s.target, userId) === false) for (const dev of mine) this.dropDevice(dev, s.id);
+    }
   }
 
   /** A device stopped looking (or disconnected): the next viewer presents if the presenter left. */

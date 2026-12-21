@@ -7,7 +7,7 @@
 // The rules are in @dex/core/botnet, shared with the bot maker.
 import type { DatabaseSync } from 'node:sqlite';
 import { ulid } from '@dex/core';
-import type { BotAsk, BotFlowAnswer, BotFlowCard, BotFlowDefinition, BotFlowInfo, BotHandoff, BotHop, BotItem, BotLinkKind, BotLinkStatus, BotNetExchange, BotNetMap, BotRelayView, BotScope, BotSkill, BotStageBot, BotSubscription, BotTag, PublicUser } from '@dex/core';
+import type { EventName, BotAsk, BotFlowAnswer, BotFlowCard, BotFlowDefinition, BotFlowInfo, BotHandoff, BotHop, BotItem, BotLinkKind, BotLinkStatus, BotNetExchange, BotNetMap, BotRelayView, BotScope, BotSkill, BotStageBot, BotSubscription, BotTag, PublicUser } from '@dex/core';
 import { checkAnswer, localDate, renderTemplate, saveKey, summaryLines } from '@dex/core/botflows';
 import type { BotFlowVars } from '@dex/core/botflows';
 import { NET_RATE, NET_TIMEOUT_MS, RateWindow, SYSTEM_BOTS, SYSTEM_SKILLS, answerWords, askRefusal, askWords, carryFor, declaredLinks, extendTrail, handoffRefusal, inputsFor, loopRefusal, skillBot, skillsOf, tagLetters, trailOf, withTimeout } from '@dex/core/botnet';
@@ -99,7 +99,7 @@ export interface BotNetDeps {
   host: NetHost;
   log: (level: 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) => void;
   now: () => number;
-  deliver: (userIds: string[], name: string, data: unknown) => void;
+  deliver: (userIds: string[], name: EventName, data: unknown) => void;
   calendar: () => OfficeCalendar;
 }
 

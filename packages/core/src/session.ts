@@ -49,6 +49,8 @@ export interface SessionOptions {
   publicKey: string;
   sign: Signer;
   account: WindowsAccount;
+  /** The app's version, for the list of devices in the Control room. */
+  version?: string;
   open: OpenSocket;
   /** Opens the hub through the internet gateway (target.remote), when the office network fails. */
   openRemote?: OpenSocket;
@@ -105,7 +107,7 @@ export class HubSession extends Emitter {
 
   constructor(opts: SessionOptions) {
     super();
-    this.opts = { ...opts, requestTimeoutMs: opts.requestTimeoutMs ?? 15000, maxBackoffMs: opts.maxBackoffMs ?? 15000, invite: opts.invite ?? '', pair: opts.pair ?? '' };
+    this.opts = { ...opts, requestTimeoutMs: opts.requestTimeoutMs ?? 15000, maxBackoffMs: opts.maxBackoffMs ?? 15000, invite: opts.invite ?? '', pair: opts.pair ?? '', version: opts.version ?? '' };
   }
 
   get session(): Session | null {
@@ -335,11 +337,11 @@ export class HubSession extends Emitter {
         if (frame.hub.remote?.url) target.remote = { url: frame.hub.remote.url, hubId: frame.hub.id };
         else if (frame.hub.remote === null && this.via === 'lan') delete target.remote;
         if (JSON.stringify(target.remote ?? null) !== was) this.emit('pinned', { ...target });
-        this.send({ t: 'auth', deviceId: this.opts.deviceId, sig: await this.proof() });
+        this.send({ t: 'auth', deviceId: this.opts.deviceId, sig: await this.proof(), ...(this.opts.version ? { version: this.opts.version } : {}) });
         break;
       }
       case 'unknown':
-        this.send({ t: 'register', deviceId: this.opts.deviceId, publicKey: this.opts.publicKey, account: this.opts.account, sig: await this.proof(), ...(this.opts.invite ? { invite: this.opts.invite } : {}), ...(this.opts.pair ? { pair: this.opts.pair } : {}) });
+        this.send({ t: 'register', deviceId: this.opts.deviceId, publicKey: this.opts.publicKey, account: this.opts.account, sig: await this.proof(), ...(this.opts.version ? { version: this.opts.version } : {}), ...(this.opts.invite ? { invite: this.opts.invite } : {}), ...(this.opts.pair ? { pair: this.opts.pair } : {}) });
         break;
       case 'pending':
         this.setState({ kind: 'pending', target, position: frame.position });
@@ -375,8 +377,8 @@ export class HubSession extends Emitter {
     if (this.state.kind !== 'ready') return;
     const session = this.state.session;
     const upsert = (u: PublicUser) => {
-      const i = session.users.findIndex((x) => x.id === u.id);
-      if (i >= 0) session.users[i] = u; else session.users.push(u);
+      // a new list each time: the browser app holds this very object, and redraws names only when the list is another one
+      session.users = session.users.some((x) => x.id === u.id) ? session.users.map((x) => (x.id === u.id ? u : x)) : [...session.users, u];
       if (u.id === session.me.id) session.me = u;
     };
     if (name === 'presence') {
@@ -405,6 +407,8 @@ export class HubSession extends Emitter {
       session.users = session.users.filter((u) => u.id !== userId);
       session.online = session.online.filter((u) => u !== userId);
       session.away = (session.away ?? []).filter((u) => u !== userId);
+      session.inRoom = (session.inRoom ?? []).filter((u) => u !== userId);
+      session.inMeeting = (session.inMeeting ?? []).filter((u) => u !== userId);
     } else {
       return;
     }

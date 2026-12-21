@@ -4,7 +4,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { ulid } from '@dex/core';
 import { isSealed } from '@dex/core/e2e';
-import type { KeepKind, Ops, PublicUser, Reminder, RepeatRule, SavedMessage, ScheduledMessage } from '@dex/core';
+import type { EventName, KeepKind, Ops, PublicUser, Reminder, RepeatRule, SavedMessage, ScheduledMessage } from '@dex/core';
 import { KEEP_KINDS } from '@dex/core';
 import type { FileStore } from './files.ts';
 import { MsgError } from './messaging.ts';
@@ -80,7 +80,7 @@ export class Desk {
   private readonly db: DatabaseSync;
   private readonly messaging: Messaging;
   private readonly files: FileStore;
-  private readonly deliver: (userIds: string[], name: string, data: (userId: string) => unknown) => void;
+  private readonly deliver: (userIds: string[], name: EventName, data: (userId: string) => unknown) => void;
   private readonly user: (id: string) => PublicUser | null;
 
   constructor(db: DatabaseSync, messaging: Messaging, files: FileStore, deliver: Desk['deliver'], user: Desk['user']) {

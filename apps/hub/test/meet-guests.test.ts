@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import type { GuestDown, GuestLinkView, MeetingInfo, RoomChatLine, RoomInfo } from '@dex/core';
 import type { HubClient } from '@dex/core/client';
 import type { Hub } from '../src/hub.ts';
+import { GUEST_CLOSE } from '../src/meet-guests.ts';
 import { office, me, nextEvent } from './office.ts';
 
 const dev = (c: HubClient) => c.session!.deviceId;
@@ -262,4 +263,42 @@ test('relay meetings stay on the office network: a browser guest is refused and 
   const view = await priya.request('meet.guestLink', { id: m.id }) as GuestLinkView;
   assert.equal(view.relayOnly, true);
   assert.match(view.problem!, /relay/);
+});
+
+test('a database that fails while a guest joins ends that guest\'s session, and the hub stays', async () => {
+  const { hub, owner, priya } = await office();
+  await withGateway(owner);
+  const m = await priya.request('meet.create', { title: 'Site walk', invite: [], settings: { lobby: 'off' } }) as MeetingInfo;
+  const link = await priya.request('meet.guestLink', { id: m.id, enabled: true }) as GuestLinkView;
+  const gw = fakeGateway(hub);
+  const host = (hub.meetGuests as unknown as { host: { audit: (...a: unknown[]) => void; webinars?: () => unknown; log: (l: string, m: string, x?: object) => void } }).host;
+  const was = { ...host };
+  const logged: string[] = [];
+  host.log = (_l, msg) => { logged.push(msg); };
+  host.audit = () => { throw new Error('database or disk is full'); };
+  try {
+    // knocking, being let in, and opening a webinar's link: each writes the audit log
+    const knock = gw.open(m.id);
+    knock.send({ t: 'join', name: 'Anil Rao', passcode: link.passcode });
+    assert.equal((await knock.isClosed()).code, GUEST_CLOSE.refused);
+    const sessions = (hub.meetGuests as unknown as { sessions: Map<number, unknown> }).sessions;
+    assert.ok(!sessions.has(knock.gid));
+
+    host.audit = was.audit;
+    const room = (await priya.request('meet.join', { id: m.id })).room!;
+    const bina = gw.open(m.id);
+    bina.send({ t: 'join', name: 'Bina Shah', passcode: link.passcode });
+    await bina.wait('lobby');
+    host.audit = () => { throw new Error('database or disk is full'); };
+    const deviceId = (sessions.get(bina.gid) as { deviceId: string }).deviceId;
+    await priya.request('room.admit', { roomId: room.id, deviceIds: [deviceId], allow: true });
+    assert.equal((await bina.isClosed()).code, GUEST_CLOSE.refused);
+
+    host.webinars = () => ({ webWatch: async () => ({ t: 'webinar', self: { name: 'Dana' } }), leaveDevice: () => {} });
+    hub.meetGuests.open(900, '203.0.113.9', m.id, 'w');
+    hub.meetGuests.frame(900, JSON.stringify({ t: 'watch', token: 'x' }));
+    const end = Date.now() + 4000;
+    while (sessions.has(900)) { if (Date.now() > end) throw new Error('still there'); await new Promise((r) => setTimeout(r, 20)); }
+    assert.ok(logged.includes('guest session failed'), logged.join());
+  } finally { Object.assign(host, was); }
 });

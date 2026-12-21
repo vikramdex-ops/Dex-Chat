@@ -16,6 +16,9 @@ import net from 'node:net';
 import { spawn, spawnSync } from 'node:child_process';
 import WebSocket from 'ws';
 import { loadOrCreateCertificate } from '../../hub/src/tls.ts';
+import { setupCode } from '@dex/core/remote';
+import { runJoin } from './join-page.ts';
+import type { Joined } from './join-page.ts';
 
 let base = '';
 let skip: string | false = false;
@@ -28,6 +31,12 @@ before(async () => {
   const root = path.resolve(import.meta.dirname, '..');
   // wrangler's own script under this node: the .bin shim is a shell script that Windows cannot spawn
   const bin = path.resolve(root, '../../node_modules/wrangler/bin/wrangler.js');
+  // only a checkout without wrangler may skip, and it says so where it is seen; any other failure to start fails
+  if (!fs.existsSync(bin)) {
+    skip = 'wrangler is not installed here (npm install): the gateway was NOT tested';
+    console.error(`\n*** ${skip} ***\n`);
+    return;
+  }
   const win = process.platform === 'win32';
   const s = net.createServer();
   await new Promise<void>((r) => s.listen(0, '127.0.0.1', () => r()));
@@ -56,7 +65,7 @@ before(async () => {
     base = `127.0.0.1:${port}`;
   } catch (err) {
     await stop();
-    skip = `the gateway could not run here: ${(err as Error).message}`;
+    throw new Error(`The gateway did not start, so nothing here was tested: ${(err as Error).message}`);
   }
 });
 after(async () => { await stop(); fs.rmSync(persist, { recursive: true, force: true }); fs.rmSync(homeHubDir, { recursive: true, force: true }); });
@@ -416,6 +425,42 @@ test('connections are limited per address; a second hub cannot take over the mee
   assert.ok(refused >= 4, `refused ${refused}`);
 });
 
+/** Open /join with a code in its fragment, as a browser does: what is shown, and where it leads. */
+async function openJoin(hash: string): Promise<Joined> {
+  const r = await fetch(`http://${base}/join`, { redirect: 'manual' });
+  assert.equal(r.status, 200);
+  assert.match(r.headers.get('content-security-policy') ?? '', /default-src 'none'/);
+  const raw = await r.text();
+  return runJoin(raw, hash);
+}
+const FP1 = Array.from({ length: 32 }, () => 'AB').join(':');
+const office = { url: 'https://gw.example.workers.dev', hubId: 'hub1234567', fp: FP1, name: 'Büro Ω' };
+const guestCode = setupCode({ ...office, invite: 'DEX-ABCDE-FGH23' });
+const staffCode = setupCode(office);
+
+test('/join before the office has a browser page: a guest is told so and whom to ask, never to install; staff keep their page', async (t) => {
+  if (skip) return t.skip(skip);
+  const g = await openJoin(`#${guestCode}`);
+  assert.equal(g.to, null);
+  assert.match(g.shown, /invited as a guest/i);
+  assert.match(g.shown, /nothing to install/i);
+  assert.match(g.shown, /person who invited you/i);
+  assert.doesNotMatch(g.shown, /Install Dexterity Connect|Download the app|releases\/latest|Open Dexterity Connect/);
+  const s = await openJoin(`#${staffCode}`);
+  assert.match(s.shown, /Install Dexterity Connect, then open it with this code/);
+  assert.match(s.shown, /Download the app/);
+  assert.equal(s.open, `dexconnect://remote?code=${staffCode}`);
+  for (const bad of ['', '#hello', '#DXC1-notacode']) {
+    const b = await openJoin(bad);
+    assert.equal(b.to, null);
+    assert.doesNotMatch(b.shown, /install|download/i, 'without a readable code it may be a guest: nobody is told to install');
+    assert.match(b.shown, /ask the person who sent it/i);
+  }
+  const app = await (await fetch(`http://${base}/app/`)).text();
+  assert.match(app, /invited as a guest/i, 'the page before the site exists speaks to guests too');
+  assert.doesNotMatch(app, /install Dexterity|download/i);
+});
+
 test('the meeting site: once the hub names it, pages live only there; the gateway\'s own address redirects and answers no questions', async (t) => {
   if (skip) { t.skip(skip); return; }
   const port = base.split(':')[1];
@@ -461,6 +506,11 @@ test('the iPhone app: /app/ on the gateway leads to the meeting site (the code s
   assert.match(await none.text(), /Set up with Cloudflare/);
   hub.send({ t: 'site', url: site });
   await new Promise((r) => setTimeout(r, 400));
+  // a guest's code on /join leads to the browser page, with the code still in the fragment; staff stay
+  assert.equal((await openJoin(`#${guestCode}`)).to, `${site}/app/#${guestCode}`);
+  const staff = await openJoin(`#${staffCode}`);
+  assert.equal(staff.to, null);
+  assert.match(staff.shown, /Install Dexterity Connect/);
   const to = await get('/app/', '192.0.2.71');
   assert.equal(to.status, 302, 'not permanent: the site\'s address can change');
   assert.equal(to.headers.get('location'), `${site}/app/`);

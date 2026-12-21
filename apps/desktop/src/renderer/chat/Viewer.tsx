@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom';
 import type { FileInfo } from '@dex/core';
 import { Icon, useToast } from '../ui.tsx';
 import { FileActions, formatSize, useFileSrc } from './files.tsx';
-import { sendMessage } from './store.ts';
+import { amGuest, sendMessage } from './store.ts';
 import { LookTogetherButton } from '../pointers/surfaces.tsx';
 import { OfficeFileViewer, PdfFileViewer, isOffice, isPdf } from '../pdf/cards.tsx';
 
@@ -60,7 +60,7 @@ function ImageViewer({ file, all, convId, onClose }: { file: FileInfo; all: File
             <button className="lb-zoom" title="Actual fit (0)" onClick={reset}>{Math.round(zoom * 100)}%</button>
             <button className="icon-btn" title="Zoom in (+)" onClick={() => setZoom((z) => Math.min(8, z * 1.25))}><Icon name="plus" size={17} /></button>
             <button className="icon-btn" title="Rotate (R)" onClick={() => setRot((r) => (r + 90) % 360)}><Icon name="rotate" size={17} /></button>
-            {convId && window.dex.uploadFile && <button className="btn sm" onClick={() => setMarkup(true)}><Icon name="drawing" size={15} />Mark up</button>}
+            {convId && window.dex.uploadFile && !amGuest() && <button className="btn sm" onClick={() => setMarkup(true)}><Icon name="drawing" size={15} />Mark up</button>}
             {convId && <LookTogetherButton file={f} convId={convId} />}
           </span>
         )}

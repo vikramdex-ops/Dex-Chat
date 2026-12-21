@@ -341,6 +341,8 @@ export interface DeviceRecord {
   status: DeviceStatus;
   createdAt: number;
   lastSeen: number | null;
+  /** The app's version when it last signed in; null until it says (apps before this was added). */
+  appVersion: string | null;
   account: string;
   displayName: string;
 }
@@ -369,6 +371,8 @@ export type ConvKind = 'space' | 'direct';
 export interface MessagePreview {
   id: string;
   authorId: string;
+  /** As on a message: the writer's name when they are no longer in the conversation. */
+  authorName?: string;
   body: string;
   createdAt: number;
 }
@@ -553,6 +557,8 @@ export interface Message {
   id: string;
   convId: string;
   authorId: string;
+  /** The writer's name, only when they are no longer in the conversation: a reader's people list may not have them. */
+  authorName?: string;
   body: string;
   /** Set for replies in a side-track. */
   parentId: string | null;
@@ -1033,13 +1039,13 @@ export type ServerFrame =
   | { t: 'ready'; session: Session }
   | { t: 'res'; id: string; ok: true; data: unknown }
   | { t: 'res'; id: string; ok: false; error: string }
-  | { t: 'evt'; name: string; data: unknown }
+  | { t: 'evt'; name: EventName; data: unknown }
   | { t: 'error'; error: string };
 
 // ---- client -> hub
 export type ClientFrame =
-  | { t: 'auth'; deviceId: string; sig: string }
-  | { t: 'register'; deviceId: string; publicKey: string; account: WindowsAccount; sig: string; /** guest invite code */ invite?: string; /** pairing token from one of the person's own devices */ pair?: string }
+  | { t: 'auth'; deviceId: string; sig: string; /** the app's version */ version?: string }
+  | { t: 'register'; deviceId: string; publicKey: string; account: WindowsAccount; sig: string; /** the app's version */ version?: string; /** guest invite code */ invite?: string; /** pairing token from one of the person's own devices */ pair?: string }
   | { t: 'req'; id: string; op: string; data?: unknown };
 
 /**
@@ -1528,6 +1534,10 @@ export interface Events extends FlowEvents, BotEvents, NibEvents {
   /** The viewer's copy of a conversation changed (new member, name, unread counts...). */
   'conv.updated': Conversation;
   'conv.removed': { convId: string };
+  /** A large Room's relay: someone started sending a track; one this device plays has closed; the relay restarted (connect to it again). */
+  'relay.producer': RelayProducer & { roomId: string };
+  'relay.producerClosed': { roomId: string; producerId: string };
+  'relay.reset': { roomId: string };
   /** The viewer's group items on the Desk changed (a request to answer, a suggestion): read group.desk again. */
   'group.desk.changed': { at: number };
   /** To someone who asked to join a group: the answer. */

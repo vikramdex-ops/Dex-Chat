@@ -11,7 +11,7 @@ import {
   categoryCode, changedParagraphs, emptyAudience, inAudience, isNoticeCategory, nextRev, noticeNumber, revOrder, toCsv, ulid,
 } from '@dex/core';
 import type {
-  Department, FileInfo, NoticeAckChart, NoticeAsk, NoticeAudience, NoticeCategory, NoticeCheckDef, NoticeDesk, NoticeFaq, NoticeHit, NoticeLang,
+  EventName, Department, FileInfo, NoticeAckChart, NoticeAsk, NoticeAudience, NoticeCategory, NoticeCheckDef, NoticeDesk, NoticeFaq, NoticeHit, NoticeLang,
   NoticeList, NoticeRevision, NoticeRevStatus, NoticeStatus, NoticeSummary, NoticeText, NoticeView, Ops, PublicUser,
 } from '@dex/core';
 import type { FileStore } from './files.ts';
@@ -154,7 +154,7 @@ export interface NoticeDeps {
   files: FileStore;
   departments: () => Department[];
   /** Events to some people, worked out per person. */
-  deliver: (userIds: string[], name: string, data: (userId: string) => unknown) => void;
+  deliver: (userIds: string[], name: EventName, data: (userId: string) => unknown) => void;
   /** One quiet line to a person (from Nib, in their conversation with Nib), once per key. */
   tell: (userId: string, key: string, text: string) => void;
   /** Uses the app (has an approved device): the others are who the email copy is for. */

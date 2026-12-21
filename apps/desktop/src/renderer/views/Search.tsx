@@ -14,6 +14,7 @@ import { plainSnippet } from '../localsearch/tokenize.ts';
 import { formatTime } from '../time.ts';
 import { translating } from '../i18n/index.ts';
 import { openNotice } from '../notices/store.ts';
+import { amGuest } from '../chat/store.ts';
 import { refText, titleOf } from '../notices/parts.tsx';
 
 export interface SearchInit { q?: string; convId?: string | null }
@@ -177,7 +178,7 @@ export function SearchView({ init, users, meId, conversations, onOpen }: {
       <SheetTabs<'text' | 'files' | 'notices'> label="Results" value={tab} onChange={setTab} tabs={[
         { value: 'text', label: 'Text', count: ready && hits.length ? `${hits.length}${more ? '+' : ''}` : undefined },
         { value: 'files', label: 'Files', count: ready ? files.length : undefined },
-        ...(convId ? [] : [{ value: 'notices' as const, label: 'Notices', count: ready ? notices.length : undefined }]),
+        ...(convId || amGuest() ? [] : [{ value: 'notices' as const, label: 'Notices', count: ready ? notices.length : undefined }]),
       ]} />
 
       {!ready ? (

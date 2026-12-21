@@ -6,7 +6,7 @@ import type { BotFlowCard as Card, BotFlowInput, Message, OpName, Ops, PublicUse
 import { Avatar, Icon, useToast } from '../ui.tsx';
 import { renderBody } from '../chat/format.tsx';
 import { chatState } from '../chat/store.ts';
-import { filesSupported, formatSize, startUploads } from '../chat/files.tsx';
+import { canUpload, formatSize, startUploads } from '../chat/files.tsx';
 import { BotMarkTile } from './BotMark.tsx';
 import { formatDateTime } from '../time.ts';
 import { RegisterBody, TrackBody } from './TrackCard.tsx';
@@ -120,7 +120,7 @@ function StepInput({ card, users, meId, answer, busy, test }: { card: Card; user
       return (
         <div className="flow-opts">
           <input ref={fileRef} type="file" hidden accept={input.accept?.join(',')} onChange={(e) => pick(e.target.files)} />
-          <button type="button" className="btn" disabled={busy || (!test && !filesSupported()) || (!!upload && !upload.error)} onClick={() => fileRef.current?.click()}><Icon name="paperclip" size={15} />{prev?.value ? 'Attach another file' : 'Attach a file'}</button>
+          <button type="button" className="btn" disabled={busy || (!test && !canUpload()) || (!!upload && !upload.error)} onClick={() => fileRef.current?.click()}><Icon name="paperclip" size={15} />{prev?.value ? 'Attach another file' : 'Attach a file'}</button>
           {upload && <span className={`mono ${upload.error ? 'flow-err' : 'faint'}`}>{upload.error ?? `${upload.name} · ${Math.round((upload.sent / Math.max(1, upload.size)) * 100)}% of ${formatSize(upload.size)}`}</span>}
           {!upload && input.accept?.length ? <span className="faint mono">{input.accept.join(' ')}</span> : null}
           {prev?.value && <button type="button" className="btn ghost" disabled={busy} onClick={() => answer(prev.value)}>Keep {prev.label}</button>}

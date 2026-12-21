@@ -310,6 +310,8 @@ export interface DexBridge {
   onUploadProgress?(cb: (uploadId: string, sent: number, total: number) => void): () => void;
   pathForFile?(file: File): string;
   openFile?(id: string, name: string): Promise<void>;
+  /** Desktop: a file asked for with openFile or openCopy would have run (a program, a script), so it was shown in its folder instead. */
+  onShownInFolder?(cb: (name: string, why: 'folder' | 'unmarked') => void): () => void;
   saveFile?(id: string, name: string): Promise<string>;
   /** Desktop, the file viewer: open a temporary copy in the program the system uses for its type, or save into Downloads, from bytes the window has or a hub file. */
   openCopy?(name: string, src: { id?: string; data?: ArrayBuffer }): Promise<void>;

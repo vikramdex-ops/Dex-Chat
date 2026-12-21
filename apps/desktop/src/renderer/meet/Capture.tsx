@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { apRef } from '@dex/core';
 import type { ActionSource, PublicUser, RoomInfo } from '@dex/core';
 import { Icon, useToast } from '../ui.tsx';
-import { useChat } from '../chat/store.ts';
+import { amGuest, useChat } from '../chat/store.ts';
 import { ActionPreview, logAction, ownerPool, ownerText, useActionDraft, useRegister } from './actions.tsx';
 import { useRoomChat } from './live.ts';
 import { useAgenda } from './Register.tsx';
@@ -54,9 +54,11 @@ const typingIn = (el: Element | null) => !!el && (el instanceof HTMLInputElement
 /** The aids drawn on a meeting's stage. */
 export function MeetingAids({ room, meId, meDevice, users, onTab }: { room: RoomInfo; meId: string; meDevice: string; users: Map<string, PublicUser>; onTab: (t: 'chat' | 'register') => void }) {
   const [strip, setStrip] = useState(false);
+  const guest = amGuest(); // action points are logged by people in the office
   const reg = useRegister(room.convId, room.occurrenceId);
   // A (not while typing) or Ctrl+Shift+A opens the strip; Escape closes it
   useEffect(() => {
+    if (guest) return;
     const k = (e: KeyboardEvent) => {
       if (e.defaultPrevented || document.querySelector('.room-stage.folded')) return;
       const plainA = e.key.toLowerCase() === 'a' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && !typingIn(document.activeElement);
@@ -65,13 +67,13 @@ export function MeetingAids({ room, meId, meDevice, users, onTab }: { room: Room
     };
     window.addEventListener('keydown', k);
     return () => window.removeEventListener('keydown', k);
-  }, []);
+  }, [guest]);
   return (
     <>
       {/* the strip takes the top of the stage while it is open */}
       {!strip && <NowOnAgenda room={room} />}
       {/* action points said aloud, for whoever keeps the register */}
-      {!strip && room.transcribe && <LiveHeard room={room} users={users} meId={meId} />}
+      {!strip && !guest && room.transcribe && <LiveHeard room={room} users={users} meId={meId} />}
       <CatchUp room={room} meId={meId} meDevice={meDevice} actions={reg.actions?.filter((a) => !a.carried).length ?? 0} onTab={onTab} hidden={strip} />
       {strip ? (
         <div className="ap-capture" role="dialog" aria-label="Log an action point">
@@ -80,7 +82,7 @@ export function MeetingAids({ room, meId, meDevice, users, onTab }: { room: Room
           <span className="mono faint ap-capture-hint">ENTER LOGS · ESC CLOSES</span>
           <button className="icon-btn" aria-label="Close the strip" title="Close (Esc)" onClick={() => setStrip(false)}><Icon name="x" size={14} /></button>
         </div>
-      ) : (
+      ) : !guest && (
         <button className="ap-capture-open" onClick={() => setStrip(true)} title="Log an action point (A or Ctrl+Shift+A)" aria-keyshortcuts="A Control+Shift+A">
           <Icon name="action" size={14} /><span>Action point</span><span className="kbd">A</span>
         </button>

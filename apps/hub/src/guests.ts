@@ -367,8 +367,11 @@ export class Guests {
     // connections closed, notifications stopped: owed from the moment the ending is written (the same transaction), and
     // struck off only once done, so a failure or a hub that stops in between is made good at the timer's next turn
     this.db.prepare('INSERT INTO guest_cutoffs (user_id, device_ids, at) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET device_ids = excluded.device_ids, at = excluded.at').run(userId, JSON.stringify(all), Date.now());
+    this.afterEnding.push(() => this.onEnded(userId));
     this.afterEnding.push(() => this.cutOffOwed(userId));
   }
+  /** Set by the hub: a guest's access is over altogether (they come off the meetings still to come). */
+  onEnded: (userId: string) => void = () => {};
 
   /** Close an ended guest's connections and drop their push and missed-notification rows; kept owing until it has worked. */
   private cutOffOwed(userId: string): void {
@@ -486,15 +489,33 @@ export class Guests {
     return all.filter((u) => ids.has(u.id));
   }
 
+  /** May this person know of that one? Everyone in the office may; a guest, of those they share a conversation with. */
+  sees(viewer: PublicUser, id: string): boolean {
+    return viewer.role !== 'guest' || viewer.id === id
+      || !!this.db.prepare('SELECT 1 FROM conv_members a JOIN conv_members b ON a.conv_id = b.conv_id WHERE a.user_id = ? AND b.user_id = ? LIMIT 1').get(viewer.id, id);
+  }
+
+  /**
+   * A guest was made a member of the office: nothing of their guest access is left, dates and endings included, so
+   * no old date ever signs them out. Should they be made a guest again, they start as someone without an invite does.
+   */
+  becameStaff(userId: string, actor: string | null): void {
+    const held = this.live(userId);
+    for (const t of ['guest_grants', 'guest_access', 'guest_cutoffs']) this.db.prepare(`DELETE FROM ${t} WHERE user_id = ?`).run(userId);
+    this.store.audit(actor, 'guest.becameMember', userId, { conversations: [...new Set(held.map((g) => g.conv_id))] });
+  }
+
   /** Called on the hub's timer (every few seconds): each access whose time is up ends now, whether or not the guest is signed in. */
   tick(now = Date.now()): void {
-    const due = this.db.prepare('SELECT * FROM guest_grants WHERE ended_at IS NULL AND until IS NOT NULL AND until < ? ORDER BY user_id').all(now) as unknown as GrantRow[];
+    const due = this.db.prepare('SELECT * FROM guest_grants WHERE ended_at IS NULL AND until IS NOT NULL AND until < ? AND user_id IN (SELECT id FROM users WHERE role = ?) ORDER BY user_id').all(now, 'guest') as unknown as GrantRow[];
     const byUser = new Map<string, GrantRow[]>();
     for (const g of due) byUser.set(g.user_id, [...(byUser.get(g.user_id) ?? []), g]);
     for (const [userId, rows] of byUser) {
       // one guest's trouble does not hold up everyone after them
       try { this.endGrants(userId, rows, null, 'expired'); } catch (err) { this.problem(`guest access not ended for ${userId}`, err as Error); }
     }
+    // someone who is no longer a guest (made a member before their access was closed with it)
+    for (const r of this.db.prepare(`SELECT DISTINCT g.user_id FROM guest_grants g JOIN users u ON u.id = g.user_id WHERE g.ended_at IS NULL AND u.role != 'guest'`).all() as Array<{ user_id: string }>) this.becameStaff(r.user_id, null);
     // a guest in no conversation has only the date the Control room shows: when it passes they are signed out all the same
     const dated = this.db.prepare(`SELECT a.user_id FROM guest_access a JOIN users u ON u.id = a.user_id WHERE u.role = 'guest' AND a.until IS NOT NULL AND a.until < ?
       AND NOT EXISTS (SELECT 1 FROM guest_grants g WHERE g.user_id = a.user_id AND g.ended_at IS NULL)`).all(now) as Array<{ user_id: string }>;
