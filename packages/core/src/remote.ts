@@ -299,12 +299,13 @@ export function openRemoteSocket(openRaw: OpenRaw, target: HubTarget & { remote:
       if (!channel) {
         if (!target.fp) { finish('This device has no fingerprint for the hub yet. Use the setup code from a colleague\'s PC.'); raw.close(); return; }
         void deviceFinish(hs, data, target.remote.hubId, target.fp).then((r) => {
+          if (closed) return;   // closed while this was checked: nothing opens, and no pinger outlives it
           channel = r.channel;
           // keep NAT and the gateway's idle timers happy
           pinger = setInterval(() => { void sendSealed(F.PING, new Uint8Array(0)).catch(() => {}); }, 25_000);
           h.onOpen(r.fingerprint);
         }).catch((e: Error & { fingerprint?: string }) => {
-          if (e.fingerprint) h.onOpen(e.fingerprint); // lets the session report the mismatch
+          if (e.fingerprint && !closed) h.onOpen(e.fingerprint); // lets the session report the mismatch
           finish(e.message);
           raw.close();
         });
