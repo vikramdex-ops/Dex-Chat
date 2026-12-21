@@ -15,6 +15,8 @@ import net from 'node:net';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import pw from 'playwright-core';
+import { UPDATE_KEYS } from '../../../packages/core/src/feed.ts';
+import { newUpdateKey, signFeed } from '../../../packages/core/src/feed-sign.ts';
 import { setupCode } from '../../../packages/core/src/remote.ts';
 import { startOffice, launch, shot, sleep, both, killTree } from './harness.mts';
 import { installPhoneMock, servePhoneApp } from './phonemock.mts';
@@ -32,8 +34,11 @@ await new Promise<void>((res, rej) => { const t = setTimeout(() => rej(new Error
 gw.stdout!.resume(); gw.stderr!.resume();
 const gwUrl = `http://127.0.0.1:${gwPort}`;
 
+// the feed is signed with this run's own key: the hub and the desktop app (a development run) are told
+// to trust it, and the phone's page gets it in place of the built-in one
+const key = newUpdateKey();
 // the hub, with a mirrored build on it (its own refresh from GitHub never runs here)
-const { hub, owner, dir } = await startOffice('anyupdate', { updates: { firstCheckDelayMs: 3_600_000 }, discoveryPort: false });
+const { hub, owner, dir } = await startOffice('anyupdate', { updates: { firstCheckDelayMs: 3_600_000, trustedKeys: [key.publicKey] }, discoveryPort: false });
 const VERSION = '0.1.120';
 const apk = crypto.randomBytes(1_300_000); // several of the phone's 512 KB writes
 const exe = crypto.randomBytes(900_000);
@@ -43,13 +48,13 @@ fs.mkdirSync(files, { recursive: true });
 fs.writeFileSync(path.join(files, `DexterityConnect-${VERSION}.apk`), apk);
 fs.writeFileSync(path.join(files, `DexterityConnect-Setup-${VERSION}.exe`), exe);
 const gh = `https://github.com/dexterity-admin/dexterity-connect/releases/download/v${VERSION}`;
-fs.writeFileSync(path.join(dir, 'updates', 'stable.json'), JSON.stringify({
+fs.writeFileSync(path.join(dir, 'updates', 'stable.json'), JSON.stringify(signFeed({
   schema: 1, channel: 'stable', version: VERSION, releasedAt: new Date().toISOString(), notes: '- Updates arrive on any network, through the office',
   assets: [
     { platform: 'android', file: `DexterityConnect-${VERSION}.apk`, url: `${gh}/DexterityConnect-${VERSION}.apk`, size: apk.length, sha512: sha(apk) },
     { platform: 'win-x64', file: `DexterityConnect-Setup-${VERSION}.exe`, url: `${gh}/DexterityConnect-Setup-${VERSION}.exe`, size: exe.length, sha512: sha(exe) },
   ],
-}));
+}, key.privateKey)));
 await owner.request('admin.remote.set', { url: gwUrl, enabled: true });
 for (let i = 0; i < 50 && !(await owner.request('admin.remote.get')).status.connected; i++) await sleep(100);
 const code = setupCode({ url: gwUrl, hubId: hub.info.id, fp: hub.fingerprint, name: 'Dexterity Office' });
@@ -58,11 +63,12 @@ const site = await servePhoneApp();
 const browser = await pw.chromium.launch({ args: ['--ignore-certificate-errors', '--disable-web-security'] });
 const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, ignoreHTTPSErrors: true, bypassCSP: true, deviceScaleFactor: 1 });
 const page = await ctx.newPage();
+await page.route(/\.js(\?|$)/, async (r) => { const res = await r.fetch(); await r.fulfill({ response: res, body: (await res.text()).replaceAll(UPDATE_KEYS[0], key.publicKey) }); });
 page.on('pageerror', (e) => console.log('[phone pageerror]', e.message));
 page.on('console', (m) => { if (m.type() === 'error' || /\[update\]/.test(m.text())) console.log('[phone]', m.text()); });
 await installPhoneMock(page, { fp: hub.fingerprint, appVersion: '0.1.108', network: 'cellular', blockInternet: true });
 const desk = await launch('asha', 'Asha Menon', { width: 1440, height: 900, noJoin: true, env: {
-  DEXCONNECT_UPDATER_DEV: '1', DEXCONNECT_UPDATER_PLATFORM: 'win-x64',
+  DEXCONNECT_UPDATE_KEY: key.publicKey, DEXCONNECT_UPDATER_DEV: '1', DEXCONNECT_UPDATER_PLATFORM: 'win-x64',
   // GitHub and the second mirror do not answer from this laptop's network
   DEXCONNECT_FEED_BASE: `http://127.0.0.1:${await free()}`, DEXCONNECT_MIRROR_BASE: `http://127.0.0.1:${await free()}`,
 } });

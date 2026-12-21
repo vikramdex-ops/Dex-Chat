@@ -6,9 +6,10 @@ import { toCsv } from '@dex/core';
 import type { Conversation, FormField, FormFieldType, FormResponse, FormView, Message, PublicUser } from '@dex/core';
 import { Avatar, Dialog, Icon, useToast } from '../ui.tsx';
 import { downloadText } from '../work/store.ts';
-import { FileImg, fileSrc, filesSupported, formatSize } from './files.tsx';
+import { FileImg, fileSrc, filesSupported, formatSize, openWords } from './files.tsx';
 import { BARCODE_FORMATS, QrScanner } from '../views/Pairing.tsx';
 import { policyNow } from '../policy.ts';
+import { amGuest } from './store.ts';
 
 const TYPE_LABEL: Record<FormFieldType, string> = { text: 'Short answer', long: 'Paragraph', choice: 'One choice', multi: 'Several choices', number: 'Number', date: 'Date', file: 'File or photo', scan: 'Scan a code' };
 
@@ -88,6 +89,7 @@ function FileAnswer({ value, onChange }: { value: string | undefined; onChange: 
   const pick = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<{ name: string; size: number } | null>(null);
   const [busy, setBusy] = useState(false);
+  if (amGuest()) return <span className="faint">Guests cannot add files. Write your answer in a message instead.</span>;
   if (!window.dex.uploadFile) return <span className="faint">Files can be added from the Dexterity Connect app on a PC or phone.</span>;
   const choose = async (f: File | undefined) => {
     if (!f) return;
@@ -195,7 +197,7 @@ function AnswerFile({ id, name }: { id: string; name: string | undefined }) {
     void window.dex.openFile(id, name).catch((e: Error) => toast(e.message, true));
   };
   return (
-    <button type="button" className="answer-file" onClick={open} title={name ? `Open ${name}` : 'Open the file'} disabled={!name || !window.dex.openFile}>
+    <button type="button" className="answer-file" onClick={open} title={!name ? 'Open the file' : openWords(name).label !== 'Open' ? `Show ${name} in its folder` : `Open ${name}`} disabled={!name || !window.dex.openFile}>
       {image && filesSupported() ? <span className="answer-thumb"><FileImg f={{ id, name: name! }} lazy /></span> : <Icon name="paperclip" size={14} />}
       <span translate="no">{name ?? '…'}</span>
     </button>

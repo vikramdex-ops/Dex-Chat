@@ -10,7 +10,7 @@ import crypto from 'node:crypto';
 import dgram from 'node:dgram';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { PublicUser } from '@dex/core';
+import type { EventName, PublicUser } from '@dex/core';
 import { SHEETS_API_PORT, SHEETS_DISCOVERY_PORT, SHEETS_DISCOVERY_QUESTION, sheetsBaseUrl } from '@dex/core/sheets';
 import type { SheetsAdminView, SheetsAssigned, SheetsBook, SheetsFound, SheetsMention, SheetsTestResult } from '@dex/core/sheets';
 
@@ -20,7 +20,7 @@ export interface SheetsHost {
   dataDir: string;
   meta: (key: string) => string;
   setMeta: (key: string, value: string) => void;
-  toAdmins: (name: string, data: unknown) => void;
+  toAdmins: (name: EventName, data: unknown) => void;
   audit: (actor: string | null, action: string, target: string | null, detail?: unknown) => void;
   log: (level: 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) => void;
   /** People who asked for the morning list (for the Control room's count). */

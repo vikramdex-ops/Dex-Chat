@@ -23,6 +23,7 @@ import { appLog } from './applog.ts';
 import { wireAssist } from './assist/index.ts';
 import { dropIndexKey, indexKey } from './localindex.ts';
 import { openTempCopy, pruneTempCopies, saveBytes } from './viewer.ts';
+import type { Opened } from './opening.ts';
 import { mailtoOk, openMailDraft, pruneMailDrafts } from './maildraft.ts';
 import { fetchLikeBrowser, zohoSignIn } from './zoho.ts';
 import { wireSpeech } from './speech.ts';
@@ -51,6 +52,7 @@ const drives = new Drives({
   platform: process.platform,
   testHook: () => readTestHook(process.env.DEXCONNECT_TEST_DRIVES, app.isPackaged),
   open: (p) => shell.openPath(p),
+  show: (p) => shell.showItemInFolder(p),
 });
 if (readTestHook(process.env.DEXCONNECT_TEST_DRIVES, app.isPackaged)) (globalThis as { __dexTestShell?: unknown }).__dexTestShell = drives.testShell;
 /** A link on the command line, or Explorer's Send to (`--share <paths…>`, docs/SEND-TO.md). */
@@ -451,7 +453,9 @@ function wireIpc(c: Controller): void {
     mime: typeof src?.mime === 'string' ? src.mime : undefined,
     convId: typeof src?.convId === 'string' ? src.convId : undefined,
   }, (sent, total) => e.sender.send('file:progress', uploadId, sent, total))));
-  ipcMain.handle('file:open', (_e, id: string, name: string) => wrap(() => openFile(access(), String(id), String(name))));
+  // a program or script is never started from a conversation: its folder opens and the window says why (opening.ts)
+  const orShown = async (e: Electron.IpcMainInvokeEvent, name: string, open: Promise<Opened>) => { const how = await open; if (how !== 'opened') e.sender.send('file:shown', name, how); };
+  ipcMain.handle('file:open', (e, id: string, name: string) => wrap(() => orShown(e, String(name), openFile(access(), String(id), String(name)))));
   // saving reports progress as "save:<id>" on the upload progress channel
   ipcMain.handle('file:save', (e, id: string, name: string) => wrap(() => saveFile(access(), String(id), String(name), (got, total) => e.sender.send('file:progress', `save:${String(id)}`, got, total))));
   // files dropped into a support session (policy assistFiles): saved under Downloads\Dexterity IT\<ticket>
@@ -470,7 +474,7 @@ function wireIpc(c: Controller): void {
     if (typeof src?.id === 'string' && /^[0-9A-Z]{26}$/.test(src.id)) return { path: await cachedFile(access(), src.id, name) };
     throw new Error('There is nothing to open.');
   };
-  ipcMain.handle('file:openCopy', (_e, name: string, src: { id?: unknown; data?: unknown }) => wrap(async () => openTempCopy(String(name), await viewerSource(String(name), src))));
+  ipcMain.handle('file:openCopy', (e, name: string, src: { id?: unknown; data?: unknown }) => wrap(async () => orShown(e, String(name), openTempCopy(String(name), await viewerSource(String(name), src)))));
   // Send by email: the invitation as a draft in the PC's mail program, or a mailto: link
   ipcMain.handle('mail:draft', (_e, name: unknown, eml: unknown) => wrap(async () => openMailDraft(String(name), eml, {
     open: (p) => shell.openPath(p),
@@ -664,6 +668,8 @@ void app.whenReady().then(async () => {
     log: (msg, extra) => appLog.info('update', msg, extra),
     platformOverride: devUpdates ? (process.env.DEXCONNECT_UPDATER_PLATFORM as never) || undefined : undefined,
     allowHttp: devUpdates,
+    // an installed app trusts the built-in keys only; a development run may be given a test feed's key
+    trustedKeys: devUpdates && process.env.DEXCONNECT_UPDATE_KEY ? [process.env.DEXCONNECT_UPDATE_KEY] : undefined,
     beforeInstall: (v, notes) => { config.pendingNotes = { version: v, notes }; saveConfig(config); },
     quit: () => {
       quitting = true;
@@ -678,7 +684,7 @@ void app.whenReady().then(async () => {
   // started for something (a meeting link, Send to), which must not wait for a setup, and never by
   // a second copy, whose setup would close the one in use
   const declined = process.argv.includes('--update-declined');
-  if (firstInstance && await updater.resume({ installNow: !pendingDeepLink && !declined, declined })) return;
+  if (firstInstance && updater.resume({ installNow: !pendingDeepLink && !declined, declined })) return;
 
   controller = new Controller(account, identity, config, { platform: process.platform, version, update: () => updater!.state }, encKeys);
   // files in end-to-end encrypted Direct messages: encrypted before upload, decrypted after download

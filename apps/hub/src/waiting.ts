@@ -5,7 +5,7 @@
 // a side-track reply, a reply quoting it, or a ✔ reaction).
 import type { DatabaseSync } from 'node:sqlite';
 import { isSealed } from '@dex/core/e2e';
-import type { Message, PublicUser } from '@dex/core';
+import type { EventName, Message, PublicUser } from '@dex/core';
 import { ANSWER_EMOJI, SUGGEST_AFTER_MINUTES, SUGGEST_PER_DAY, firstLine, workingMinutes } from '@dex/core/waiting';
 import type { WaitingItem, WaitingLists, WaitingPerson } from '@dex/core/waiting';
 import { MsgError } from './messaging.ts';
@@ -34,7 +34,7 @@ export interface WaitingDeps {
   db: DatabaseSync;
   store: Store;
   messaging: Messaging;
-  deliver: (userIds: string[], name: string, data: (uid: string) => unknown) => void;
+  deliver: (userIds: string[], name: EventName, data: (uid: string) => unknown) => void;
   now: () => number;
   today: () => string;
   /** The office's working days and hours (Nib's): ages and the suggestion count only working time. */

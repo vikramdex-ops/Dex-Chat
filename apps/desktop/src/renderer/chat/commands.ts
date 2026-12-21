@@ -6,6 +6,8 @@ import { MODE_SHORT, setWork, workOf } from '../work/store.ts';
 import { formatDateTime } from '../time.ts';
 import { NIB_WORK_INTENTS } from '@dex/core/nib';
 import { readWords } from '../nib/store.ts';
+import { commandsFor } from '../guest.ts';
+import { amGuest } from './store.ts';
 import { openNib } from '../nib/NibHost.tsx';
 
 /** Nib's handling of words (loaded with the tray; slash commands wait for it only when used). */
@@ -114,6 +116,7 @@ export async function runSlash(input: string, ctx: RunContext): Promise<boolean>
   const req = window.dex.request;
   const avail = (a: Availability, label: string) => req('me.update', { availability: a }).then(() => ctx.toast(`Shown as ${label}`));
   try {
+    if (amGuest() && !commandsFor(true, [{ command: cmd }]).length && BUILT_INS.some((c) => c.command === cmd)) { ctx.toast(`/${cmd} is for people in the office.`, true); return true; }
     switch (cmd) {
       case 'shrug': ctx.send(`${arg ? `${arg} ` : ''}${String.raw`¯\\\_(ツ)\_/¯`}`); return true;
       case 'me': if (!arg) { ctx.toast('Write what you are doing after /me', true); return true; } ctx.send(`_${ctx.displayName} ${arg}_`); return true;

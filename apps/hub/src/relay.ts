@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { types as ms } from 'mediasoup';
 import { createRequire } from 'node:module';
-import type { RelayProducer } from '@dex/core';
+import type { EventName, RelayProducer } from '@dex/core';
 
 export class RelayError extends Error {}
 
@@ -27,7 +27,7 @@ const CODECS: ms.RouterRtpCodecCapability[] = [
 export interface RelayHost {
   /** The hub address PCs reach (their LAN view of this PC). */
   announced(): string;
-  deliverToDevice(deviceId: string, name: string, data: unknown): void;
+  deliverToDevice(deviceId: string, name: EventName, data: unknown): void;
   log(level: 'info' | 'warn' | 'error', msg: string, meta?: Record<string, unknown>): void;
 }
 

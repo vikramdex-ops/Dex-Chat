@@ -150,7 +150,8 @@ export class HubAnnouncer {
         const p = parsePacket(msg);
         if (!p || p.kind !== 'probe') return;
         const reply = Buffer.from(JSON.stringify(this.beacon()));
-        socket.send(reply, rinfo.port, rinfo.address, () => { /* best effort */ });
+        // a made-up packet can claim port 0, which send() refuses by throwing
+        if (rinfo.port) socket.send(reply, rinfo.port, rinfo.address, () => { /* best effort */ });
       });
       socket.bind(this.port, () => {
         socket.off('error', reject);

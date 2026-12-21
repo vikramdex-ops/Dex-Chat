@@ -23,8 +23,8 @@ npm run e2e -- --isolated             # each hub on its own free port (when some
 
 ### Extra setup for some scripts
 
-- **Browser pages** (`m2-guest`, `m3-webinar`, `lobby`, `remote`, `phone-sec`, `phone-resume`, `anyupdate`, `assist-phone`) open Chromium. Install it once with `npx playwright-core install chromium`.
-- **Gateway pages** (`m2-guest`, `m3-webinar`, `lobby`, `remote`, `anyupdate`) run the gateway locally with Wrangler (`apps/gateway`).
+- **Browser pages** (`m2-guest`, `guest-link`, `guest-screens`, `m3-webinar`, `lobby`, `remote`, `phone-sec`, `phone-resume`, `anyupdate`, `assist-phone`) open Chromium. Install it once with `npx playwright-core install chromium`.
+- **Gateway pages** (`m2-guest`, `guest-link`, `guest-screens`, `m3-webinar`, `lobby`, `remote`, `anyupdate`) run the gateway locally with Wrangler (`apps/gateway`).
 - **Accessibility checks** (axe) in `tourlib.mts` run only when `DEX_AXE` points at a copy of `axe.min.js`. axe-core is not a dependency of this repository.
 
 ## What is here

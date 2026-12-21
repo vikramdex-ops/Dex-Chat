@@ -209,6 +209,21 @@ export class Store {
 
   close(): void { this.db.close(); }
 
+  /** All of these changes or none of them. Nothing may be told to anyone from inside: it might not come about. */
+  transaction<T>(work: () => T): T {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const out = work();
+      this.db.exec('COMMIT');
+      return out;
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      // the change count went back too, so a list read inside would pass for a later one
+      this.people = null;
+      throw err;
+    }
+  }
+
   meta(key: string, init: () => string): string {
     const row = this.db.prepare('SELECT value FROM meta WHERE key = ?').get(key) as { value: string } | undefined;
     if (row) return row.value;
@@ -233,6 +248,12 @@ export class Store {
   }
 
   /** People with at least one approved device, plus integrations (bots): who colleagues can see. */
+  /** Is this a guest (a client too)? Someone the hub does not know counts as one. */
+  isGuest(id: string): boolean {
+    const u = this.activeUsers().find((x) => x.id === id) ?? this.userById(id);
+    return !u || u.role === 'guest';
+  }
+
   activeUsers(): PublicUser[] {
     // asked for many times per message sent (mentions, search text, out of office): read once per change
     const rev = (this.db.prepare('SELECT n FROM temp.people_rev').get() as { n: number }).n;

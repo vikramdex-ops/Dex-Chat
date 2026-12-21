@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
+import { newUpdateKey, signFeed } from '../../../packages/core/src/feed-sign.ts';
 import { startOffice, launch, sleep, OUT as BASE_OUT } from './harness.mts';
 import type { LaunchPlan } from '../../../apps/hub/src/hub-update.ts';
 
@@ -28,15 +29,16 @@ async function themes(page: any, name: string) {
 }
 
 // the release feed, with a hub setup for 0.1.42
+const key = newUpdateKey();
 const exe = Buffer.concat([Buffer.from('MZ'), crypto.randomBytes(300_000)]);
 const file = 'DexterityConnectHub-Setup-0.1.42.exe';
 const server = http.createServer((req, res) => {
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   if (req.url === '/stable.json') {
-    res.end(JSON.stringify({
+    res.end(JSON.stringify(signFeed({
       schema: 1, channel: 'stable', version: '0.1.42', releasedAt: new Date().toISOString(), notes: 'Hub 0.1.42',
       assets: [{ platform: 'hub-win-x64', file, url: `${base}/${file}`, size: exe.length, sha512: crypto.createHash('sha512').update(exe).digest('base64') }],
-    }));
+    }, key.privateKey)));
     return;
   }
   if (req.url === `/${file}`) { res.end(exe); return; }
@@ -47,7 +49,7 @@ const feedBase = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 const launched: LaunchPlan[] = [];
 
 const { owner, hub } = await startOffice('hubupdate', {
-  hubUpdate: { feedUrls: { stable: `${feedBase}/stable.json`, beta: `${feedBase}/beta.json` }, allowHttp: true, unsupported: null, version: '0.1.40', firstCheckDelayMs: 1e9, launcher: async (p) => { launched.push(p); } },
+  hubUpdate: { feedUrls: { stable: `${feedBase}/stable.json`, beta: `${feedBase}/beta.json` }, allowHttp: true, trustedKeys: [key.publicKey], unsupported: null, version: '0.1.40', firstCheckDelayMs: 1e9, launcher: async (p) => { launched.push(p); } },
 });
 const u = hub.hubUpdate!;
 const step = async () => { u.tick(); await u.idle(); };

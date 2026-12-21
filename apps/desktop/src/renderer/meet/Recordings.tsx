@@ -12,6 +12,7 @@ import { Glyph } from '../rooms/parts.tsx';
 import { capName } from '../rooms/engine.ts';
 import { formatSize, useFileSrc } from '../chat/files.tsx';
 import { useLive } from './live.ts';
+import { amGuest } from '../chat/store.ts';
 import { speechAvailable, transcribeFile } from '../speech/engine.ts';
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -30,11 +31,12 @@ export function RecordingShelf({ onOpen }: { onOpen: (r: RecordingInfo) => void 
   const toast = useToast();
   useEffect(() => { void window.dex.request('rec.list', { limit: 50 }).then(setList).catch(() => setList([])); }, [version]);
   const token = parseRecordingLink(link);
+  const guest = amGuest(); // recording links are for people in the office
   return (
     <section className="meet-block meet-recordings" aria-label="Recordings">
       <div className="meet-block-head"><span className="label">Recordings</span><span className="mono">{list ? `${list.length} ON THE HUB` : 'SHELF'}</span></div>
       {list === null && <div className="tl-more"><span className="spinner" /></div>}
-      {list?.length === 0 && <p className="meet-empty">Recordings you make in a Room are kept here, with chapters for who spoke when. So are the ones people share with you.</p>}
+      {list?.length === 0 && <p className="meet-empty">{guest ? 'Recordings people share with you are kept here, with chapters for who spoke when.' : 'Recordings you make in a Room are kept here, with chapters for who spoke when. So are the ones people share with you.'}</p>}
       {list && list.length > 0 && (
         <table className="rec-shelf">
           <thead><tr><th>Recording</th><th>Date</th><th className="num">Length</th><th>By</th><th className="num">Size</th><th /></tr></thead>
@@ -55,10 +57,10 @@ export function RecordingShelf({ onOpen }: { onOpen: (r: RecordingInfo) => void 
           </tbody>
         </table>
       )}
-      <form className="meet-block-foot rec-open-link" onSubmit={(e) => { e.preventDefault(); if (!token) return; void window.dex.request('rec.get', { token }).then((r) => { setLink(''); onOpen(r); }).catch((err: Error) => toast(err.message, true)); }}>
+      {!guest && <form className="meet-block-foot rec-open-link" onSubmit={(e) => { e.preventDefault(); if (!token) return; void window.dex.request('rec.get', { token }).then((r) => { setLink(''); onOpen(r); }).catch((err: Error) => toast(err.message, true)); }}>
         <input className="input mono" placeholder="dexconnect://recording/…" aria-label="A recording link someone shared" value={link} onChange={(e) => setLink(e.target.value)} />
         <button className="btn sm" disabled={!token}>Open link</button>
-      </form>
+      </form>}
     </section>
   );
 }

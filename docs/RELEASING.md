@@ -21,6 +21,8 @@ Keep the checkout off drive C:, for example `Q:\Dex-Chat`.
      this build only, so the machine's `JAVA_HOME` can stay on another JDK.
 4. **For publishing (optional):** the GitHub CLI from <https://cli.github.com>, then
    `gh auth login`. Sign in with the account that owns `dexterity-admin/dexterity-connect`.
+5. **For publishing:** the update signing key, from its backup (see
+   [The update signing key](#the-update-signing-key)). Without it this PC can build, but not publish.
 
 The Android signing key is in the repository (`apps/mobile/android/keystore`). Every APK is signed
 with it, so phones accept each new version as an update.
@@ -45,10 +47,16 @@ Nothing is published yet, so you can install and try the build first.
 | `-Publish` | Uploads to the public release page and updates the feed, so installed apps update themselves within the hour |
 | `-Channel stable` / `-Channel beta` | Stable reaches everyone; beta only the people who opted in. Default: stable from `main`, beta from any other branch |
 | `-Version 0.1.26111514` | Publish the exact build you tested (with `-SkipTests`) |
+| `-AddMac -Version <v> -Channel <c>` | Adds the macOS installers GitHub built for that release to the feed and signs it again, once they match what that build recorded |
+| `-Commit <full sha>` | With `-AddMac`: the commit the release was built from, when another PC built it |
+| `-ReplaceMac` | With `-AddMac`: puts these in the place of other macOS installers already in the signed feed |
+| `-UpdateKey E:\update-signing.key` | The update signing key, when it is not in its usual place |
 | `-SkipAndroid`, `-SkipTests` | Faster builds while trying things |
 | `-Out E:\Builds` | Another output folder |
 
-The version is `<major.minor>.<yyMMddHH>`, so every build is newer than the last.
+The version is `<major.minor>.<yyMMddHH>`, so every build is newer than the last. The output folder may hold only this
+version's installers: with any other in it, nothing is signed. To take back a release, publish a newer
+version: apps and hubs do not go back to an older one, even when its feed is put back.
 
 Where installed apps look for the new version (all at once; the newest wins, and a download falls
 back from one route to the next): the hub's mirror on the office network, the same mirror through
@@ -68,13 +76,31 @@ A typical release:
 1. On a PC with the `main` branch checked out, run `Build-Release.cmd`.
 2. Install the setup from the output folder on one PC and try it.
 3. Run `Build-Release.cmd -Publish -Version <that version> -SkipTests`.
+4. About 20 minutes later, when the **mac** workflow has finished, run
+   `Build-Release.cmd -AddMac -Version <that version> -Channel stable`. Until then Macs do not update.
 
 macOS installers cannot be built on Windows, so GitHub builds them. When `-Publish` finishes, it
 starts the **mac** workflow (`.github/workflows/mac.yml`) for the same commit and version. About 20
 minutes later the release has `DexterityConnect-<version>-mac-arm64.dmg` (Apple silicon) and
 `-mac-x64.dmg` (Intel). It also has the fixed-name copies the landing page links to and their lines in
-`SHA256SUMS.txt`. If the channel's feed still points at that release, the DMGs are added to it too, so
-Macs update themselves. GitHub's macOS runners cost nothing for public repositories.
+`SHA256SUMS.txt`. The workflow cannot add them to the update feed, because the feed is signed and the key
+is never on GitHub. `Build-Release.cmd -AddMac` on the release PC does that: it downloads the two DMGs,
+checks that they are the ones the workflow built, checks that the published feed is genuine and still at
+that version, adds them and signs the feed again. Macs then update themselves.
+
+How it knows the DMGs: the release page can be written to by anyone who holds its access, `SHA256SUMS.txt`
+included, so neither is proof. The workflow's own run in the source repository records the version, the
+commit and the SHA-256 of both DMGs in its artifact `mac-sha256`. `-AddMac` takes the newest finished run named
+`mac <version>` that was started on `main`. The `mac.yml` it ran must be the same as in the release PC's checkout, and the commit must be the
+one `-Publish` noted in `Q:\DexterityConnect-Releases\<version>\feed\commit.txt`. Anything missing or different stops
+it, and nothing is signed. So look at a change to `mac.yml` before you pull it and release.
+- The GitHub CLI is signed in as dexterity-admin. That account needs read access to the source repository
+  as well as write access to the release repository.
+- It works the same if the source repository becomes private. (GitHub's build attestations would not:
+  for private repositories they need GitHub Enterprise.) Runner minutes are then counted, though.
+- GitHub keeps the artifact for 90 days. After that, run the workflow again for the release, then `-AddMac`.
+
+GitHub's macOS runners cost nothing for public repositories.
 
 The workflow is started only when the build's commit is on GitHub and nothing uncommitted went into
 it. Otherwise the script prints the command to run after pushing. For an older release, use
@@ -88,6 +114,56 @@ Anyway**.
 The installers are not code-signed. Windows SmartScreen shows "Windows protected your PC" on first
 install: choose **More info → Run anyway**. A code-signing certificate removes this. It costs about
 US$200–400 a year; set it in `apps/desktop/package.json` (`build.win`) when you have one.
+
+## The update signing key
+
+Installed apps and hubs take a new build only from a feed signed with a key they know
+(`packages/core/src/feed.ts`). The signature (Ed25519) covers the channel, the version, the date, the notes, whether
+the update is mandatory, and each build's platform, file name, size and SHA-512. So nobody who can write to
+the release repository, the CDN, an office hub or the network in between can make the apps install
+something else. Feeds without a good signature are ignored everywhere: in the Windows, Mac and Android
+apps, in the hub's mirror and in the hub's own updates. No setting turns this off.
+
+- **Where it is.** `%USERPROFILE%\.dexterity-connect-build\update-signing.key` on the release PC, readable
+  by that Windows user only. The public half is in `UPDATE_KEYS` in `packages/core/src/feed.ts`. The private
+  key never goes into this repository (it is public), to GitHub, into a chat or an e-mail.
+- **Whoever can read it can sign.** A key without a passphrase opens for any person or program that can read the
+  file, so keep the release PC's Windows account and every copy of the file safe.
+- **Putting a passphrase on it** (optional, at any time): in a terminal window, from the
+  repository folder, `node scripts/release/make-update-key.mjs --protect`. It is typed twice, at least 14
+  characters. The key stays the same one, so nothing changes for installed apps. From then on
+  `Build-Release.ps1` asks for it at the start of each release and publishes only from a terminal window.
+  It is not saved anywhere. Destroy any copy of the file made before: it opens without the passphrase.
+- **Back it up, offline.** Copy the file to a USB stick and lock that away, away from this PC (a passphrase,
+  if there is one, goes somewhere else). Do it once, before the first signed release.
+- **Making it** (done once): `node scripts/release/make-update-key.mjs`. It asks for a passphrase, prints the
+  public key only, and never replaces a key that is already there.
+- **What the scripts do.** `make-feed.mjs` signs the feed and reads it back as the apps do.
+  `Build-Release.ps1 -Publish` stops at the start when the key is missing, cannot be read or its
+  passphrase is wrong, and checks the signed feed with
+  `verify-feed.mjs` (the apps' own check and keys) just before it pushes it. Without the key a build is
+  still made, but no feed. The hand-run GitHub workflow publishes the files only, never a feed.
+
+**Changing the key** (a new PC policy, or a person leaving), while the old one still exists:
+
+1. Move the old key file aside (keep it), make a new one, and add its public key to `UPDATE_KEYS` beside
+   the old one.
+2. Publish a release signed with the **old** key (`-UpdateKey <old file>`). The apps that take it now know both.
+3. When everyone has that release, sign with the new key, and remove the old public key from `UPDATE_KEYS`.
+   An app still on an older version then has to be installed by hand once.
+
+**If the key (or a passphrase put on it) is lost** and there is no backup, the installed apps and hubs cannot be updated over the
+feed any more; they go on working as they are. Make a new key, put it in `UPDATE_KEYS` in place of the old one,
+publish, and have everyone install that release once by hand from the release page (and run the hub setup on
+the hub PC). Updates work by themselves again after that.
+
+**If the key may have been copied by someone else**, change it at once in the same way: with the old key that
+person can sign an update. They would also need to publish to the feed.
+
+**Change-over to signed feeds.** Apps and hubs from before signatures ignore the new field, so the first
+signed release reaches them as usual. A new app at an old hub finds no signature in that hub's copy of the
+feed and uses the internet instead. A new hub does not use the unsigned copy an older version stored, nor a
+hub update found in an unsigned feed: it looks again and takes the signed one.
 
 ## The hub setup
 
@@ -166,11 +242,11 @@ The hub setup is run once. After that the hub keeps itself up to date from the s
   update and the history there, and can turn automatic updates off, change the quiet time and the
   channel, and click **Update now** (it still waits for a live meeting unless they confirm
   **Update now anyway**). The setup check shows the same in one line.
-- **Trust.** The same as the apps' updater: the feed comes over HTTPS from the public release
-  repository, and a setup runs only if its size and SHA-512 match the feed (checked again just before
-  it runs). Never a lower or equal version, never a beta on the stable channel, never a file named for
-  another version. The installers are not code-signed, so this trusts whoever can publish to the
-  release repository's `update-feed` branch, exactly as the apps do.
+- **Trust.** The same as the apps' updater: the feed must be signed with the update signing key (above),
+  and a setup runs only if its size and SHA-512 match that feed. The hub keeps the signed feed and checks
+  both again just before the setup runs. Never a lower or equal version, never a beta on the stable
+  channel, never a file named for another version. The installers are not code-signed, so this trusts
+  whoever holds the update signing key, exactly as the apps do.
 - Only the hub installed as the Windows service updates itself. A hub run from source (development)
   says so in the setup check and never looks at the feed by itself.
 

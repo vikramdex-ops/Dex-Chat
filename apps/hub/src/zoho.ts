@@ -18,7 +18,7 @@ import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { ZOHO_CALLBACK_PORT, ZOHO_DCS, ZOHO_DEFAULT_DC, ZOHO_SCOPES, parseZohoTime, zohoDay, zohoDcFromLocation, zohoRedirectUri, zohoRrule, zohoUtc } from '@dex/core/zoho';
 import type { ZohoAdminView, ZohoCalendarChoice, ZohoCallback, ZohoDc, ZohoDcInfo, ZohoState, ZohoStatus } from '@dex/core/zoho';
-import type { PublicUser, Recurrence } from '@dex/core';
+import type { EventName, PublicUser, Recurrence } from '@dex/core';
 import { expand } from './calendar.ts';
 import type { ExternalBlock } from './calendar.ts';
 
@@ -127,8 +127,8 @@ export interface ZohoHost {
   details: (user: PublicUser, eventId: string) => { title: string; description: string | null; location: string | null } | null;
   /** The zone the hub counts repeats in (the office's own). */
   zone: () => string;
-  deliver: (userIds: string[], name: string, data: unknown) => void;
-  toAdmins: (name: string, data: unknown) => void;
+  deliver: (userIds: string[], name: EventName, data: unknown) => void;
+  toAdmins: (name: EventName, data: unknown) => void;
   tell: (userId: string, text: string, key: string) => void;
   audit: (actor: string | null, action: string, target: string | null, detail?: unknown) => void;
   log: (level: 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) => void;

@@ -63,7 +63,7 @@ const ALLOWED: Array<[string, RegExp]> = [
   ['POST', /^\/files(\?[^#]*)?$/],
   ['GET', /^\/files\/[0-9A-Z]{26}(\?[^#]*)?$/],
   ['HEAD', /^\/files\/[0-9A-Z]{26}(\?[^#]*)?$/],
-  ['GET', /^\/updates\/[\w.-]+(\/[\w.-]+)*$/],
+  ['GET', /^\/updates(\/\w[\w.-]*)+$/],
 ];
 const PASS_HEADERS = ['authorization', 'content-type', 'content-length', 'range', 'if-none-match'];
 const MAX_STREAMS = 600;
@@ -171,9 +171,15 @@ export class RemoteGateway {
     ws.on('error', (err) => down(err.message));
   }
 
+  /** A guest's or a page's frame that a handler fails on is that frame's problem, not the hub's. */
   private control(ws: WebSocket, raw: string): void {
+    try { this.onControl(ws, raw); } catch (err) { this.opts.log('warn', 'gateway frame failed', { error: (err as Error).message }); }
+  }
+
+  private onControl(ws: WebSocket, raw: string): void {
     let m: { t?: string; n?: string; s?: number; g?: number; m?: string; k?: string; r?: number; op?: string; b?: unknown; d?: string; ip?: string; country?: string | null; fp?: string; pinned?: boolean };
     try { m = JSON.parse(raw); } catch { return; }
+    if (!m || typeof m !== 'object') return;
     if (m.t === 'challenge' && typeof m.n === 'string') {
       const sig = crypto.sign('sha256', Buffer.from(`dexconnect-gw-hub-v1|${this.opts.hubId}|${m.n}`), this.opts.keyPem);
       ws.send(JSON.stringify({ t: 'auth', cert: Buffer.from(this.identity.certDer).toString('base64'), spki: Buffer.from(this.identity.spkiDer).toString('base64'), sig: sig.toString('base64') }));

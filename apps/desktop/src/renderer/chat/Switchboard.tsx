@@ -1,6 +1,7 @@
 // The Switchboard: one panel for every conversation, shared by Direct and Spaces and narrowed by
 // lens chips (People · Spaces · Projects). While a Pane is open it folds to a 56 px strip of tiles.
 // Unread = bold name + a teal tick on the left edge; only callouts to you get an (amber) count.
+import { authorOf } from './author.ts';
 import { isNibConv, useNib } from '../nib/store.ts';
 import { NibTile } from '../nib/NibMark.tsx';
 import { memo, useCallback, useDeferredValue, useMemo, useRef, useState } from 'react';
@@ -384,7 +385,7 @@ const SbRow = memo(function SbRow({ c, users, meId, state, folded, onMenu, menuO
     const last = c.lastMessage;
     const others = c.kind === 'direct' ? c.members.filter((m) => m !== meId) : [];
     const bot = others.length === 1 && users.get(others[0])?.role === 'bot';
-    const who = last ? (last.authorId === meId ? 'You' : users.get(last.authorId)?.displayName.split(' ')[0] ?? '') : '';
+    const who = last ? (last.authorId === meId ? 'You' : authorOf(last, users)?.split(' ')[0] ?? '') : '';
     const preview = last ? `${c.kind === 'space' || c.members.length > 2 || last.authorId === meId ? `${who}: ` : ''}${last.body ? plainPreview(last.body, users) : 'Message deleted'}` : (c.topic ?? 'No messages yet');
     // a Space's kind: its job number or Meeting / Backstage after the name, and in words for screen readers
     const kind = kindLabel(c);

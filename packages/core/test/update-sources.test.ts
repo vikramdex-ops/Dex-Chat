@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { checkSources, downloadRoutes, downloadVerifiedFrom, mirrorFeedUrl, parseFeed, pickUpdate, reportOf, tryRoutes } from '../src/updates.ts';
+import { checkSources, downloadRoutes, downloadVerifiedFrom, mirrorFeedUrl, newUpdateKey, parseFeed, pickUpdate, reportOf, signFeed, tryRoutes } from '../src/updates.ts';
 import type { Route, SourceResult, UpdateFeed } from '../src/updates.ts';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dexsrc-'));
@@ -16,23 +16,28 @@ const blob = crypto.randomBytes(200_000);
 const sha = crypto.createHash('sha512').update(blob).digest('base64');
 const GH = 'https://github.com/dexterity-admin/dexterity-connect/releases/download';
 
+/** These tests' own signing key. */
+const key = newUpdateKey();
+const trust = { trustedKeys: [key.publicKey] };
 /** A feed as GitHub (absolute links) or the hub (paths on the hub) publishes it. */
-const feed = (version: string, where: 'net' | 'hub', file = blob): UpdateFeed => ({
+const feed = (version: string, where: 'net' | 'hub', file = blob): UpdateFeed => signFeed({
   schema: 1, channel: 'stable', version, releasedAt: '2026-11-19T00:00:00Z', notes: `Build ${version}`,
   assets: [{
     platform: 'android', file: `DexterityConnect-${version}.apk`,
     url: where === 'net' ? `${GH}/v${version}/DexterityConnect-${version}.apk` : `/updates/files/${version}/DexterityConnect-${version}.apk`,
     size: file.length, sha512: file === blob ? sha : crypto.createHash('sha512').update(file).digest('base64'),
   }],
-});
+}, key.privateKey);
 const res = (source: SourceResult['source'], feeds: UpdateFeed[], reachable = true): SourceResult => ({ source, feeds, reachable });
 
 test('feeds parse without Buffer (the phone WebView has none) and still reject a bad digest', () => {
+  const good = feed('0.1.110', 'net');
+  const bad = { ...good, assets: [{ ...good.assets[0], sha512: 'abc' }] };
   const saved = (globalThis as { Buffer?: unknown }).Buffer;
   (globalThis as { Buffer?: unknown }).Buffer = undefined;
   try {
-    assert.equal(parseFeed(feed('0.1.110', 'net'))?.assets.length, 1);
-    assert.equal(parseFeed({ ...feed('0.1.110', 'net'), assets: [{ ...feed('0.1.110', 'net').assets[0], sha512: 'abc' }] })?.assets.length, 0);
+    assert.equal(parseFeed(good, trust)?.assets.length, 1);
+    assert.equal(parseFeed(bad, trust), null);
   } finally {
     (globalThis as { Buffer?: unknown }).Buffer = saved;
   }
@@ -45,7 +50,7 @@ test('the second internet mirror is jsDelivr on the update-feed branch', () => {
 test('all sources are asked at once; a 404 counts as reachable, a failure does not', async () => {
   const order: string[] = [];
   const results = await checkSources({
-    'hub-gateway': async (ch) => { order.push(`gw:${ch}`); await new Promise((r) => setTimeout(r, 30)); return feed('0.1.110', 'hub'); },
+    'hub-gateway': async (ch) => { order.push(`gw:${ch}`); await new Promise((r) => setTimeout(r, 30)); return { ...feed('0.1.110', 'hub'), channel: ch }; },
     internet: async (ch) => { order.push(`net:${ch}`); throw new Error('ECONNRESET'); },
     mirror: async (ch) => { order.push(`mirror:${ch}`); return null; },
   }, ['stable', 'beta']);

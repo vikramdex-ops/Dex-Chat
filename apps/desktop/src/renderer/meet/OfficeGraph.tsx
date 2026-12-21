@@ -5,7 +5,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { Dossier, GraphAnswer, GraphEvent, GraphSnippet } from '@dex/core';
-import { Avatar, Icon, useToast } from '../ui.tsx';
+import { Avatar, Icon, sayProblem, useToast } from '../ui.tsx';
+import { openWords } from '../chat/files.tsx';
 import { openRecap } from './threadcards.tsx';
 import { DecisionCard, openDecision } from './Decisions.tsx';
 import { formatTime } from '../time.ts';
@@ -108,7 +109,7 @@ export function GraphSheet({ q0, onClose, jump }: { q0: string; onClose: () => v
               )}
               {d.documents.length > 0 && (
                 <section className="recap-sec"><h3 className="recap-label"><span className="mono">05</span>DOCUMENTS<span className="mono faint">{d.documents.length}</span></h3>
-                  <ul className="recap-files">{d.documents.map((x, i) => <li key={i}><Icon name="paperclip" size={14} /><span className="rf-name" translate="no">{x.name}</span><span className="faint" translate="no">{x.who}</span><span className="mono faint">{day(x.at)}</span>{x.fileId && window.dex.openFile && <button className="link sm" onClick={() => void window.dex.openFile!(x.fileId!, x.name)}>Open</button>}</li>)}</ul>
+                  <ul className="recap-files">{d.documents.map((x, i) => <li key={i}><Icon name="paperclip" size={14} /><span className="rf-name" translate="no">{x.name}</span><span className="faint" translate="no">{x.who}</span><span className="mono faint">{day(x.at)}</span>{x.fileId && window.dex.openFile && <button className="link sm" onClick={() => void window.dex.openFile!(x.fileId!, x.name).catch(sayProblem)}>{openWords(x.name).label}</button>}</li>)}</ul>
                 </section>
               )}
               {d.messages.length > 0 && (

@@ -12,7 +12,7 @@ import { LOBBY_RULES } from './lobby.ts';
 import { Avatar, Icon, presenceFor, useToast } from '../ui.tsx';
 import { useCall } from '../rooms/engine.ts';
 import { Glyph } from '../rooms/parts.tsx';
-import { useChat } from '../chat/store.ts';
+import { amGuest, useChat } from '../chat/store.ts';
 import { convTitle } from '../chat/Switchboard.tsx';
 import { EventDialog } from '../calendar/CalendarView.tsx';
 import { DAY, addDays, hm, startOfDay, useCal } from '../calendar/store.ts';
@@ -96,8 +96,8 @@ export default function MeetLens({ session, openConv }: { session: Session; open
           {canHost && <PersonalRoom onJoin={go} busy={!!joining || !!inRoom} />}
           <ComingUp meId={meId} onJoin={go} busy={!!inRoom} />
           <Recent users={users} meId={meId} onJoin={go} openConv={openConv} busy={!!inRoom} onReport={setReport} />
-          <MemoryBlock />
-          <DecisionsBlock />
+          {canHost && <MemoryBlock />}
+          {canHost && <DecisionsBlock />}
         </div>
       </div>
       {scheduling && <EventDialog session={session} onClose={() => setScheduling(false)} />}
@@ -316,7 +316,7 @@ function ComingUp({ meId, onJoin, busy }: { meId: string; onJoin: (id: string, v
   return (
     <Block label="Coming up" refText="CALENDAR" className="meet-upcoming">
       {list === null && <div className="tl-more"><span className="spinner" /></div>}
-      {list !== null && !items.length && <p className="meet-empty">No meetings held as calls this week. Schedule one, and it gets its own ID.</p>}
+      {list !== null && !items.length && <p className="meet-empty">{amGuest() ? 'No meetings held as calls this week.' : 'No meetings held as calls this week. Schedule one, and it gets its own ID.'}</p>}
       {today.length > 0 && <><div className="meet-sub label">Today</div><ul className="meet-rows">{today.map(row)}</ul></>}
       {later.length > 0 && <><div className="meet-sub label">This week</div><ul className="meet-rows">{later.map(row)}</ul></>}
     </Block>
@@ -345,7 +345,7 @@ function Recent({ users, meId, onJoin, openConv, busy, onReport }: { users: Map<
                   <td className="meet-who"><span className="stack">{r.people.filter((u) => !isWebGuest(u)).slice(0, 4).map((u) => <Avatar key={u} user={users.get(u) ?? { id: u, displayName: '?' }} size="sm" />)}</span></td>
                   <td className="meet-act">
                     {r.occurrenceId && <button className="btn sm" onClick={() => openRecap(r.occurrenceId!)} title="Everything from it: chat, files, recording, action points, decisions"><Icon name="recap" size={14} />Recap</button>}
-                    <button className="btn sm ghost" onClick={() => onReport(r.roomId)} title="Who came, for how long, hands, reactions and polls">Report</button>
+                    {!amGuest() && <button className="btn sm ghost" onClick={() => onReport(r.roomId)} title="Who came, for how long, hands, reactions and polls">Report</button>}
                     {r.meetingId && r.kind !== 'conversation'
                       ? <button className="btn sm ghost" disabled={busy} onClick={() => onJoin(r.meetingId!, false)}>Rejoin</button>
                       : c ? <button className="btn sm ghost" onClick={() => openConv(c.id)}>Open</button> : null}

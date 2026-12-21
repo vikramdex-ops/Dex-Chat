@@ -13,7 +13,7 @@ import {
   parseSeatList, sameHolder, seatFromText, seatLabel, seatOfPeople, ulid, validatePlan, ymd,
 } from '@dex/core';
 import type {
-  FloorPlan, Holders, ImportRowMatch, MovePlanStatus, MovePlanView, Ops, PublicUser, SeatChange, SeatHolder, SeatMove, SeatNotice, SeatRevision, SeatingView,
+  EventName, FloorPlan, Holders, ImportRowMatch, MovePlanStatus, MovePlanView, Ops, PublicUser, SeatChange, SeatHolder, SeatMove, SeatNotice, SeatRevision, SeatingView,
 } from '@dex/core';
 import type { Store } from './store.ts';
 import seed from '../seed/floor-l01.json' with { type: 'json' };
@@ -113,7 +113,7 @@ export interface SeatingDeps {
   db: DatabaseSync;
   store: Store;
   /** Tell everyone who may see the plan that it changed. */
-  broadcast: (name: string, data: unknown) => void;
+  broadcast: (name: EventName, data: unknown) => void;
   /** One quiet line to someone (from Nib, or the system bot). */
   tell: (userId: string, key: string, text: string) => void;
   /** A person's details changed (their seat field). */

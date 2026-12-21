@@ -1,4 +1,6 @@
 name: mac
+# Build-Release.ps1 -AddMac finds the run of a release by this name
+run-name: mac ${{ inputs.version }}
 
 # The macOS installers for a release that is already published. Releases are built on an office PC
 # with scripts/release/Build-Release.cmd, which cannot build for macOS; when it publishes it starts
@@ -8,8 +10,10 @@ name: mac
 # Builds both DMGs (Apple silicon and Intel) from that commit with the release's version, then adds
 # to the release: the two DMGs, the fixed-name copies the landing page links to
 # (releases/latest/download/DexterityConnect-mac-arm64.dmg and -mac-x64.dmg) and their lines in
-# SHA256SUMS.txt. If the channel's update feed still points at this version, the two DMGs are added
-# to it too, so Macs update themselves; a newer release in the feed is left alone.
+# SHA256SUMS.txt. It does not touch the update feed: the feed is signed, and the key is only on the
+# release PC, never on GitHub. `Build-Release.cmd -AddMac` there adds the two DMGs to the feed and
+# signs it again, so Macs update themselves. It takes only the DMGs whose SHA-256 this run recorded in its
+# own artifact (mac-sha256): the release page can be written to from elsewhere, the artifact cannot.
 #
 # Not signed or notarized (that needs a paid Apple Developer account): on first open macOS asks the
 # user to allow it once in System Settings → Privacy & Security → Open Anyway.
@@ -21,7 +25,7 @@ on:
         required: true
         type: string
       channel:
-        description: "The release's channel, for the update feed"
+        description: "The release's channel"
         type: choice
         options: [stable, beta]
         default: stable
@@ -71,6 +75,22 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
           GH_TOKEN: ""
+      - name: Record what was built
+        working-directory: apps/desktop/release
+        run: |
+          arm="DexterityConnect-$VERSION-mac-arm64.dmg"; x64="DexterityConnect-$VERSION-mac-x64.dmg"
+          ls -l "$arm" "$x64"
+          sha() { shasum -a 256 "$1" | cut -d ' ' -f 1; }
+          printf '{"version":"%s","commit":"%s","files":{"%s":"%s","%s":"%s"}}\n' \
+            "$VERSION" "$(git rev-parse HEAD)" "$arm" "$(sha "$arm")" "$x64" "$(sha "$x64")" > mac-sha256.json
+          cat mac-sha256.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-sha256
+          path: apps/desktop/release/mac-sha256.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 90
       - name: Add them to the release
         working-directory: apps/desktop/release
         run: |
@@ -85,41 +105,7 @@ jobs:
           shasum -a 256 "$arm" "$x64" >> sums.new
           mv sums.new SHA256SUMS.txt
           gh release upload "v$VERSION" SHA256SUMS.txt --repo "$PUBLIC_REPO" --clobber
-      - name: Add them to the update feed, if it still points at this release
-        working-directory: apps/desktop/release
+      - name: What is left to do on the release PC
         run: |
-          git config --global user.name "Dexterity Connect release bot"
-          git config --global user.email "noreply@users.noreply.github.com"
-          git clone --quiet --depth 1 --branch update-feed "https://x-access-token:${GH_TOKEN}@github.com/${PUBLIC_REPO}.git" feedrepo
-          ok=0
-          for i in 1 2 3 4; do
-            node - <<'EOF'
-          const fs = require('node:fs'); const crypto = require('node:crypto');
-          const { VERSION, CHANNEL, PUBLIC_REPO } = process.env;
-          const file = `feedrepo/${CHANNEL}.json`;
-          const feed = JSON.parse(fs.readFileSync(file, 'utf8'));
-          if (feed.version !== VERSION) { console.log(`The ${CHANNEL} feed is at ${feed.version}, not ${VERSION}: left alone.`); process.exit(0); }
-          const base = `https://github.com/${PUBLIC_REPO}/releases/download/v${VERSION}`;
-          const add = [['mac-arm64', `DexterityConnect-${VERSION}-mac-arm64.dmg`], ['mac-x64', `DexterityConnect-${VERSION}-mac-x64.dmg`]].map(([platform, f]) => {
-            const data = fs.readFileSync(f);
-            return { platform, file: f, url: `${base}/${encodeURIComponent(f)}`, size: data.length, sha512: crypto.createHash('sha512').update(data).digest('base64') };
-          });
-          feed.assets = [...feed.assets.filter((a) => !a.platform.startsWith('mac-')), ...add];
-          fs.writeFileSync(file, JSON.stringify(feed, null, 2) + '\n');
-          console.log(`Added the DMGs to the ${CHANNEL} feed.`);
-          EOF
-            cd feedrepo
-            if git diff --quiet; then cd ..; ok=1; break; fi
-            git commit -q -am "$CHANNEL: $VERSION macOS installers"
-            if git push -q origin update-feed; then
-              cd ..
-              # jsDelivr keeps the feed for up to 12 hours: ask it to fetch it again (best effort)
-              curl -fsS -o /dev/null "https://purge.jsdelivr.net/gh/${PUBLIC_REPO}@update-feed/${CHANNEL}.json" || true
-              ok=1; break
-            fi
-            # someone else pushed the feed meanwhile: start again from theirs
-            git fetch -q origin update-feed && git reset -q --hard FETCH_HEAD
-            cd ..
-            sleep $((i * 3))
-          done
-          [ "$ok" = 1 ] || { echo "::error::Could not push the update feed"; exit 1; }
+          # the update feed is signed, and the key is only on the release PC (docs/RELEASING.md)
+          echo "::notice::The DMGs are on the release. Macs update themselves once the release PC has added them to the signed feed: Build-Release.cmd -AddMac -Version $VERSION -Channel $CHANNEL"

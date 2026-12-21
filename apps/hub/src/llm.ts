@@ -7,6 +7,7 @@
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import crypto from 'node:crypto';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
@@ -148,11 +149,15 @@ export class Llm {
       if (!res.ok || !res.body) throw new Error(`The model could not be downloaded (${res.status}).`);
       const hash = crypto.createHash('sha256');
       const out = fs.createWriteStream(part);
+      // a disk that is full (or a file that cannot be made) fails the download, not the hub
+      let outError: Error | null = null;
+      out.on('error', (e) => { outError = e; });
       let got = 0, last = 0;
       for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
         hash.update(chunk);
         got += chunk.length;
-        if (!out.write(chunk)) await new Promise<void>((r) => out.once('drain', () => r()));
+        if (outError) throw outError;
+        if (!out.write(chunk)) await once(out, 'drain');
         if (Date.now() - last > 500) { last = Date.now(); this.downloading = { received: got, total: m.size }; this.emit(); }
       }
       await new Promise<void>((r, j) => out.end((e?: Error | null) => (e ? j(e) : r())));
@@ -196,6 +201,13 @@ export class Llm {
     this.loadedFile = this.file(m);
     let tail = '';
     p.stderr?.on('data', (b: Buffer) => { tail = (tail + b.toString()).slice(-2000); });
+    // Windows would not start it: there is no exit to wait for
+    p.on('error', (err) => {
+      tail = err.message;
+      if (this.proc === p) { this.proc = null; this.loadedFile = ''; }
+      this.log('warn', 'llama-server could not be started', { error: err.message });
+      this.emit();
+    });
     p.on('exit', (code) => {
       if (this.proc === p) { this.proc = null; this.loadedFile = ''; }
       if (code) this.log('warn', 'llama-server stopped', { code, tail: tail.slice(-400) });

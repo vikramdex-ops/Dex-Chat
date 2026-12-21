@@ -214,3 +214,15 @@ test("a folder's file names (for a newer revision on a card): whichever form wor
   const mac = new Drives({ platform: 'darwin', readdir: async () => { throw new Error('never'); } });
   assert.deepEqual(await mac.list('\\\\nas01\\Project\\P1'), []);
 });
+
+test('Open folder never hands Explorer a name that would run if it were a file after all', async () => {
+  const opened: string[] = []; const shown: string[] = [];
+  // the server says "folder" when asked, and may answer otherwise a moment later
+  const d = new Drives({ platform: 'win32', read: async () => [], stat: async () => ({ isFile: () => false, isDirectory: () => true }) as fs.Stats, open: async (p) => { opened.push(p); return ''; }, show: (p) => { shown.push(p); } });
+  const odd = ['\\\\fs01\\jobs\\setup.exe', '\\\\fs01\\jobs\\tool.lnk', '\\\\fs01\\jobs\\x.{00020820-0000-0000-C000-000000000046}'];
+  for (const p of odd) await d.openFolder(p);
+  assert.deepEqual(opened, []);
+  assert.deepEqual(shown, odd, 'seen in the folder above it, one double-click away');
+  await d.openFolder('\\\\fs01\\jobs\\Rev 1.2');
+  assert.deepEqual(opened, ['\\\\fs01\\jobs\\Rev 1.2']);
+});

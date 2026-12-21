@@ -68,8 +68,9 @@ and admins), and under the people picker of **New Direct conversation**.
   10 December 2026; an office that turned it off stays off). One-to-one invites follow the same
   policy. With it off they still see *Invite a guest*; the dialog says who can.
 
-The guest joins from the browser link, or in the app: **Join as a guest or client, with an invite
-code** on the welcome screen. They are badged **GUEST** or **CLIENT** beside their name in messages,
+The guest joins in their browser, from the link; they are never asked to install the app. (**Join as a
+guest or client, with an invite code** on the app's welcome screen is for staff testing an invite on
+the office network.) They are badged **GUEST** or **CLIENT** beside their name in messages,
 lists, the header and pickers, cannot browse Spaces or the Directory, and lose access when their
 time is up or someone ends it.
 

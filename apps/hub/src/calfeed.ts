@@ -212,7 +212,7 @@ export class CalendarFeeds {
       description: description || null,
       location: [...new Set(where)].join(' · ') || null,
       url: page ?? link,
-      organizer: { name: organizer?.displayName ?? 'Former colleague', email: organizer?.profile.email ?? null, id: r.organizer_id },
+      organizer: { name: organizer?.displayName ?? 'Former colleague', email: user.role === 'guest' ? null : organizer?.profile.email ?? null, id: r.organizer_id },
       sequence: r.seq ?? 0,
       modifiedAt: r.updated_at ?? r.created_at,
       cancelled: !!r.cancelled,

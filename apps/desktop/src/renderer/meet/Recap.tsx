@@ -19,6 +19,7 @@ import { DecisionCard, DraftCard, openGraph, openRegister, useDecisions } from '
 import { FollowUpPanel } from './FollowUp.tsx';
 import './recap.css';
 import { formatTime } from '../time.ts';
+import { amGuest } from '../chat/store.ts';
 
 const two = (n: number) => String(n).padStart(2, '0');
 /** The time of day as the person set it (Preferences ▸ Appearance: 12- or 24-hour). */
@@ -33,6 +34,7 @@ const PART_LABELS: Array<[keyof RecapParts, string]> = [
 
 export default function RecapSheet({ occurrenceId, users, meId, onClose, jump }: { occurrenceId: string; users: Map<string, PublicUser>; meId: string; onClose: () => void; jump: (convId: string, messageId?: string) => void }) {
   const toast = useToast();
+  const guest = amGuest();
   const [r, setR] = useState<MeetRecap | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [mailing, setMailing] = useState(false);
@@ -98,7 +100,7 @@ export default function RecapSheet({ occurrenceId, users, meId, onClose, jump }:
                 <button className="btn sm" onClick={copy}><Icon name="copy" size={14} />Copy recap</button>
                 {r.viewer.organiser || r.viewer.member ? <button className="btn sm" aria-expanded={mailing} onClick={() => setMailing(!mailing)}><Icon name="send" size={14} />Send by email</button> : null}
                 {r.viewer.member && <button className="btn sm" onClick={() => jump(o.convId)}><Icon name="chat" size={14} />Open the thread</button>}
-                <button className="btn sm" title="Everything the office has on this meeting's subject" onClick={() => { onClose(); openGraph(o.title); }}><Icon name="branch" size={14} />Office memory</button>
+                {!guest && <button className="btn sm" title="Everything the office has on this meeting's subject" onClick={() => { onClose(); openGraph(o.title); }}><Icon name="branch" size={14} />Office memory</button>}
                 <button className="icon-btn" onClick={onClose} aria-label="Close the recap" title="Close (Esc)"><Icon name="x" size={16} /></button>
               </div>
             </header>
@@ -148,7 +150,7 @@ export default function RecapSheet({ occurrenceId, users, meId, onClose, jump }:
               <Section no="04" title="Action points" meta={r.actions.length ? `${done} of ${r.actions.length} done` : ''}>
                 {r.actions.length > 0 && <Progress done={done} total={r.actions.length} />}
                 {!r.actions.length && <p className="faint">No action points were logged.</p>}
-                {r.viewer.member && heard.length > 0 && (
+                {r.viewer.member && !guest && heard.length > 0 && (
                   <div className="recap-heard" aria-label="Heard in the meeting, not logged yet">
                     <span className="cap mono">HEARD IN THE MEETING · NOT LOGGED YET</span>
                     {heard.map((s) => <HeardCard key={s.id} s={s} convId={o.convId} users={users} meId={meId} />)}
@@ -168,13 +170,13 @@ export default function RecapSheet({ occurrenceId, users, meId, onClose, jump }:
               <Section no="05" title="Decisions" meta={r.decisions.length + dna.records.length ? `${r.decisions.length + dna.records.length}` : ''}>
                 {!r.decisions.length && !dna.records.length && !dna.drafts.length && <p className="faint">No decisions were taken here.</p>}
                 {dna.records.length > 0 && <div className="dna-list">{dna.records.map((x) => <DecisionCard key={x.id} r={x} />)}</div>}
-                {r.viewer.member && dna.drafts.length > 0 && (
+                {r.viewer.member && !guest && dna.drafts.length > 0 && (
                   <div className="recap-heard" aria-label="Decisions heard, not recorded yet">
                     <span className="cap mono">DECISIONS HEARD · RECORD THEM FOR THE OFFICE REGISTER</span>
                     {dna.drafts.map((d) => <DraftCard key={d.id} d={d} files={r.files} actions={r.actions.filter((a) => !a.carried)} people={r.attendance.map((p) => p.name)} />)}
                   </div>
                 )}
-                <button className="link sm" onClick={() => openRegister()}>The office's decision register</button>
+                {!guest && <button className="link sm" onClick={() => openRegister()}>The office's decision register</button>}
                 {r.decisions.map((d) => (
                   <div key={d.messageId} className="recap-decision">
                     <Icon name="decision" size={15} /><b translate="no">{d.question}</b>

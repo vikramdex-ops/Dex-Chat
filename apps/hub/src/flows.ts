@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { ACTION_VARIABLES, FILE_VARIABLES, FLOW_LIMITS, MAYBE_EMPTY, TEMPLATE_FIELDS, templateNames, FlowError, cleanTag, fileTypeOf, inTimeWindow, lintGraph, matchText, messageLink, nameMatches, renderTemplate, ulid, validateGraph } from '@dex/core';
-import type { ActionNode, ConditionNode, FileInfo, Flow, FlowDryRun, MessageAuto, FlowEvent, FlowGraph, FlowResult, FlowRun, FlowSample, FlowStep, Message, Ops, PersonRef, PublicUser, TriggerNode } from '@dex/core';
+import type { EventName, ActionNode, ConditionNode, FileInfo, Flow, FlowDryRun, MessageAuto, FlowEvent, FlowGraph, FlowResult, FlowRun, FlowSample, FlowStep, Message, Ops, PersonRef, PublicUser, TriggerNode } from '@dex/core';
 import { isSealed } from '@dex/core/e2e';
 import type { Desk } from './desk.ts';
 import type { FileStore } from './files.ts';
@@ -98,7 +98,7 @@ export interface FlowsDeps {
   desk: Desk;
   files: FileStore;
   system: SystemBot;
-  deliver: (userIds: string[], name: string, data: (userId: string) => unknown) => void;
+  deliver: (userIds: string[], name: EventName, data: (userId: string) => unknown) => void;
   log: (level: 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) => void;
   /** Tell everyone about a new user (the Automations bot, the first time). */
   userAdded?: (u: PublicUser) => void;

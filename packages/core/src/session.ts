@@ -377,8 +377,8 @@ export class HubSession extends Emitter {
     if (this.state.kind !== 'ready') return;
     const session = this.state.session;
     const upsert = (u: PublicUser) => {
-      const i = session.users.findIndex((x) => x.id === u.id);
-      if (i >= 0) session.users[i] = u; else session.users.push(u);
+      // a new list each time: the browser app holds this very object, and redraws names only when the list is another one
+      session.users = session.users.some((x) => x.id === u.id) ? session.users.map((x) => (x.id === u.id ? u : x)) : [...session.users, u];
       if (u.id === session.me.id) session.me = u;
     };
     if (name === 'presence') {
@@ -407,6 +407,8 @@ export class HubSession extends Emitter {
       session.users = session.users.filter((u) => u.id !== userId);
       session.online = session.online.filter((u) => u !== userId);
       session.away = (session.away ?? []).filter((u) => u !== userId);
+      session.inRoom = (session.inRoom ?? []).filter((u) => u !== userId);
+      session.inMeeting = (session.inMeeting ?? []).filter((u) => u !== userId);
     } else {
       return;
     }

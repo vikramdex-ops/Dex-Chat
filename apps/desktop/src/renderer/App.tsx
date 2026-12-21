@@ -55,6 +55,7 @@ import { openKnocks, startKnocks } from './meet/knocks.ts';
 import { KnockCards, LobbyBell } from './meet/LobbyBell.tsx';
 import { RecapHost } from './meet/threadcards.tsx';
 import { joinAny, openWebinar, startWebinars } from './meet/webinar/store.ts';
+import { lensesFor, mayOpen } from './guest.ts';
 import { WebinarSeat } from './meet/webinar/Seat.tsx';
 import { openRecording } from './meet/shelf.ts';
 import { parseMeetingId } from '@dex/core';
@@ -367,13 +368,13 @@ function useInk(current: string): { refs: React.RefObject<Map<string, HTMLButton
   return { refs, ink };
 }
 
-function LensBar({ lens, setLens, onGoTo }: { lens: Lens; setLens: (l: Lens) => void; onGoTo: () => void }) {
+function LensBar({ lens, setLens, onGoTo, lenses }: { lens: Lens; setLens: (l: Lens) => void; onGoTo: () => void; lenses: typeof LENSES }) {
   const badges = useLensBadges();
   useKeys();
   const { refs, ink } = useInk(lens);
   return (
     <nav className="lens-bar" aria-label="Sections">
-      {LENSES.map((l, i) => (
+      {lenses.map((l, i) => (
         <button key={l.id} ref={(el) => { if (el) refs.current.set(l.id, el); }} className="lens"
           aria-current={lens === l.id ? 'page' : undefined} title={keyFor(`lens:${l.id}`, lensFallback(i)) ? `${l.label} (${keyText(keyFor(`lens:${l.id}`, lensFallback(i)))})` : l.label} onClick={() => setLens(l.id)}>
           <Icon name={l.icon} size={17} /><span className="lens-label">{l.label}</span>
@@ -430,9 +431,13 @@ function Shell({ state, session }: { state: AppState; session: Session }) {
   const titlebar = useRef<HTMLElement>(null);
   useTitlebarFit(titlebar);
   const [lens, setLensRaw] = useState<Lens>('pulse');
+  // what the hub refuses a guest is not offered to one (guest.ts)
+  const guest = session.me.role === 'guest';
+  const lenses = useMemo(() => lensesFor(guest, LENSES), [guest]);
   // the Switchboard's lens chip follows the Direct and Spaces lenses, and they follow it
   const [chip, setChipRaw] = useState<Chip>('all');
   const setLens = (l: Lens) => {
+    if (!mayOpen(guest, l)) return;
     setLensRaw(l);
     if (l === 'direct') { setChipRaw('people'); showKind('direct'); }
     else if (l === 'spaces') { setChipRaw((c) => (c === 'projects' ? c : 'spaces')); showKind('space'); }
@@ -484,7 +489,7 @@ function Shell({ state, session }: { state: AppState; session: Session }) {
     void startOrg();
     startPolicy();
     startEmoji();
-    void startWork(session.me.id);
+    if (session.me.role !== 'guest') void startWork(session.me.id);
     void startCalendar(session.me.id, () => usersRef.current);
     setSelfUser(session.me.id);
     startCalls(session.deviceId, (t, b) => window.dex.notify(tr(t), tr(b)), (id) => usersRef.current.find((u) => u.id === id)?.displayName ?? 'Someone');
@@ -495,7 +500,7 @@ function Shell({ state, session }: { state: AppState; session: Session }) {
     startBotMarks();
     if (session.me.role !== 'guest' && session.me.role !== 'bot') startNotices();
     return desk;
-  }, [state.phase, session.me.id, session.deviceId]);
+  }, [state.phase, session.me.id, session.deviceId, session.me.role === 'guest']); // made a member (or a guest) while signed in: as after signing in
   // what the hub can do, again after each sign-in (an office hub updates itself overnight)
   const hubFeatures = (session.hub.features ?? []).join();
   useEffect(() => { setHubFeatures(session.hub.features); }, [hubFeatures]);
@@ -597,7 +602,7 @@ function Shell({ state, session }: { state: AppState; session: Session }) {
         if (gAt.current && Date.now() - gAt.current < 1500) {
           gAt.current = 0;
           const to = G_KEYS.find((g) => g.letter === letter)?.lens;
-          const l = to ? LENSES.find((x) => x.id === to) : undefined;
+          const l = to ? lenses.find((x) => x.id === to) : undefined;
           if (l) { e.preventDefault(); setLens(l.id); setSheet(null); }
           return;
         }
@@ -618,8 +623,8 @@ function Shell({ state, session }: { state: AppState; session: Session }) {
         toast(cur === 'none' ? 'Sounds back on' : `Sounds quiet · ${keyText(keyFor('mute'))} brings them back`);
         return;
       }
-      const lensAt = LENSES.findIndex((l, i) => pressed(e, keyFor(`lens:${l.id}`, lensFallback(i))));
-      if (lensAt >= 0) { e.preventDefault(); setLens(LENSES[lensAt].id); setSheet(null); return; }
+      const lensAt = lenses.findIndex((l, i) => pressed(e, keyFor(`lens:${l.id}`, lensFallback(i))));
+      if (lensAt >= 0) { e.preventDefault(); setLens(lenses[lensAt].id); setSheet(null); return; }
       if (!e.ctrlKey || e.altKey) return;
       const k = e.key.toLowerCase();
       if (k === '=' || k === '+' || k === '-' || k === '0') {
@@ -695,12 +700,12 @@ function Shell({ state, session }: { state: AppState; session: Session }) {
       else if (target === 'desk') { setLens('desk'); setSheet(null); if ((m[2] === 'task' || m[2] === 'reminder') && m[3]) requestOpen({ kind: 'task', id: m[3] }); }
       else if (target === 'calendar') { setLens('calendar'); setSheet(null); if (m[2] === 'event' && m[3]) requestOpen({ kind: 'event', id: m[3] }); }
       else if (target === 'recording' && m[2]) { setLens('meet'); setSheet(null); openRecording({ token: m[2] }); }
-      else if (target === 'help') { setSheet(null); openHelp(m[2] === 'desk' ? { view: 'desk' } : { view: 'me' }); }
-      else if (target === 'nib') { setSheet(null); openNib(m[2] === 'wrap' ? { v: 'wrap' } : m[2] === 'leave' ? { v: 'leave' } : { v: 'home' }); }
+      else if (target === 'help') { setSheet(null); if (!guest) openHelp(m[2] === 'desk' ? { view: 'desk' } : { view: 'me' }); }
+      else if (target === 'nib') { setSheet(null); if (!guest) openNib(m[2] === 'wrap' ? { v: 'wrap' } : m[2] === 'leave' ? { v: 'leave' } : { v: 'home' }); }
       else if (target === 'pulse') { setLens('pulse'); setSheet(null); }
       else if (target === 'search') openSearch({});
-      else if (target === 'floor') { setLens('directory'); setSheet(null); if (m[2]) requestFloor(m[2]); }
-      else if (target === 'notices') { setLens('notices'); setSheet(null); if (m[2]) openNotice(m[2]); }
+      else if (target === 'floor') { setLens('directory'); setSheet(null); if (m[2] && !guest) requestFloor(m[2]); }
+      else if (target === 'notices' && !guest) { setLens('notices'); setSheet(null); if (m[2]) openNotice(m[2]); }
       // a notification about someone waiting: the indicator's list opens (Admit and Decline are there)
       else if (target === 'lobby') { setSheet(null); openKnocks(true); }
       // a meeting chat notification: back to the Room, its Chat tab open
@@ -746,7 +751,7 @@ function Shell({ state, session }: { state: AppState; session: Session }) {
       id: `conv-${c.id}`, label: convTitle(c, users, session.me.id), icon: kindIcon(c) as IconName,
       hint: kindLabel(c) ?? 'Direct', run: () => openConversation(c.id, c.kind),
     })),
-    { id: 'new-space', label: 'Create a Space', icon: 'plus' as IconName, run: () => setLens('spaces') },
+    ...(guest ? [] : [{ id: 'new-space', label: 'Create a Space', icon: 'plus' as IconName, run: () => setLens('spaces') }]),
     { id: 'search', label: 'Search messages and files', icon: 'search' as IconName, hint: keyText(keyFor('search')) || 'Search', run: () => openSearch({}) },
     { id: 'shortcuts', label: 'Keyboard shortcuts', icon: 'info' as IconName, hint: 'Ctrl+/', run: () => setShortcuts(true) },
     { id: 'go-pulse', label: 'Go to Pulse', icon: 'pulse' as IconName, run: () => setLens('pulse') },
@@ -760,7 +765,7 @@ function Shell({ state, session }: { state: AppState; session: Session }) {
       { id: 'nib-wrap', label: 'Wrap up my day: send my day sheet', icon: 'daysheet' as IconName, run: () => openNib({ v: 'wrap' }) },
       { id: 'nib-leave', label: 'Going on leave: tell everyone at once', icon: 'calendar' as IconName, run: () => openNib({ v: 'leave' }) },
     ] : []),
-    ...helpCommands(),
+    ...(guest ? [] : helpCommands()),
     { id: 'prefs', label: 'Open Preferences', icon: 'settings' as IconName, run: () => setSheet('preferences') },
     ...(isAdmin ? [{ id: 'control', label: 'Open Control room', icon: 'shield' as IconName, run: () => setSheet('control') }] : []),
     { id: 'updates', label: 'Check for updates', icon: 'refresh' as IconName, run: () => void window.dex.checkForUpdates() },
@@ -771,7 +776,7 @@ function Shell({ state, session }: { state: AppState; session: Session }) {
       <header className="titlebar" ref={titlebar}>
         <div className="brand"><img src={logo} alt="" /><span>Dexterity Connect</span></div>
         <div className="titlebar-mid">
-          <LensBar lens={lens} setLens={(l) => { setLens(l); setSheet(null); }} onGoTo={() => setPalette(true)} />
+          <LensBar lenses={lenses} lens={lens} setLens={(l) => { setLens(l); setSheet(null); }} onGoTo={() => setPalette(true)} />
           <RoomChip meId={session.me.id} />
           <LobbyBell />
           <button className="goto goto-phone" onClick={() => setPalette(true)} aria-label="Go to a person, conversation or command"><span className="goto-label">Go to</span><span className="goto-caret" aria-hidden="true">▸</span></button>
@@ -883,7 +888,7 @@ function Shell({ state, session }: { state: AppState; session: Session }) {
       <BotMakerHost session={session} />
       <NetSheetsHost session={session} />
       <AutomationsHost session={session} />
-      {shortcuts && <ShortcutsSheet lenses={LENSES} onClose={() => setShortcuts(false)} />}
+      {shortcuts && <ShortcutsSheet lenses={lenses} onClose={() => setShortcuts(false)} />}
       {palette && (
         <CommandPalette
           users={session.users}

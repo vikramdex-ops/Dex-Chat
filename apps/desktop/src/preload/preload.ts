@@ -44,6 +44,7 @@ const bridge: DexBridge = {
   onUploadProgress: (cb) => subscribe('file:progress', cb),
   pathForFile: (file) => webUtils.getPathForFile(file),
   openFile: (id, name) => unwrap(ipcRenderer.invoke('file:open', id, name)),
+  onShownInFolder: (cb) => subscribe('file:shown', cb),
   saveFile: (id, name) => unwrap(ipcRenderer.invoke('file:save', id, name)),
   openCopy: (name, src) => unwrap(ipcRenderer.invoke('file:openCopy', name, src)),
   saveCopy: (name, src) => unwrap(ipcRenderer.invoke('file:saveCopy', name, src)),

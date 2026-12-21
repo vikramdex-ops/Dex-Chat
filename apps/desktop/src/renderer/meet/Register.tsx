@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 import { AGENDA_MAX } from '@dex/core';
 import type { AgendaItem, PublicUser, RoomInfo } from '@dex/core';
 import { Icon, useToast } from '../ui.tsx';
-import { useChat } from '../chat/store.ts';
+import { amGuest, useChat } from '../chat/store.ts';
 import { ApStrip, useRegister } from './actions.tsx';
 import { CaptureForm } from './Capture.tsx';
 
@@ -41,9 +41,9 @@ export default function Register({ room, users, meId }: { room: RoomInfo; users:
         {carried.length > 0 && <p className="reg-sub mono">{carried.length === 1 ? 'BROUGHT FORWARD · 1 OPEN FROM EARLIER' : `BROUGHT FORWARD · ${carried.length} OPEN FROM EARLIER`}</p>}
         {carried.map((a) => <div key={a.id} className="reg-ap"><div className="reg-ap-text" translate="no">{a.text || <span className="faint">Encrypted: open it in the thread</span>}</div><ApStrip ap={a} users={users} meId={meId} compact /></div>)}
         {carried.length > 0 && <p className="reg-sub mono">THIS MEETING</p>}
-        {reg.actions !== null && !own.length && <p className="meet-empty">Nothing logged yet. Type below, or press A on the stage.</p>}
+        {reg.actions !== null && !own.length && <p className="meet-empty">{amGuest() ? 'Nothing logged yet.' : 'Nothing logged yet. Type below, or press A on the stage.'}</p>}
         {own.map((a) => <div key={a.id} className="reg-ap"><div className="reg-ap-text" translate="no">{a.text || <span className="faint">Encrypted: open it in the thread</span>}</div><ApStrip ap={a} users={users} meId={meId} compact /></div>)}
-        <CaptureForm room={room} convId={room.convId} users={users} meId={meId} source="register" next={reg.next} />
+        {!amGuest() && <CaptureForm room={room} convId={room.convId} users={users} meId={meId} source="register" next={reg.next} />}
       </section>
       <section className="reg-sec" aria-labelledby="reg-03">
         <h3 id="reg-03" className="recap-label"><span className="mono">03</span>DECISIONS<span className="mono faint">{decisions.length}</span></h3>
@@ -54,7 +54,7 @@ export default function Register({ room, users, meId }: { room: RoomInfo; users:
   );
 }
 
-/** The agenda: anyone in the thread writes it ("10 GA comments" is ten minutes on the GA comments) and ticks it off. */
+/** The agenda: anyone from the office in the thread writes it ("10 GA comments" is ten minutes on the GA comments) and ticks it off. */
 function AgendaPart({ convId }: { convId: string }) {
   const toast = useToast();
   const agenda = useAgenda(convId);
@@ -75,7 +75,7 @@ function AgendaPart({ convId }: { convId: string }) {
   return (
     <section className="reg-sec" aria-labelledby="reg-01">
       <h3 id="reg-01" className="recap-label"><span className="mono">01</span>AGENDA<span className="mono faint">{total ? `${total} MIN` : items.length || ''}</span>
-        {!editing && <button className="link sm reg-edit" onClick={() => { setText(items.map((i) => (i.minutes ? `${i.minutes} ${i.text}` : i.text)).join('\n')); setEditing(true); }}>{items.length ? 'Change' : 'Write the agenda'}</button>}
+        {!editing && !amGuest() && <button className="link sm reg-edit" onClick={() => { setText(items.map((i) => (i.minutes ? `${i.minutes} ${i.text}` : i.text)).join('\n')); setEditing(true); }}>{items.length ? 'Change' : 'Write the agenda'}</button>}
       </h3>
       {editing ? (
         <div className="reg-agenda-edit">
@@ -88,7 +88,7 @@ function AgendaPart({ convId }: { convId: string }) {
           {!items.length && <li className="meet-empty">No agenda yet.</li>}
           {items.map((i) => (
             <li key={i.id} className={`${i.doneAt ? 'done' : ''}${i === now ? ' now' : ''}`}>
-              <button className="ap-box" role="checkbox" aria-checked={!!i.doneAt} aria-label={i.doneAt ? `${i.text}: covered` : `Tick off ${i.text}`} onClick={() => tick(i)}>{i.doneAt && <Icon name="check" size={12} />}</button>
+              <button className="ap-box" role="checkbox" aria-checked={!!i.doneAt} aria-label={i.doneAt ? `${i.text}: covered` : `Tick off ${i.text}`} disabled={amGuest()} onClick={() => tick(i)}>{i.doneAt && <Icon name="check" size={12} />}</button>
               <span className="mono">{String(i.n).padStart(2, '0')}</span>
               <span className="reg-agenda-text" translate="no">{i.text}</span>
               {i.minutes && <span className="mono faint">{i.minutes} MIN</span>}

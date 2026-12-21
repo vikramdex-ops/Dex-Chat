@@ -4,7 +4,7 @@
 // the same thread with its agenda, or, for a series, the agenda of its next meeting.
 import type { DatabaseSync } from 'node:sqlite';
 import { planFollowUp } from '@dex/core';
-import type { ActionPoint, AgendaItem, CalEvent, FollowUp, MeetOccurrence, Minutes, PublicUser, RecapPerson } from '@dex/core';
+import type { EventName, ActionPoint, AgendaItem, CalEvent, FollowUp, MeetOccurrence, Minutes, PublicUser, RecapPerson } from '@dex/core';
 
 export class FollowUpError extends Error {}
 
@@ -23,7 +23,7 @@ export interface FollowUpDeps {
   createEvent(me: PublicUser, input: { title: string; description: string; startAt: number; endAt: number; attendees: string[]; convId: string; online: true }): CalEvent;
   setAgenda(me: PublicUser, convId: string, items: Array<{ text: string; minutes: number | null }>): void;
   coHost(occ: MeetOccurrence, userId: string): boolean;
-  deliver(userIds: string[], name: string, data: unknown): void;
+  deliver(userIds: string[], name: EventName, data: unknown): void;
   audit(actor: string | null, action: string, target: string | null, meta?: Record<string, unknown>): void;
   now?(): number;
 }

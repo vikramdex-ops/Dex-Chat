@@ -6,7 +6,7 @@
 import crypto from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { ulid } from '@dex/core';
-import type { Message, MiniAppInfo, MiniAppPermission, MiniAppState, MiniAppView, Ops, PublicUser } from '@dex/core';
+import type { EventName, Message, MiniAppInfo, MiniAppPermission, MiniAppState, MiniAppView, Ops, PublicUser } from '@dex/core';
 import { MINIAPP_PERMISSIONS, MINIAPP_STATE_MAX } from '@dex/core';
 import { MINIAPP_MAX_HTML, miniAppCsp, miniAppDocument, normaliseHost } from '@dex/core/miniapp';
 import type { FileStore } from './files.ts';
@@ -201,8 +201,8 @@ export interface MiniAppsDeps {
   store: Store;
   messaging: Messaging;
   files: FileStore;
-  deliver: (userIds: string[], name: string, data: (userId: string) => unknown) => void;
-  broadcast: (name: string, data: unknown) => void;
+  deliver: (userIds: string[], name: EventName, data: (userId: string) => unknown) => void;
+  broadcast: (name: EventName, data: unknown) => void;
 }
 
 export class MiniApps {

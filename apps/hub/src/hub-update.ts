@@ -21,17 +21,19 @@
 // and a note to the administrators); the old one means the setup went back, and that version is
 // not tried again by itself (the Control room shows it, with the setup log and "Try again").
 //
-// Trust: the same as the apps' updater. The feed comes over HTTPS from the public release
-// repository; the setup is used only if its size and SHA-512 match the feed, and it is checked
-// again just before it runs. The installers are not code-signed. Never a lower version, never a
-// beta on the stable channel.
+// Trust: the same as the apps' updater. A feed counts only when it is signed with a key built into
+// the hub (packages/core/src/feed.ts), and the setup is used only if its size and SHA-512 match that
+// feed. The signed feed is kept with what was found, and both it and the setup are checked again just
+// before the setup runs, so neither the release repository, the network nor a file changed on the hub
+// PC can put another program in its place. What a hub from before signatures had found is dropped.
+// The installers are not code-signed. Never a lower version, never a beta on the stable channel.
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { HUB_UPDATE_DEFAULTS, HUB_UPDATE_WINDOW_MS } from '@dex/core';
 import type { HubUpdateConfig, HubUpdateRun, HubUpdateView, HubUpdateWait } from '@dex/core';
-import { chooseUpdate, compareVersions, downloadVerified, feedUrl, fetchFeed, sha512File } from '@dex/core/updates';
+import { chooseUpdate, compareVersions, downloadVerified, feedUrl, fetchFeed, parseFeed, RELEASE_HOSTS, sha512File } from '@dex/core/updates';
 import type { Channel, UpdateAsset, UpdateFeed } from '@dex/core/updates';
 
 /** The hub setup in the feed, named for the feed's version. */
@@ -73,6 +75,8 @@ export interface HubUpdateHost {
   feedUrls?: Partial<Record<Channel, string>>;
   /** Tests only: a plain-http feed. */
   allowHttp?: boolean;
+  /** Tests only: the keys to trust in place of the built-in ones. */
+  trustedKeys?: readonly string[];
   meta(key: string): string;
   setMeta(key: string, value: string): void;
   /** Something live on the hub that an update must not cut off, or null. */
@@ -96,7 +100,8 @@ export interface HubUpdateHost {
   firstCheckDelayMs?: number;
 }
 
-interface Target { version: string; channel: Channel; asset: UpdateAsset; releasedAt: string; notes: string }
+/** What the hub may update to. `feed` is the signed feed it was found in: the rest is read from it and only ever trusted through it. */
+interface Target { version: string; channel: Channel; asset: UpdateAsset; releasedAt: string; notes: string; feed: UpdateFeed }
 interface Attempt { version: string; from: string; startedAt: number; by: string | null; backup: HubUpdateRun['backup'] }
 interface Failed { version: string; at: number; message: string; log: string | null }
 interface State {
@@ -116,6 +121,14 @@ interface State {
 
 const EMPTY: State = { lastCheck: null, lastError: null, available: null, downloaded: null, attempt: null, failed: [], requested: null, history: [], told: null };
 
+/** Only the hub's setup, named for the feed's version (older feeds listed the hub zip). */
+const hubSetup = (feed: UpdateFeed): UpdateAsset | null => feed.assets.find((a) => a.platform === 'hub-win-x64' && SETUP_FILE_RE.exec(a.file)?.[1] === feed.version) ?? null;
+
+function targetOf(feed: UpdateFeed | null): Target | null {
+  const asset = feed && hubSetup(feed);
+  return asset ? { version: feed.version, channel: feed.channel, asset, releasedAt: feed.releasedAt, notes: feed.notes.slice(0, 4000), feed } : null;
+}
+
 export class HubUpdater {
   private readonly h: HubUpdateHost;
   private readonly dir: string;
@@ -131,6 +144,8 @@ export class HubUpdater {
   private lastDownloadTry = 0;
   /** The quiet window (its start) or "Update now" (its time) the fresh backup was made for. */
   private backupFor: number | null = null;
+  /** The saved feed as last checked (the state is read every few seconds). */
+  private checked: { text: string; target: Target | null } | null = null;
 
   constructor(host: HubUpdateHost) {
     this.h = host;
@@ -150,7 +165,17 @@ export class HubUpdater {
   }
 
   private state(): State {
-    try { return { ...EMPTY, ...(JSON.parse(this.h.meta('hub_update_state') || '{}') as Partial<State>) }; } catch { return { ...EMPTY }; }
+    let st: State;
+    try { st = { ...EMPTY, ...(JSON.parse(this.h.meta('hub_update_state') || '{}') as Partial<State>) }; } catch { return { ...EMPTY }; }
+    if (!st.available) return st;
+    const text = JSON.stringify(st.available.feed ?? null);
+    if (this.checked?.text !== text) this.checked = { text, target: this.signedTarget(st.available.feed) };
+    // saved by a hub from before signed feeds, or changed since: as if nothing had been found
+    return this.checked.target ? { ...st, available: this.checked.target } : { ...st, available: null, downloaded: null, requested: null };
+  }
+
+  private signedTarget(feed: unknown): Target | null {
+    return targetOf(parseFeed(feed, { allowHttp: this.h.allowHttp, trustedKeys: this.h.trustedKeys }));
   }
 
   private save(patch: Partial<State>): State {
@@ -310,27 +335,30 @@ export class HubUpdater {
     try {
       const channels: Channel[] = cfg.channel === 'beta' ? ['stable', 'beta'] : ['stable'];
       const feeds: Array<UpdateFeed | null> = [];
+      let refused = false;
       for (const ch of channels) {
         let feed: UpdateFeed | null = null;
+        let found = true;
         try {
-          feed = await fetchFeed(this.h.feedUrls?.[ch] ?? feedUrl(ch), { timeoutMs: 15000, allowHttp: this.h.allowHttp });
+          feed = await fetchFeed(this.h.feedUrls?.[ch] ?? feedUrl(ch), { timeoutMs: 15000, allowHttp: this.h.allowHttp, trustedKeys: this.h.trustedKeys });
         } catch (err) {
           // 404: nothing published on this channel yet
           if (!/HTTP 404/.test((err as Error).message)) throw err;
+          found = false;
+        }
+        if (found && !feed) {
+          refused = true;
+          this.h.log('warn', 'the release feed is not signed with a key this hub trusts; not used', { channel: ch });
         }
         // a feed is trusted for its own channel only
         if (feed && feed.channel !== ch) feed = null;
-        // only the hub's setup, named for the feed's version (older feeds listed the hub zip)
-        if (feed) feed = { ...feed, assets: feed.assets.filter((a) => a.platform === 'hub-win-x64' && SETUP_FILE_RE.exec(a.file)?.[1] === feed!.version) };
-        feeds.push(feed);
+        feeds.push(feed && hubSetup(feed) ? feed : null);
       }
       const choice = chooseUpdate(this.h.version, feeds, 'hub-win-x64');
       const st = this.state();
-      const available: Target | null = choice
-        ? { version: choice.feed.version, channel: choice.feed.channel, asset: choice.asset, releasedAt: choice.feed.releasedAt, notes: choice.feed.notes.slice(0, 4000) }
-        : null;
+      const available = targetOf(choice?.feed ?? null);
       const same = !!available && !!st.available && st.available.version === available.version && st.available.asset.sha512 === available.asset.sha512;
-      this.save({ lastCheck: now, lastError: null, available, ...(same ? {} : { downloaded: null }) });
+      this.save({ lastCheck: now, lastError: refused && !available ? 'The release feed is not signed with a key this hub trusts, so it was not used.' : null, available, ...(same ? {} : { downloaded: null }) });
       if (!same) await this.prune(available?.version ?? null);
       if (available && !same) this.h.log('info', 'a newer hub is available', { version: available.version, channel: available.channel });
     } catch (err) {
@@ -345,7 +373,8 @@ export class HubUpdater {
 
   private async download(t: Target): Promise<boolean> {
     try {
-      await downloadVerified(t.asset.url, this.setupPath(t.version), t.asset, { timeoutMs: 60000 });
+      // the address in a feed is not signed, so it may only name the places releases are kept
+      await downloadVerified(t.asset.url, this.setupPath(t.version), t.asset, { timeoutMs: 60000, ...(this.h.allowHttp ? {} : { hosts: RELEASE_HOSTS }) });
       this.save({ downloaded: t.version, lastError: null });
       this.h.log('info', 'hub update downloaded and checked', { version: t.version, bytes: t.asset.size });
       this.emit();
@@ -369,9 +398,10 @@ export class HubUpdater {
   // ------------------------------------------------------------ installing
   private async apply(t: Target, backup: HubUpdateRun['backup'], by: string | null, now: number): Promise<void> {
     const file = this.setupPath(t.version);
-    // checked again just before it runs: the file must still be what the feed described
+    // checked again just before it runs: the feed must still be signed, and the file what it describes
+    const signed = this.signedTarget(t.feed);
     let ok = false;
-    try { ok = (await fsp.stat(file)).size === t.asset.size && (await sha512File(file)) === t.asset.sha512; } catch { ok = false; }
+    try { ok = signed?.version === t.version && (await fsp.stat(file)).size === signed.asset.size && (await sha512File(file)) === signed.asset.sha512; } catch { ok = false; }
     if (!ok) {
       await fsp.rm(file, { force: true }).catch(() => {});
       this.save({ downloaded: null, lastError: `The setup for ${t.version} on the hub no longer matched the release feed, so it was not run. It is downloaded again.` });
@@ -476,7 +506,7 @@ export class HubUpdater {
     if (this.state().attempt) throw new HubUpdateError('The hub is already installing an update.');
     if (!this.state().available) await this.check();
     const st = this.state();
-    if (!st.available) throw new HubUpdateError(st.lastError ? 'The hub could not look for a newer version. Check that the hub PC can reach the internet.' : 'The hub is already the newest version.');
+    if (!st.available) throw new HubUpdateError(st.lastError ? `The hub could not look for a newer version. Check that the hub PC can reach the internet. (${st.lastError})` : 'The hub is already the newest version.');
     this.save({ requested: { by, force, at: this.now() }, failed: st.failed.filter((f) => f.version !== st.available!.version) });
     this.h.audit(by, 'hub.update.requested', null, { version: st.available.version, force });
     this.emit();
