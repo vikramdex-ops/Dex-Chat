@@ -133,12 +133,16 @@ export function flexPrompt(vocab: string[], language: string, mixed: boolean): n
   return [7, 4, 18, lang, lang, 5, mixed ? 8 : 9, 11, 13, 15];
 }
 
-/** The languages Cohere Transcribe 2 knows; any other (Hindi, Tamil, Detect) lets it choose for itself. */
+/**
+ * The languages Cohere Transcribe 2 knows; any other (Hindi, Tamil, Detect) is written as English.
+ * Left to choose for itself it takes Hindi for Japanese or Chinese: 13 of 40 recordings came out in
+ * their letters, 1 of 40 as English, and English itself is the same either way (docs/SPEECH-NANO.md).
+ */
 export const NANO_LANGUAGES = ['ar', 'de', 'el', 'en', 'es', 'fr', 'it', 'ja', 'ko', 'nl', 'pl', 'pt', 'vi', 'zh'];
 
-/** Cohere's six-piece prompt: punctuation on, verbatim or clean, and the language or "unknown". */
+/** Cohere's six-piece prompt: punctuation on, verbatim or clean, and the language. */
 export function nanoPrompt(vocab: string[], language: string, clean = false): number[] {
-  const lang = NANO_LANGUAGES.includes(language) ? language : 'unklang';
+  const lang = NANO_LANGUAGES.includes(language) ? language : 'en';
   return ['▁', '<|startofcontext|>', '<|startoftranscript|>', '<|pnc|>', clean ? '<|clean|>' : '<|verbatim|>', `<|${lang}|>`].map((t) => vocab.indexOf(t));
 }
 
@@ -273,7 +277,7 @@ export class Flex {
     };
     // no language given: the start of the prompt goes in alone, the model names the language, and the rest follows
     let language = asked, next = flexPrompt(this.vocab, language || 'en', mixed);
-    if (this.kind === 'nano') next = nanoPrompt(this.vocab, language);   // it chooses the language itself
+    if (this.kind === 'nano') next = nanoPrompt(this.vocab, language);
     else if (!language) {
       language = flexDetect(this.vocab, await step(next.slice(0, 3)));
       next = flexPrompt(this.vocab, language, mixed).slice(3);
