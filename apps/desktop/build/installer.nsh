@@ -4,6 +4,10 @@
 ; This succeeds when the installer runs as administrator; otherwise Windows asks the first
 ; time the app is used in that mode.
 !include "FileFunc.nsh"
+; what electron-builder's own check for a running app needs (it leaves them out when customCheckAppRunning is defined)
+!include "getProcessInfo.nsh"
+Var pid
+Var dexAppDir
 
 ; The office hub the IT Support service is tied to (elevated control, docs/HELP-DESK.md). Every
 ; install for all users installs the service for this hub. The fingerprint is the hub certificate's
@@ -11,6 +15,29 @@
 ; certificate; Build-Release.ps1 prints them so each release says which hub it carries.
 !define DEX_SUPPORT_HUB "192.168.0.12:47900"
 !define DEX_SUPPORT_FP "A8:0E:E8:27:38:BB:38:05:28:4A:D9:98:7B:51:16:58:81:98:4A:77:8E:40:B2:E4:23:C3:C2:92:D7:2E:28:27"
+
+; Closing the app before its files are replaced. electron-builder closes every program whose path
+; begins with the app's folder, and "C:\Program Files\Dexterity Connect" is also how the paths of
+; "...\Dexterity Connect Hub" and the IT Support service begin: updating the app on the hub's PC
+; stopped the office hub (21 December 2026). Its check runs here with the folder ending in "\", so
+; it finds this app's own programs only.
+; The setup then runs the old version's uninstaller, and in versions up to 0.1.26122118 that has the
+; same fault. This variable makes its PowerShell test say no, so it looks for the app by its exact
+; name instead; everything in the app's folder is closed by then. dexUninstallerDone clears it.
+; Tested by apps/desktop/build/update-test.ps1 with a hub installed.
+!macro customCheckAppRunning
+  !insertmacro IS_POWERSHELL_AVAILABLE
+  StrCpy $dexAppDir $INSTDIR
+  StrCpy $INSTDIR "$dexAppDir\"
+  !insertmacro _CHECK_APP_RUNNING
+  StrCpy $INSTDIR $dexAppDir
+  !ifndef BUILD_UNINSTALLER
+    System::Call 'kernel32::SetEnvironmentVariable(t "PSExecutionPolicyPreference", t "Restricted")'
+  !endif
+!macroend
+!macro dexUninstallerDone
+  System::Call 'kernel32::SetEnvironmentVariable(t "PSExecutionPolicyPreference", p 0)'
+!macroend
 
 ; For everyone who uses this PC (Program Files), by default: the IT Support service needs it, and
 ; nobody without administrator rights can change the app's files. The setup keeps asking for no
@@ -65,6 +92,7 @@
 !macroend
 
 !macro customInstall
+  !insertmacro dexUninstallerDone
   nsExec::Exec 'netsh advfirewall firewall delete rule name="Dexterity Connect (office network)"'
   nsExec::Exec 'netsh advfirewall firewall add rule name="Dexterity Connect (office network)" dir=in action=allow program="$INSTDIR\${APP_EXECUTABLE_FILENAME}" enable=yes profile=private,domain'
   ; The IT Support service, installed (or updated) with the app for everyone, tied to the office hub
@@ -121,6 +149,7 @@
 ; left without it. Tested by apps/desktop/build/update-test.ps1.
 !macro dexUninstallCheck
   ${if} $R0 != 0
+    !insertmacro dexUninstallerDone
     DetailPrint "The old version's uninstaller stopped with code $R0."
     UserInfo::GetAccountType
     Pop $R1

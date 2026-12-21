@@ -2,9 +2,10 @@
   Updates the Windows app from one setup to another on a clean PC, the way the in-app updater does:
   the old version installed and running, then the new setup with /S --updated --force-run. Then the
   same with the app closed. Any dialog the setup shows (a silent update must show none) is recorded
-  with its text and a screenshot. Used by .github/workflows/app-update-test.yml (and build.yml).
+  with its text and a screenshot. With -Hub (a hub setup), the office hub is installed beside the app
+  first, and every update must leave it running untouched. Used by .github/workflows/app-update-test.yml (and build.yml).
 #>
-param([Parameter(Mandatory)] [string] $Old, [Parameter(Mandatory)] [string] $New)
+param([Parameter(Mandatory)] [string] $Old, [Parameter(Mandatory)] [string] $New, [string] $Hub)
 $ErrorActionPreference = 'Stop'
 $Logs = Join-Path (Get-Location) 'update-test-logs'
 New-Item -ItemType Directory -Force $Logs | Out-Null
@@ -30,7 +31,7 @@ function Get-App {
 }
 function Get-AppProcesses([string] $dir) {
   if (-not $dir) { return @() }
-  return @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($dir, [StringComparison]::OrdinalIgnoreCase) })
+  return @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith("$dir\", [StringComparison]::OrdinalIgnoreCase) })
 }
 
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
@@ -95,6 +96,29 @@ function Remove-App {
   Remove-Item $a.Key -Recurse -Force -ErrorAction SilentlyContinue
 }
 
+# The hub's process ids, its service started first if something stopped it (setups up to 0.1.26122118 do).
+function Get-Hub {
+  if (-not $Hub) { return '' }
+  for ($i = 0; $i -lt 30; $i++) {
+    Start-Service DexterityConnectHub -ErrorAction SilentlyContinue
+    $p = @(Get-Process -Name 'DexterityConnectHub*' -ErrorAction SilentlyContinue | Sort-Object Id)
+    if ($p.Count -ge 2) { return (($p | ForEach-Object { "$($_.ProcessName) $($_.Id)" }) -join ', ') }
+    Start-Sleep -Seconds 2
+  }
+  return 'not running'
+}
+function Check-Hub([string] $before) {
+  if (-not $Hub) { return }
+  $after = (@(Get-Process -Name 'DexterityConnectHub*' -ErrorAction SilentlyContinue | Sort-Object Id) | ForEach-Object { "$($_.ProcessName) $($_.Id)" }) -join ', '
+  Check ($before -ne 'not running' -and $after -eq $before) "the update left the office hub running (before: $before; after: $after)"
+}
+if ($Hub) {
+  Step 'Install the office hub beside the app'
+  $code = Invoke-Setup $Hub '/S /NOPOWER' 'install-hub' 600
+  Check ($code -eq 0) "hub setup exit code 0 (got $code)"
+  Check ((Get-Hub) -ne 'not running') "the hub is running ($(Get-Hub))"
+}
+
 $newVersion = ([System.Diagnostics.FileVersionInfo]::GetVersionInfo((Resolve-Path $New).Path)).ProductVersion
 Write-Host "new setup: $newVersion"
 
@@ -108,9 +132,11 @@ foreach ($running in $true, $false) {
   Check ($null -ne $a) "installed: $($a.Version) in $($a.Dir)"
   if (-not $a) { continue }
   if ($running) { Check ((Start-App $a.Dir) -gt 0) 'the app is running' }
+  $hubBefore = Get-Hub
   # what the in-app updater does (apps/desktop/src/main/updater.ts): start the setup, then quit the app
   $code = Invoke-Setup $New '/S --updated --force-run' "update-$label"
   Check ($code -eq 0) "update exit code 0 (got $code)"
+  Check-Hub $hubBefore
   Start-Sleep -Seconds 5
   $b = Get-App
   Check ([bool] $b -and ($b.Version -eq $newVersion -or $b.Version -eq ($newVersion -replace '\.0$', ''))) "the new version is installed ($($b.Version))"
@@ -172,6 +198,7 @@ foreach ($case in 'all-users', 'all-users-admin', 'app-as-admin') {
   # the app as the person normally has it open (this test runs elevated, so for app-as-admin it is too)
   [void](Start-App $a.Dir)
   $script:dialog = ''
+  $hubBefore = Get-Hub
   if ($case -eq 'all-users-admin') {
     # the person clicked Yes when Windows asked: the setup runs with administrator rights
     $code = Invoke-Setup $New '/S --updated --force-run' "update-$case"
@@ -179,6 +206,7 @@ foreach ($case in 'all-users', 'all-users-admin', 'app-as-admin') {
   } else {
     $r = Invoke-SetupAsUser $New '/S --updated --force-run' "update-$case"
   }
+  Check-Hub $hubBefore
   Start-Sleep -Seconds 5
   $b = Get-App
   $updated = [bool] $b -and ($b.Version -eq $newVersion -or $b.Version -eq ($newVersion -replace '\.0$', ''))
