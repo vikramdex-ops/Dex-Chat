@@ -217,6 +217,21 @@ if (-not $SkipTests) {
   Run npm @('test')
 }
 
+Step 'Office language model engine (llama.cpp)'
+# llama.cpp's llama-server (MIT, CPU build), pinned and checked: beside the hub, and with the Windows
+# app, which runs it for the hub on the PC an administrator chose (Control room > Policies > Rooms)
+$llamaTag = 'b12662'
+$llamaZip = Join-Path $env:TEMP "llama-$llamaTag-bin-win-cpu-x64.zip"
+Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/ggml-org/llama.cpp/releases/download/$llamaTag/llama-$llamaTag-bin-win-cpu-x64.zip" -OutFile $llamaZip
+if ((Get-FileHash -LiteralPath $llamaZip -Algorithm SHA256).Hash -ne 'D5C0E9E1C1930B6AFBEE0CD015641A191C964FFF5D210D9BAD37A34CA1C86F2F') { throw "llama.cpp $llamaTag does not match its recorded SHA-256" }
+$llamaDir = Join-Path $env:TEMP "llama-$llamaTag"
+Remove-Item -Recurse -Force $llamaDir -ErrorAction SilentlyContinue
+Expand-Archive -Force -LiteralPath $llamaZip -DestinationPath $llamaDir
+$llamaApp = 'apps/desktop/build/llama'
+New-Item -ItemType Directory -Force $llamaApp | Out-Null
+foreach ($n in @('llama-server.exe', 'llama-server-impl.dll', 'llama.dll', 'llama-common.dll', 'mtmd.dll', 'libomp.dll', 'LICENSE-LLVM-OpenMP')) { Copy-Item (Join-Path $llamaDir $n) $llamaApp }
+Get-ChildItem -LiteralPath $llamaDir -Filter 'ggml*.dll' | Copy-Item -Destination $llamaApp
+
 Step 'Windows app (installer)'
 # the office hub the IT Support service is tied to in every install for all users (installer.nsh)
 $nsh = Get-Content apps/desktop/build/installer.nsh -Raw
@@ -245,17 +260,9 @@ New-Item -ItemType Directory -Force $pkg | Out-Null
 Copy-Item apps/hub/dist/DexterityConnectHub.exe $pkg
 # the relay for large Rooms (mediasoup's worker, ISC licence) runs beside the hub
 Copy-Item node_modules/mediasoup/worker/out/Release/mediasoup-worker.exe $pkg
-# the office language model's engine (llama.cpp's llama-server, MIT, CPU build), pinned and checked;
-# the program folder stays flat (self-update keeps a copy of its files), so it sits beside the hub
-$llamaTag = 'b12662'
-$llamaZip = Join-Path $env:TEMP "llama-$llamaTag-bin-win-cpu-x64.zip"
-Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/ggml-org/llama.cpp/releases/download/$llamaTag/llama-$llamaTag-bin-win-cpu-x64.zip" -OutFile $llamaZip
-if ((Get-FileHash -LiteralPath $llamaZip -Algorithm SHA256).Hash -ne 'D5C0E9E1C1930B6AFBEE0CD015641A191C964FFF5D210D9BAD37A34CA1C86F2F') { throw "llama.cpp $llamaTag does not match its recorded SHA-256" }
-$llamaDir = Join-Path $env:TEMP "llama-$llamaTag"
-Remove-Item -Recurse -Force $llamaDir -ErrorAction SilentlyContinue
-Expand-Archive -Force -LiteralPath $llamaZip -DestinationPath $llamaDir
-foreach ($n in @('llama-server.exe', 'llama-server-impl.dll', 'llama.dll', 'llama-common.dll', 'mtmd.dll', 'libomp.dll', 'LICENSE-LLVM-OpenMP')) { Copy-Item (Join-Path $llamaDir $n) $pkg }
-Get-ChildItem -LiteralPath $llamaDir -Filter 'ggml*.dll' | Copy-Item -Destination $pkg
+# the office language model's engine, unpacked above; the program folder stays flat (self-update keeps
+# a copy of its files), so it sits beside the hub
+Copy-Item (Join-Path $llamaApp '*') $pkg
 Copy-Item apps/hub/packaging/* $pkg
 # the service wrapper (WinSW, MIT), pinned and checked: it runs as the SYSTEM service
 $winsw = Join-Path $pkg 'DexterityConnectHubService.exe'

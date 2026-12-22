@@ -27,6 +27,7 @@ import type { Opened } from './opening.ts';
 import { mailtoOk, openMailDraft, pruneMailDrafts } from './maildraft.ts';
 import { fetchLikeBrowser, zohoSignIn } from './zoho.ts';
 import { wireSpeech } from './speech.ts';
+import { modelPcHost, type ModelPcHost } from './modelpc.ts';
 import { applySendTo } from './sendto.ts';
 import { watchWindowsFocus } from './winfocus.ts';
 import { focusOn } from '../shared/winfocus.ts';
@@ -40,6 +41,7 @@ const devUrl = process.env.VITE_DEV_SERVER_URL;
 let win: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let controller: Controller | null = null;
+let modelPc: ModelPcHost | null = null;
 /** The office signed in to last (its search index key is dropped on sign-out or removal). */
 let lastHubId: string | null = null;
 let updater: Updater | null = null;
@@ -583,6 +585,7 @@ function wireIpc(c: Controller): void {
 
   c.on('state', (s) => { win?.webContents.send('app:state', s); for (const p of popouts.values()) p.webContents.send('app:state', s); });
   c.on('hub-event', (name: string, data: unknown) => {
+    if (modelPc?.event(name, data)) return;
     win?.webContents.send('hub:event', name, data);
     for (const p of popouts.values()) p.webContents.send('hub:event', name, data);
     if (name === 'admin.pending' && !win?.isFocused()) {
@@ -614,6 +617,7 @@ app.on('before-quit', () => {
   quitting = true;
   updater?.installOnQuit();
   updater?.stop();
+  modelPc?.stop();
   controller?.stop();
 });
 app.on('window-all-closed', () => { /* stay in the tray */ });
@@ -697,7 +701,9 @@ void app.whenReady().then(async () => {
   updater.on('ready', (v: string, mandatory: boolean) => {
     if (!win?.isFocused()) notify(mandatory ? 'Required update ready' : 'Update ready', `Dexterity Connect ${v} is ready. Restart to install it.`);
   });
+  modelPc = modelPcHost({ request: (op, data) => controller!.request(op, data), dataDir: app.getPath('userData'), log: (level, msg, extra) => appLog.write(level, 'model', msg, extra) });
   controller.on('hub-ready', () => {
+    void modelPc?.hello();
     const last = updater?.state.lastCheck ?? 0;
     if (Date.now() - last > 30 * 60 * 1000) void updater?.check(false);
   });

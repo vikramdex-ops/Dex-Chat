@@ -11,7 +11,7 @@ import {
   APP_ID, DEFAULT_HUB_PORT, DISCOVERY_PORT, HUB_FEATURES, PROTOCOL_VERSION,
   accountKey, authPayload, deviceIdFor, verifySignature,
 } from '@dex/core';
-import type { EventName, ClientFrame, DeviceRecord, HubInfo, IceConfig, IceServer, OpName, RemoteConfig, RemoteView, Ops, PublicUser, Role, ServerFrame, Session, WindowsAccount } from '@dex/core';
+import type { EngineStatus, EventName, ClientFrame, DeviceRecord, HubInfo, IceConfig, IceServer, OpName, RemoteConfig, RemoteView, Ops, PublicUser, Role, ServerFrame, Session, WindowsAccount } from '@dex/core';
 import { HubAnnouncer } from '@dex/core/discovery';
 import type { HubBeacon } from '@dex/core/discovery';
 import { Store } from './store.ts';
@@ -57,6 +57,7 @@ import { MeetReports, ReportError } from './meet-reports.ts';
 import { MeetThreads, ThreadError } from './meet-threads.ts';
 import { MeetTranscripts, linesForAi } from './meet-transcript.ts';
 import { EMBED_MODELS, LLM_MODELS, Llm, llmModel, modelBytes } from './llm.ts';
+import { ModelPc } from './model-pc.ts';
 import { MeetAi } from './meet-ai.ts';
 import { FollowUpError, FollowUps } from './meet-followup.ts';
 import { OfficeGraph } from './office-graph.ts';
@@ -276,6 +277,8 @@ export class Hub {
   readonly meetThreads: MeetThreads;
   readonly transcripts: MeetTranscripts;
   readonly llm: Llm;
+  /** The office PC that runs the language model instead of this one, when an administrator chose one. */
+  private readonly modelPc: ModelPc;
   /** The embedding model on the same engine (Office memory by meaning). */
   readonly embedder: Llm;
   readonly meetAi: MeetAi;
@@ -764,7 +767,17 @@ export class Hub {
     // the office language model on the hub, the minutes it writes, and the decision register
     // the models' folder: the hub's data folder unless an administrator chose another (a bigger drive)
     const modelsDir = this.store.meta('ai_models_dir', () => '') || null;
-    this.llm = new Llm({ dataDir: opts.dataDir, modelsDir, model: () => this.policies.get().aiModel, log: (level, msg, extra) => this.log(level, msg, extra) });
+    this.modelPc = new ModelPc({
+      chosen: () => {
+        const dev = this.store.device(this.store.meta('ai_model_pc', () => ''));
+        return dev && dev.status === 'approved' ? { deviceId: dev.id, name: dev.hostname } : null;
+      },
+      inOffice: (deviceId) => [...this.conns].some((c) => c.ready && c.deviceId === deviceId && !c.remote),
+      model: () => this.policies.get().aiModel,
+      send: (deviceId, name, data) => { for (const c of this.conns) if (c.ready && c.deviceId === deviceId && !c.remote) this.event(c, name, data); },
+      changed: () => this.llm.onStatus?.(this.llm.status()),
+    });
+    this.llm = new Llm({ dataDir: opts.dataDir, modelsDir, model: () => this.policies.get().aiModel, remote: () => (this.modelPc.pc ? this.modelPc : null), log: (level, msg, extra) => this.log(level, msg, extra) });
     this.embedder = new Llm({ dataDir: opts.dataDir, modelsDir, model: () => EMBED_MODELS[0].id, kind: 'embed', log: (level, msg, extra) => this.log(level, msg, extra) });
     this.embedder.onStatus = () => { const s = this.aiStatus(); this.deliver(this.store.activeUsers().filter((u) => isAdminRole(u.role)).map((u) => u.id), 'admin.ai', () => s); };
     this.llm.onStatus = () => { const s = this.aiStatus(); this.deliver(this.store.activeUsers().filter((u) => isAdminRole(u.role)).map((u) => u.id), 'admin.ai', () => s); };
@@ -1245,6 +1258,7 @@ export class Hub {
     if (this.deskTimer) clearInterval(this.deskTimer);
     this.zoho.stop();
     this.mirror?.stop();
+    this.modelPc?.stop();
     this.llm?.stop();
     this.embedder?.stop();
     this.hubUpdate?.stop();
@@ -1680,7 +1694,7 @@ export class Hub {
     this.conns.delete(conn);
     if (conn.machineId && conn.machine) { this.machines.closed(conn.machineId, conn.machine); return; }
     // the app went away (not only an old link of a device that is still connected)
-    if (conn.deviceId && conn.ready && ![...this.conns].some((c) => c.ready && c.deviceId === conn.deviceId)) { this.machines.deviceGone(conn.deviceId); this.helpdesk.deviceGone(conn.deviceId); }
+    if (conn.deviceId && conn.ready && ![...this.conns].some((c) => c.ready && c.deviceId === conn.deviceId)) { this.machines.deviceGone(conn.deviceId); this.helpdesk.deviceGone(conn.deviceId); this.modelPc.gone(conn.deviceId); }
     if (conn.deviceId && conn.ready) { this.rooms.leaveAll(conn.deviceId); this.pointers.dropDevice(conn.deviceId); this.webinars.leaveDevice(conn.deviceId); }
     // keep the token briefly so a download that is already running can finish
     if (conn.fileToken) { const t = conn.fileToken; setTimeout(() => this.fileTokens.delete(t), 10 * 60 * 1000).unref(); }
@@ -1989,7 +2003,7 @@ export class Hub {
     const e = this.embedder.status();
     const l = this.llm.status();
     const moving = l.moving ?? e.moving;
-    return { ...l, moving, models: LLM_MODELS.map((m) => ({ id: m.id, name: m.name, params: m.params, license: m.license, size: modelBytes(m) })), embed: { ready: e.ready, downloading: e.downloading }, last: this.meetAi.last() };
+    return { ...l, moving, pc: this.modelPc.pc, models: LLM_MODELS.map((m) => ({ id: m.id, name: m.name, params: m.params, license: m.license, size: modelBytes(m) })), embed: { ready: e.ready, downloading: e.downloading }, last: this.meetAi.last() };
   }
 
   /**
@@ -2530,8 +2544,30 @@ export class Hub {
             throw err;
           }
         }
+        if (op === 'ai.pc.state') return conn.remote ? { on: false } : this.modelPc.state(conn.deviceId!, (d.status ?? null) as EngineStatus | null, Array.isArray(d.working) ? d.working.map(String) : undefined);
+        if (op === 'ai.pc.answer') {
+          this.modelPc.answer(conn.deviceId!, { id: String(d.id ?? ''), status: Number(d.status) || 0, text: String(d.text ?? ''), error: d.error ? String(d.error).slice(0, 300) : undefined });
+          return {};
+        }
+        if (op === 'admin.ai.pc') {
+          this.requireAdmin(conn);
+          if (d.here && conn.remote) throw new OpError('Choose this from inside the office: meetings\' words go to the model PC over the office network only.');
+          const before = this.store.meta('ai_model_pc', () => ''), now = d.here ? conn.deviceId! : '';
+          this.store.db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('ai_model_pc', now);
+          this.store.audit(conn.userId!, 'ai.models.pc', null, { pc: now ? this.store.device(now)?.hostname : 'the hub' });
+          this.llm.stop();
+          this.modelPc.chose(before || null);
+          this.llm.onStatus?.(this.llm.status());
+          return this.aiStatus();
+        }
         if (op === 'admin.ai.get' || op === 'admin.ai.download' || op === 'admin.ai.remove' || op === 'admin.ai.folder') {
           this.requireAdmin(conn);
+          const pc = this.modelPc.pc;
+          if (pc && op !== 'admin.ai.get') {
+            if (!pc.online) throw new OpError(`${pc.name} runs the models and is not connected from the office.`);
+            if (op === 'admin.ai.remove') throw new OpError(`The models are on ${pc.name}: delete them from their folder there.`);
+            if (op === 'admin.ai.folder') { this.modelPc.folder(String(d.dir ?? '').trim()); return this.aiStatus(); }
+          }
           if (op === 'admin.ai.download') {
             // a download of up to 10 GB: it runs on; its progress arrives as admin.ai events
             void this.llm.download().catch(() => {}).then(() => this.embedder.download()).catch(() => {});
@@ -2899,6 +2935,7 @@ export class Hub {
           const me = this.store.userById(conn.userId!)!;
           try {
             const result = this.policies.handle(op, me, d);
+            if (op === 'admin.policy.set' && d.aiModel !== undefined) this.modelPc.chose(this.modelPc.pc?.deviceId ?? null);
             if (result !== undefined) return result;
           } catch (err) {
             if (err instanceof PolicyError) throw new OpError(err.message);

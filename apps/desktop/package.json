@@ -103,6 +103,10 @@
           "to": "support/DexSupport.exe"
         },
         {
+          "from": "build/llama",
+          "to": "llama"
+        },
+        {
           "from": "../../node_modules/onnxruntime-node",
           "to": "ort/node_modules/onnxruntime-node",
           "filter": [

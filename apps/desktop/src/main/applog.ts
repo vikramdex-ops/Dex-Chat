@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 export type LogLevel = 'info' | 'warn' | 'error';
-export type LogSource = 'main' | 'hub' | 'update' | 'renderer' | 'assist';
+export type LogSource = 'main' | 'hub' | 'update' | 'renderer' | 'assist' | 'model';
 export interface LogLine { at: number; level: LogLevel; source: LogSource; msg: string; extra?: Record<string, string | number | boolean | null> }
 
 const MAX_LINES = 500;

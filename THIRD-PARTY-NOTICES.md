@@ -30,7 +30,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## llama.cpp (llama-server, shipped beside the office hub)
+## llama.cpp (llama-server, shipped beside the office hub and with the Windows app)
 
 https://github.com/ggml-org/llama.cpp, build b12662
 

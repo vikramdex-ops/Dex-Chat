@@ -56,7 +56,8 @@
     "./webpush": "./src/webpush.ts",
     "./noble": "./src/noble.ts",
     "./groups": "./src/groups.ts",
-    "./waiting": "./src/waiting.ts"
+    "./waiting": "./src/waiting.ts",
+    "./llm": "./src/llm.ts"
   },
   "dependencies": {
     "ws": "^8.18.3",

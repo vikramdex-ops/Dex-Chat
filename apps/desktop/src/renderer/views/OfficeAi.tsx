@@ -39,6 +39,10 @@ export function OfficeAi({ p, save }: { p: OfficePolicy; save: (patch: Partial<O
   const download = () => void window.dex.request('admin.ai.download', {}).then(setS).catch((e: Error) => setProblem(e.message));
   const move = (dir: string) => { setProblem(null); void window.dex.request('admin.ai.folder', { dir }).then((r) => { setS(r); setFolder(null); }).catch((e: Error) => setProblem(e.message)); };
   const mv = s?.moving ?? null;
+  // the models may run on an office PC instead of the hub's (only the PC an administrator sits at can be chosen)
+  const pc = s?.pc ?? null;
+  const where = pc ? pc.name : 'the hub';
+  const runOn = (here: boolean) => { setProblem(null); setFolder(null); void window.dex.request('admin.ai.pc', { here }).then(setS).catch((e: Error) => setProblem(e.message)); };
   const step = (done: boolean, busy: { received: number; total: number } | null, title: string, detail: string) => (
     <li className={`oai-step${done ? ' done' : ''}${busy ? ' busy' : ''}`}>
       <span className="oai-mark" aria-hidden="true">{done ? <Icon name="check" size={12} /> : null}</span>
@@ -75,7 +79,8 @@ export function OfficeAi({ p, save }: { p: OfficePolicy; save: (patch: Partial<O
             })}
           </div>
           <ol className="oai-steps" aria-label="What makes it ready">
-            {step(s.engine, null, 'The engine beside the hub', s.engine ? 'llama.cpp (llama-server), installed with the hub' : 'Not found beside the hub: reinstall the hub with this version')}
+            {step(pc ? pc.online : true, null, `Runs on ${where}`, !pc ? 'This hub writes the minutes itself' : pc.online ? 'Connected. It must be on, with Dexterity Connect running, when a meeting ends' : 'Not connected from the office: the rules write the minutes until it is')}
+            {step(s.engine, null, `The engine on ${where}`, s.engine ? `llama.cpp (llama-server), installed with ${pc ? 'Dexterity Connect' : 'the hub'}` : pc ? 'Not found: update Dexterity Connect on that PC' : 'Not found beside the hub: reinstall the hub with this version')}
             {step(ready, dl, `${s.models.find((m) => m.id === chosen)?.name ?? 'The model'}`, ready ? (s.running ? `Ready · running${s.queued ? ` · ${s.queued} waiting` : ''}` : 'Ready · reads along while a meeting is written down, writes the minutes when it ends, stops after 10 minutes unused') : dl ? `Downloading ${gb(dl.total)} from Hugging Face, checked against its SHA-256` : 'Not downloaded yet')}
             {step(!!s.embed?.ready, edl, 'Search by meaning', s.embed?.ready ? 'nomic-embed-text v1.5 · Office memory finds subjects said in other words' : edl ? 'Downloading 146 MB' : 'nomic-embed-text v1.5, 146 MB, Apache-2.0 · downloads with the model')}
             {ready && step(s.last?.state === 'done' && !lastByOther, null, 'In use',
@@ -87,13 +92,18 @@ export function OfficeAi({ p, save }: { p: OfficePolicy; save: (patch: Partial<O
                         : `"${s.last.title}" was written by rules: the model was off or not ready when it ended`)}
           </ol>
           <div className="oai-act">
-            <label className="faint small" htmlFor="oai-folder">Models folder on the hub</label>
+            <button className="btn" onClick={() => runOn(true)}>Run the models on this PC</button>
+            {pc && <button className="btn" onClick={() => runOn(false)}>Run them on the hub again</button>}
+            <span className="faint small">Meetings' words go to that PC over the office network only. It needs the model's memory free: 13.4 GB for Gemma 4 26B-A4B.</span>
+          </div>
+          <div className="oai-act">
+            <label className="faint small" htmlFor="oai-folder">{`Models folder on ${where}`}</label>
             <input id="oai-folder" className="input mono" style={{ flex: '1 1 260px' }} value={folder ?? s.dir ?? ''} disabled={!!mv || !!dl || !!edl} onChange={(e) => setFolder(e.target.value)} spellCheck={false} />
             {folder !== null && folder.trim() !== (s.dir ?? '') && <button className="btn" disabled={!!mv || !!dl || !!edl} onClick={() => move(folder)}>Move the models here</button>}
             {mv && <span className="faint small" role="status">Moving · {Math.round((mv.received / Math.max(1, mv.total)) * 100)}% of {gb(mv.total)}</span>}
           </div>
           {s.engine && (!ready || !s.embed?.ready) && !dl && !edl && !mv && (
-            <div className="oai-act"><button className="btn primary" onClick={download}><Icon name="download" size={14} />{`Download (${gb((ready ? 0 : (s.models.find((m) => m.id === chosen)?.size ?? 0)) + (s.embed?.ready ? 0 : 146e6))})`}</button><span className="faint small">Once, to this hub. The office's PCs need nothing.</span></div>
+            <div className="oai-act"><button className="btn primary" onClick={download}><Icon name="download" size={14} />{`Download (${gb((ready ? 0 : (s.models.find((m) => m.id === chosen)?.size ?? 0)) + (s.embed?.ready ? 0 : 146e6))})`}</button><span className="faint small">{`Once, to ${where}. A model already in the folder is checked, not downloaded again.`}</span></div>
           )}
           {s.error && <p className="oai-problem" role="alert"><Icon name="warning" size={13} /> {s.error}</p>}
         </>
