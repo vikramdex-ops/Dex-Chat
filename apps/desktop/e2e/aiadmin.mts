@@ -31,7 +31,9 @@ const openPanel = async () => {
   await sleep(600);
 };
 try {
-  const priya = (await owner.request('directory.list')).users.find((u: any) => u.account.endsWith('priya'))!;
+  const users = (await owner.request('directory.list')).users;
+  // a packaged app signs in as the Windows account, not as Priya
+  const priya = users.find((u: any) => u.account.endsWith('priya')) ?? users.find((u: any) => u.role === 'member')!;
   await owner.request('admin.setRole', { userId: priya.id, role: 'admin' });
   await owner.request('admin.policy.set', { vocabulary: ['FST/P12513', 'Jamnagar', 'Caesar II', 'Meera'] });
   await page.reload(); await page.locator('.frame').waitFor();
@@ -83,6 +85,25 @@ try {
   await step(gemma.name).and(page.locator('.done')).waitFor({ timeout: 10000 });
   assert.match(await step('In use').innerText(), /No meeting has been written by it yet\. Qwen3 4B Instruct 2507 last wrote/);
   await both('03-office-ai-other-model');
+  // the models on this PC instead: its app reports in, its own folder is shown, and nothing of the hub's counts
+  const { hostname } = await import('node:os');
+  await page.getByRole('button', { name: 'Run the models on this PC' }).click();
+  await step('Runs on').filter({ hasText: 'Connected' }).waitFor({ timeout: 15000 });
+  const said = await step('Runs on').innerText();
+  assert.ok(!/Runs on the hub/.test(said), `${hostname()}: ${said}`);
+  await step(gemma.name).filter({ hasText: 'Not downloaded yet' }).waitFor({ timeout: 10000 });
+  // a packaged app brings its own engine
+  if (process.env.DEX_LLAMA_SERVER || process.env.DEX_E2E_EXE) await step('The engine on').and(page.locator('.done')).waitFor({ timeout: 10000 });
+  assert.notEqual(await page.locator('#oai-folder').inputValue(), path.join(dir, 'models'));
+  // a folder that has the files: taken as they are, checked (these stand-ins fail the check and are not "ready")
+  const other = path.join(dir, 'on-this-pc');
+  await page.locator('#oai-folder').fill(other);
+  await page.getByRole('button', { name: 'Move the models here' }).click();
+  await page.waitForFunction((want: string) => (document.querySelector('#oai-folder') as HTMLInputElement | null)?.value === want && !document.querySelector('.oai-act .btn:not(.primary):nth-of-type(3)'), other, { timeout: 15000 });
+  await both('04-office-ai-this-pc');
+  await page.getByRole('button', { name: 'Run them on the hub again' }).click();
+  await step('Runs on the hub').waitFor({ timeout: 10000 });
+  await step(gemma.name).and(page.locator('.done')).waitFor({ timeout: 10000 });
   console.log('AIADMIN DONE');
 } finally {
   await app.close().catch(() => {});

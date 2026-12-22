@@ -307,6 +307,17 @@ export const aiMergePrompt = (title: string, parts: AiDraft[]): string =>
   `Meeting: ${title}. It was written in ${parts.length} parts. Write one overview sentence and at most 7 summary points for the whole meeting, using only these points and keeping their line numbers:\n`
   + parts.flatMap((p, i) => [`Part ${i + 1}: ${p.overview}`, ...p.summary.map((s) => `- (line ${s.line}) ${s.text}`)]).join('\n');
 
+/** The state of the engine and its model on one PC. */
+export interface EngineStatus {
+  engine: boolean; model: string; ready: boolean;
+  downloading: { received: number; total: number } | null;
+  running: boolean; queued: number; error: string | null;
+  dir: string;
+  moving: { received: number; total: number } | null;
+}
+/** What the hub tells the office PC that runs the models (or that it no longer does). */
+export interface ModelPcOrder { on: boolean; model?: string; download?: boolean; folder?: string }
+
 /** The office language model as an administrator sees it. */
 export interface AiStatus {
   engine: boolean;
@@ -320,6 +331,8 @@ export interface AiStatus {
   dir?: string;
   /** Moving them to another folder (bytes). */
   moving?: { received: number; total: number } | null;
+  /** The office PC that runs the models instead of the hub's; null: the hub's own PC. */
+  pc?: { deviceId: string; name: string; online: boolean } | null;
   /** Each model's download, its helper included. */
   models: Array<{ id: string; name: string; params: string; license: string; size: number }>;
   /** The embedding model (searching Office memory by meaning). */
@@ -345,9 +358,19 @@ declare module './protocol.ts' {
     'admin.ai.remove': { req: { id: string }; res: AiStatus };
     /** Keep the models in another folder on the hub (moved there; progress as admin.ai events). */
     'admin.ai.folder': { req: { dir: string }; res: AiStatus };
+    /** Run the models on the PC that asks (`here`), or on the hub's PC again. */
+    'admin.ai.pc': { req: { here: boolean }; res: AiStatus };
+    /** An app says how its engine is, and as it connects which questions it is still answering; the hub says whether it runs the models. */
+    'ai.pc.state': { req: { status: EngineStatus | null; working?: string[] }; res: ModelPcOrder };
+    /** The model PC's answer to a question. */
+    'ai.pc.answer': { req: { id: string; status: number; text: string; error?: string }; res: Record<string, never> };
   }
   interface Events {
     'admin.ai': AiStatus;
+    /** To the model PC only: what it runs, a question for the engine, and one no longer wanted. */
+    'ai.pc.order': ModelPcOrder;
+    'ai.pc.ask': { id: string; path: string; body: unknown };
+    'ai.pc.cancel': { id: string };
     /** To the thread's people: the office model started on a meeting's minutes, finished them, or failed (the rules' stand). */
     'meet.minutesState': { occurrenceId: string; title: string; state: 'running' | 'done' | 'failed'; error: string | null };
   }

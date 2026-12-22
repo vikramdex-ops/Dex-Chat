@@ -13,4 +13,5 @@ hub-data/
 *.tsbuildinfo
 apps/desktop/build/support/
 apps/desktop/build/speech-models/
+apps/desktop/build/llama/
 apps/mobile/e2e/out/

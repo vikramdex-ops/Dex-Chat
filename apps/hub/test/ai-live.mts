@@ -1,6 +1,8 @@
 // AI minutes with the real engine and a real model (not part of npm test: it needs llama-server
 // and a model of up to 10 GB). DEX_LLAMA_SERVER names llama-server.exe; DEX_AI_GGUF names the model file
 // (linked into the hub's models folder as if downloaded); DEX_AI_MODEL its id in llm.ts; DEX_AI_HELPER its draft head, if it has one.
+// DEX_AI_PC_FOLDER instead of DEX_AI_GGUF: the hub runs nothing; the owner's app is the model PC (desktop's
+// modelpc.ts) and takes the model's files from that folder, checked first.
 // Prints the minutes, the decision drafts and how long it took.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -9,27 +11,45 @@ import type { CalEvent, MeetRecap, MeetingInfo, RoomInfo } from '@dex/core';
 import { EMBED_MODELS, LLM_MODELS } from '../src/llm.ts';
 import { cleanups, me, office } from './office.ts';
 
+const pcFolder = process.env.DEX_AI_PC_FOLDER;
 const gguf = process.env.DEX_AI_GGUF!;
 const id = process.env.DEX_AI_MODEL ?? 'qwen3-4b-2507';
 assert.ok(process.env.DEX_LLAMA_SERVER && fs.existsSync(process.env.DEX_LLAMA_SERVER), 'DEX_LLAMA_SERVER');
-assert.ok(gguf && fs.existsSync(gguf), 'DEX_AI_GGUF');
+assert.ok(pcFolder || gguf && fs.existsSync(gguf), 'DEX_AI_GGUF');
 const m = LLM_MODELS.find((x) => x.id === id)!;
 
 const o = await office();
 const { priya, ravi, owner, dir } = o;
-fs.mkdirSync(path.join(dir, 'models'), { recursive: true });
-fs.linkSync(gguf, path.join(dir, 'models', m.file));
-fs.writeFileSync(path.join(dir, 'models', `${m.file}.ok`), m.sha256);
-// the model's draft head (DEX_AI_HELPER), when it has one
-if (m.helper) {
-  const h = process.env.DEX_AI_HELPER;
-  assert.ok(h && fs.existsSync(h), 'DEX_AI_HELPER');
-  try { fs.linkSync(h, path.join(dir, 'models', m.helper.file)); } catch { fs.copyFileSync(h, path.join(dir, 'models', m.helper.file)); }
-  fs.writeFileSync(path.join(dir, 'models', `${m.helper.file}.ok`), m.helper.sha256);
+if (!pcFolder) {
+  fs.mkdirSync(path.join(dir, 'models'), { recursive: true });
+  fs.linkSync(gguf, path.join(dir, 'models', m.file));
+  fs.writeFileSync(path.join(dir, 'models', `${m.file}.ok`), m.sha256);
+  // the model's draft head (DEX_AI_HELPER), when it has one
+  if (m.helper) {
+    const h = process.env.DEX_AI_HELPER;
+    assert.ok(h && fs.existsSync(h), 'DEX_AI_HELPER');
+    try { fs.linkSync(h, path.join(dir, 'models', m.helper.file)); } catch { fs.copyFileSync(h, path.join(dir, 'models', m.helper.file)); }
+    fs.writeFileSync(path.join(dir, 'models', `${m.helper.file}.ok`), m.helper.sha256);
+  }
 }
 const embed = process.env.DEX_EMBED_GGUF;
 if (embed) { const e = EMBED_MODELS[0]; fs.linkSync(embed, path.join(dir, 'models', e.file)); fs.writeFileSync(path.join(dir, 'models', `${e.file}.ok`), e.sha256); }
 await owner.request('admin.policy.set', { aiModel: id, aiMinutes: true });
+if (pcFolder) {
+  const { modelPcHost } = await import('../../desktop/src/main/modelpc.ts');
+  const host = modelPcHost({ request: (op, data) => owner.request(op, data as never) as never, dataDir: fs.mkdtempSync(path.join(dir, 'pc-')), log: (level, msg, extra) => console.log(level, msg, JSON.stringify(extra ?? {})) });
+  cleanups.push(() => host.stop());
+  owner.on('event', (name: string, data: unknown) => { host.event(name, data); });
+  await owner.request('admin.ai.pc', { here: true });
+  const until = async (what: string, ok: (s: Awaited<ReturnType<typeof ai>>) => boolean) => { for (let i = 0; i < 1200; i++) { const s = await ai(); if (ok(s)) return; await new Promise((r) => setTimeout(r, 500)); } throw new Error(`${what}: ${JSON.stringify(await ai())}`); };
+  const ai = () => owner.request('admin.ai.get', {});
+  await until('connected', (s) => !!s.pc?.online);
+  await owner.request('admin.ai.folder', { dir: pcFolder });
+  await until('folder', (s) => path.resolve(s.dir ?? '') === path.resolve(pcFolder));
+  await o.hub.llm.download();
+  await until('files checked', (s) => s.ready || !!s.error);
+  console.log('MODEL PC', JSON.stringify((await ai()).pc), 'ready');
+}
 const st = await owner.request('admin.ai.get', {});
 assert.equal(st.ready, true, JSON.stringify(st));
 
@@ -60,7 +80,7 @@ await priya.request('room.heard', { roomId: room.id, lines: said.map(([w, text],
 const began = Date.now();
 await priya.request('room.end', { roomId: room.id });
 let r: MeetRecap | null = null;
-for (let i = 0; i < 1800; i++) {
+for (let i = 0; i < 5400; i++) {
   r = await priya.request('meet.recap', { occurrenceId: room.occurrenceId! }) as MeetRecap;
   if (r.aiState === 'done' || r.aiState === 'failed' || (r.aiState === 'off' && i > 5)) break;
   await new Promise((res) => setTimeout(res, 1000));
