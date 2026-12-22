@@ -85,6 +85,8 @@ test('the check pass fails: the first answer stands, checked as usual', async ()
   s.ai.queue('o1');
   await s.done();
   assert.equal(s.ai.state('o1').state, 'done');
+  assert.equal(s.ai.last()?.model, s.ai.state('o1').model, 'Control room is told which model wrote them');
+  assert.ok(s.ai.last()?.model);
   // the first answer called it approved; the hub's own check sees the "No" and does not show it approved
   assert.notEqual(s.written[0].m.decisions[1].status, 'approved');
 });

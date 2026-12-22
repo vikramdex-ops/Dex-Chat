@@ -85,9 +85,9 @@ export class MeetAi {
   private changed(): void { try { this.onChange?.(); } catch { /* listeners only */ } }
 
   /** The latest job, for Control room: proof the model is in use, or why it is not. */
-  last(): { title: string; state: AiState; at: number; error: string | null; lines: number | null } | null {
-    const r = this.d.db.prepare(`SELECT occ_id, state, error, lines, COALESCE(done_at, started_at, queued_at) AS at FROM meet_ai_minutes WHERE lines > 0 OR state IN ('queued', 'running') ORDER BY queued_at DESC LIMIT 1`).get() as { occ_id: string; state: AiState; error: string | null; lines: number | null; at: number } | undefined;
-    return r ? { title: this.d.occurrence(r.occ_id)?.title ?? 'A meeting', state: r.state, at: r.at, error: r.error, lines: r.lines } : null;
+  last(): { title: string; state: AiState; at: number; error: string | null; lines: number | null; model: string | null } | null {
+    const r = this.d.db.prepare(`SELECT occ_id, state, model, error, lines, COALESCE(done_at, started_at, queued_at) AS at FROM meet_ai_minutes WHERE lines > 0 OR state IN ('queued', 'running') ORDER BY queued_at DESC LIMIT 1`).get() as { occ_id: string; state: AiState; model: string | null; error: string | null; lines: number | null; at: number } | undefined;
+    return r ? { title: this.d.occurrence(r.occ_id)?.title ?? 'A meeting', state: r.state, at: r.at, error: r.error, lines: r.lines, model: r.model } : null;
   }
 
   state(occId: string): { state: AiState; model: string | null; error: string | null } {

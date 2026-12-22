@@ -324,8 +324,8 @@ export interface AiStatus {
   models: Array<{ id: string; name: string; params: string; license: string; size: number }>;
   /** The embedding model (searching Office memory by meaning). */
   embed?: { ready: boolean; downloading: { received: number; total: number } | null };
-  /** The latest meeting it was asked to write: its state, when, how many lines, and why it failed. */
-  last?: { title: string; state: AiMinutesState; at: number; error: string | null; lines: number | null } | null;
+  /** The latest meeting to be written: its state, when, how many lines, why it failed, and the model that wrote it (it may not be the one chosen now). */
+  last?: { title: string; state: AiMinutesState; at: number; error: string | null; lines: number | null; model?: string | null } | null;
 }
 export type AiMinutesState = 'queued' | 'running' | 'done' | 'failed' | 'off';
 
