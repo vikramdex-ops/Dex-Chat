@@ -7,7 +7,7 @@
 // Hardening, in the spirit of the relays it learnt from:
 // - Only the hub that proves it holds the pinned certificate key can take the hub side.
 // - Device sockets are binary-only, at most 1 MiB a frame, rate limited per address, and capped.
-// - Nothing but /hub/<id>, /c/<id>, /join, the meeting site (below), /m/<meeting> (old links),
+// - Nothing but /hub/<id>, /c/<id>, /vpn/<id>, /join, the meeting site (below), /m/<meeting> (old links),
 //   /w/<webinar>, /cal/<token>.ics, /app/ (to the iPhone app on the meeting site) and /health
 //   answers; every reply carries strict headers.
 //
@@ -44,6 +44,13 @@
 // subscribe to. Calendar apps cannot open the devices' encrypted channel, so the token goes to the
 // hub over its own connection and the feed comes back as text: the gateway can read it (meeting
 // titles and times), which docs/REMOTE-ACCESS.md says. Fetches are limited per address.
+//
+// Dexterity VPN: /vpn/<hub id> carries a PC's WebSocket to the VPN's coordinator, a separate program
+// on the hub's PC, over the hub's own connection: text and binary frames, both ways, unchanged.
+// The coordinator does the signing in (one-time codes, device keys, an administrator's approval), so
+// the route needs no Connect account. It answers only while the hub says the VPN is switched on. The
+// PC's address and country come from Cloudflare, never from the PC. Frames are never logged; those
+// that are not WireGuard packets can be read here, as docs/REMOTE-ACCESS.md says.
 import { DurableObject } from 'cloudflare:workers';
 import { parseMeetRef, refSegment } from '@dex/core/meetlink';
 import { SITE_FILES, SITE_NAMES } from './site-assets.gen.ts';
@@ -65,6 +72,11 @@ const GUEST_CONNECTS_PER_MINUTE = 20;
 const GUEST_FAILS = 5;
 const GUEST_FAIL_WINDOW_MS = 10 * 60_000;
 const GUEST_FRAMES_PER_10S = 400;
+/** Dexterity VPN: PCs at once, connections a minute per address, and what one PC may send. */
+const MAX_VPN = 200;
+const VPN_CONNECTS_PER_MINUTE = 20;
+const MAX_VPN_FRAME = 64 * 1024;
+const VPN_FRAMES_PER_10S = 20_000;
 /** The relay that remembers which hub's meetings /m/ leads to (not a hub id: ID_RE never matches it). */
 const HOME = '~home';
 const MEETING_RE = /^\/m\/([1-9]\d{8})(\/ws)?\/?$/;
@@ -134,8 +146,8 @@ export default {
     if (path === '/health') return text('Dexterity Connect gateway\n');
     // a relay that cannot answer must not take this page down: it then says there is no browser page
     if (path === '/join') return joinPage(safeOrigin((await homeOf(env).catch(() => null))?.site ?? ''));
-    if (path === '/hub' || path.startsWith('/hub/') || path.startsWith('/c/')) {
-      const m = path.match(new RegExp(`^/(hub|c)/(${ID_RE})$`));
+    if (path === '/hub' || path.startsWith('/hub/') || path.startsWith('/c/') || path.startsWith('/vpn/')) {
+      const m = path.match(new RegExp(`^/(hub|c|vpn)/(${ID_RE})$`));
       if (!m) return text('Not found\n', 404);
       if (req.headers.get('upgrade')?.toLowerCase() !== 'websocket') return text('Expected a WebSocket\n', 426);
       return env.RELAY.get(env.RELAY.idFromName(m[2])).fetch(req);
@@ -229,7 +241,7 @@ function safeOrigin(v: string): string | null {
   } catch { return null; }
 }
 
-interface Attachment { kind: 'hub' | 'device' | 'guest'; hubId: string; authed?: boolean; nonce?: string; sid?: number; gid?: number; ip?: string; meetingId?: string; webinar?: boolean }
+interface Attachment { kind: 'hub' | 'device' | 'guest' | 'vpn'; hubId: string; /** On the hub's own socket: Dexterity VPN is switched on. */ vpn?: boolean; authed?: boolean; nonce?: string; sid?: number; gid?: number; ip?: string; meetingId?: string; webinar?: boolean }
 
 const u32 = (n: number) => { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, n >>> 0); return b; };
 const b64d = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
@@ -317,6 +329,7 @@ export class Relay extends DurableObject<Env> {
     if (kind === 'm') return this.guest(req, ip, hubId);
     if (kind === 'w') return this.webinar(req, ip, hubId, url.pathname.split('/')[3] ?? '');
     if (kind === 'cal') return this.calendar(req, ip, url.pathname.match(CAL_RE)?.[1] ?? '');
+    if (kind === 'vpn') return this.vpn(req, ip);
     if (this.limited(ip)) return refuse(4429, 'Too many connections; try again in a minute');
     const { 0: client, 1: server } = new WebSocketPair();
 
@@ -332,12 +345,34 @@ export class Relay extends DurableObject<Env> {
     const hub = this.hub();
     if (!hub) return refuse(4404, 'The office hub is not connected to the gateway');
     if (this.ctx.getWebSockets('device').length >= MAX_DEVICES) return refuse(4429, 'The gateway is full');
-    let sid = 0;
-    do sid = crypto.getRandomValues(new Uint32Array(1))[0] || 1; while (this.ctx.getWebSockets(`s:${sid}`).length);
+    const sid = this.freeSid();
     this.ctx.acceptWebSocket(server, ['device', `s:${sid}`]);
     server.serializeAttachment({ kind: 'device', hubId, sid, ip } satisfies Attachment);
     const cf = (req as Request & { cf?: { country?: string } }).cf;
     hub.send(JSON.stringify({ t: 'open', s: sid, ip, country: cf?.country ?? null }));
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  private freeSid(): number {
+    let sid = 0;
+    do sid = crypto.getRandomValues(new Uint32Array(1))[0] || 1; while (this.ctx.getWebSockets(`s:${sid}`).length);
+    return sid;
+  }
+
+  /** A PC's connection to Dexterity VPN's coordinator: announced to the hub, which opens the other end. */
+  private vpn(req: Request, ip: string): Response {
+    if (this.limited(ip, VPN_CONNECTS_PER_MINUTE, `v:${ip}`)) return refuse(4429, 'Too many connections; try again in a minute');
+    const hub = this.hub();
+    if (!hub) return refuse(4404, 'The office hub is not connected to the gateway');
+    const h = hub.deserializeAttachment() as Attachment;
+    if (!h.vpn) return refuse(4404, 'Dexterity VPN is not switched on for outside the office');
+    if (this.ctx.getWebSockets('vpn').length >= MAX_VPN) return refuse(4429, 'The gateway is full');
+    const sid = this.freeSid();
+    const { 0: client, 1: server } = new WebSocketPair();
+    this.ctx.acceptWebSocket(server, ['vpn', `s:${sid}`]);
+    server.serializeAttachment({ kind: 'vpn', hubId: h.hubId, sid, ip } satisfies Attachment);
+    const country = (req as Request & { cf?: { country?: string } }).cf?.country ?? null;
+    hub.send(JSON.stringify({ t: 'v-open', s: sid, ip, country }));
     return new Response(null, { status: 101, webSocket: client });
   }
 
@@ -502,6 +537,29 @@ export class Relay extends DurableObject<Env> {
       return;
     }
 
+    if (a.kind === 'vpn') {
+      const text = typeof msg === 'string';
+      const body = text ? new TextEncoder().encode(msg) : new Uint8Array(msg);
+      if (body.length > MAX_VPN_FRAME) { ws.close(1009, 'Message too big'); return; }
+      const now = Date.now();
+      const f = this.frames.get(a.sid!) ?? { n: 0, until: now + 10_000 };
+      if (f.until < now) { f.n = 0; f.until = now + 10_000; }
+      this.frames.set(a.sid!, f);
+      if (++f.n > VPN_FRAMES_PER_10S) {
+        // a packet may be lost, as on any network; a message may not
+        if (text) ws.close(4429, 'Slow down');
+        return;
+      }
+      const hub = this.hub();
+      if (!hub) { ws.close(4404, 'The office hub disconnected'); return; }
+      const out = new Uint8Array(body.length + 5);
+      out.set(u32(a.sid!), 0);
+      out[4] = text ? 0 : 1;
+      out.set(body, 5);
+      hub.send(out);
+      return;
+    }
+
     if (!a.authed) {
       if (typeof msg !== 'string') { ws.close(4401, 'Authenticate first'); return; }
       await this.authenticate(ws, a, msg);
@@ -514,6 +572,14 @@ export class Relay extends DurableObject<Env> {
         // where the hub's meeting site is: kept with the claim on the meeting pages (only that hub's is taken)
         const u = (c as { url?: unknown }).url;
         await this.env.RELAY.get(this.env.RELAY.idFromName(HOME)).fetch('https://gateway/~home/site', { method: 'POST', body: JSON.stringify({ hubId: a.hubId, url: typeof u === 'string' ? u.slice(0, 200) : null }) });
+        return;
+      }
+      if (c.t === 'vpn') {
+        // the hub switched Dexterity VPN on or off; the answer tells it this gateway has the route
+        const on = (c as { on?: unknown }).on === true;
+        ws.serializeAttachment({ ...a, vpn: on } satisfies Attachment);
+        if (!on) this.closeVpn('Dexterity VPN was switched off for outside the office');
+        ws.send(JSON.stringify({ t: 'vpn', on }));
         return;
       }
       if (c.t === 'w-res' && typeof c.r === 'number' && typeof c.d === 'string') {
@@ -542,7 +608,14 @@ export class Relay extends DurableObject<Env> {
     const bytes = new Uint8Array(msg);
     if (bytes.length < 4) return;
     const sid = new DataView(msg).getUint32(0);
-    for (const d of this.ctx.getWebSockets(`s:${sid}`)) d.send(bytes.subarray(4));
+    for (const d of this.ctx.getWebSockets(`s:${sid}`)) {
+      if ((d.deserializeAttachment() as Attachment).kind !== 'vpn') d.send(bytes.subarray(4));
+      else if (bytes.length > 4) d.send(bytes[4] === 0 ? new TextDecoder().decode(bytes.subarray(5)) : bytes.subarray(5));
+    }
+  }
+
+  private closeVpn(reason: string): void {
+    for (const v of this.ctx.getWebSockets('vpn')) v.close(4404, reason);
   }
 
   private async authenticate(ws: WebSocket, a: Attachment, raw: string): Promise<void> {
@@ -563,6 +636,7 @@ export class Relay extends DurableObject<Env> {
       for (const old of this.ctx.getWebSockets('hub')) if (old !== ws && (old.deserializeAttachment() as Attachment).authed) old.close(4001, 'Replaced');
       for (const d of this.ctx.getWebSockets('device')) d.close(4404, 'The office hub reconnected');
       for (const g of this.ctx.getWebSockets('guest')) g.close(4404, 'The office reconnected');
+      this.closeVpn('The office hub reconnected');
       ws.serializeAttachment({ ...a, authed: true, nonce: undefined } satisfies Attachment);
       // meeting pages (/m/…) lead to this hub
       await this.env.RELAY.get(this.env.RELAY.idFromName(HOME)).fetch('https://gateway/~home/claim', { method: 'POST', body: JSON.stringify({ hubId: a.hubId, fp, pinned: !!this.env.HUB_FINGERPRINT }) });
@@ -578,7 +652,8 @@ export class Relay extends DurableObject<Env> {
   private gone(ws: WebSocket): void {
     const a = ws.deserializeAttachment() as Attachment | null;
     if (!a) return;
-    if (a.kind === 'device') {
+    if (a.kind === 'device' || a.kind === 'vpn') {
+      this.frames.delete(a.sid!);
       this.hub()?.send(JSON.stringify({ t: 'closed', s: a.sid }));
     } else if (a.kind === 'guest') {
       this.frames.delete(a.gid!);
@@ -587,6 +662,7 @@ export class Relay extends DurableObject<Env> {
       // (the closing socket is still listed while this runs)
       for (const d of this.ctx.getWebSockets('device')) d.close(4404, 'The office hub disconnected');
       for (const g of this.ctx.getWebSockets('guest')) g.close(4404, 'The office disconnected');
+      this.closeVpn('The office hub disconnected');
     }
   }
 }

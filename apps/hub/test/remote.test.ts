@@ -7,6 +7,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import net from 'node:net';
+import WebSocket, { WebSocketServer } from 'ws';
 import { spawn, spawnSync } from 'node:child_process';
 import { createIdentity } from '@dex/core';
 import { HubClient } from '@dex/core/client';
@@ -269,5 +270,86 @@ test('from outside the office: a guest joins with the code for outside from the 
   again.setInvite(r.invite!);
   again.connect({ host: '', port: 0, hubId: r.hubId, fp: r.fp, remote: { url: r.url, hubId: r.hubId } });
   await until(again, (s) => s.kind === 'rejected', 15000);
+  await owner.request('admin.remote.set', { enabled: false });
+});
+
+test('Dexterity VPN: a PC outside reaches the coordinator on the hub\'s PC, and only while an administrator allows it', async (t) => {
+  if (skip) { t.skip(skip); return; }
+  // a stand-in for `dexvpn coord`: speaks first, answers text with text and packets with packets
+  const seen: Array<Record<string, string | string[] | undefined>> = [];
+  const heard: string[] = [];
+  const coord = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+  cleanups.push(() => { for (const c of coord.clients) c.terminate(); coord.close(); });
+  await new Promise<void>((r) => coord.on('listening', () => r()));
+  coord.on('connection', (ws, req) => {
+    seen.push(req.headers);
+    ws.send('{"t":"challenge"}');
+    ws.on('message', (d, binary) => { if (!binary) heard.push(d.toString()); if (d.toString() === 'bye') ws.close(); else ws.send(d, { binary }); });
+  });
+  const coordPort = (coord.address() as net.AddressInfo).port;
+
+  const logs: string[] = [];
+  const { hub, owner, priya } = await office({ vpn: { port: coordPort, relayPerDay: 4 }, log: (_l, msg, extra) => logs.push(`${msg} ${JSON.stringify(extra ?? {})}`) });
+  const v0 = await owner.request('admin.remote.set', { url: gateway!.url, enabled: true });
+  assert.equal(v0.config.allowVpn, false, 'off until an administrator switches it on');
+  await connected(owner);
+  let n = 0;
+  const pc = () => {
+    const ws = new WebSocket(`${gateway!.url.replace('http', 'ws')}/vpn/${hub.info.id}`, { headers: { 'cf-connecting-ip': `203.0.113.${++n}`, 'x-forwarded-for': '10.9.9.9', 'x-dexvpn-country': 'ZZ' } });
+    const got: Array<string | Buffer> = [];
+    ws.on('message', (d, binary) => got.push(binary ? d as Buffer : d.toString()));
+    ws.on('error', () => { /* the close says why */ });
+    return { ws, got, closed: new Promise<{ code: number; reason: string }>((r) => ws.on('close', (code, reason) => r({ code, reason: reason.toString() }))) };
+  };
+  const wait = async (what: string, ok: () => boolean | Promise<boolean>) => { for (let i = 0; i < 100; i++) { if (await ok()) return; await new Promise((r) => setTimeout(r, 50)); } throw new Error(`waited for ${what}`); };
+  const vpn = async () => (await owner.request('admin.remote.get')).status.vpn!;
+
+  assert.match((await pc().closed).reason, /not switched on/);
+  assert.equal(seen.length, 0, 'the coordinator was not touched');
+  await assert.rejects(priya.request('admin.remote.set', { allowVpn: true }));
+
+  await owner.request('admin.remote.set', { allowVpn: true });
+  await wait('the gateway to confirm the route', async () => (await vpn()).route);
+  const a = pc();
+  await wait('the coordinator\'s first message', () => a.got.length === 1);
+  assert.equal(a.got[0], '{"t":"challenge"}');
+  assert.equal(seen[0]['x-forwarded-for'], '203.0.113.2', 'the address the gateway saw, not the PC\'s claim');
+  assert.notEqual(seen[0]['x-dexvpn-country'], 'ZZ');
+  assert.equal((await vpn()).devices, 1);
+  assert.equal((await owner.request('admin.remote.get')).status.devices, 0, 'a VPN PC is not counted as a Connect device');
+  a.ws.send('{"t":"enrol","token":"one-time-secret"}');
+  a.ws.send(Buffer.from([1, 2, 3]));
+  await wait('both answers', () => a.got.length === 3);
+  assert.equal(a.got[1], '{"t":"enrol","token":"one-time-secret"}');
+  assert.deepEqual(a.got[2], Buffer.from([1, 2, 3]));
+  assert.ok(!logs.some((l) => l.includes('one-time-secret')), 'frames never reach the hub\'s log');
+  assert.ok(!JSON.stringify(await owner.request('admin.audit')).includes('one-time-secret'));
+
+  // the day's share of relayed packets (4 here: each way counts) used up: packets stop, messages go on
+  a.ws.send(Buffer.from([4]));
+  a.ws.send(Buffer.from([5]));
+  a.ws.send('still here');
+  await wait('the text after the packets', () => a.got.includes('still here'));
+  assert.equal(a.got.filter((g) => typeof g !== 'string').length, 2);
+  assert.equal((await vpn()).relayFull, true);
+
+  // the coordinator hangs up on one PC; Connect's own devices go on as before
+  a.ws.send('bye');
+  assert.equal((await a.closed).code, 4000);
+  await wait('no PC left', async () => (await vpn()).devices === 0);
+
+  // switched off: connected PCs are dropped at once
+  const b = pc();
+  await wait('a second PC', () => b.got.length === 1);
+  await owner.request('admin.remote.set', { allowVpn: false });
+  assert.ok([4403, 4404].includes((await b.closed).code));
+  assert.ok((await owner.request('admin.audit')).some((x) => x.action === 'remote.set' && JSON.stringify(x.detail).includes('"allowVpn":true')));
+
+  // the coordinator is not running: the PC is told, and the Control room says why
+  await owner.request('admin.remote.set', { allowVpn: true });
+  for (const c of coord.clients) c.terminate();
+  await new Promise<void>((r) => coord.close(() => r()));
+  assert.match((await pc().closed).reason, /not running at the office/);
+  assert.match((await vpn()).error!, /not running/);
   await owner.request('admin.remote.set', { enabled: false });
 });

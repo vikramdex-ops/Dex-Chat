@@ -88,6 +88,7 @@ export function RemoteAdmin() {
           <Toggle label="The Control room works from outside" checked={v.config.allowAdmin} onChange={(on) => save({ allowAdmin: on })} />
         </div>
       </section>
+      {v.config.allowVpn !== undefined && <Vpn v={v} save={save} />}
       <CallsAcross />
       <section className="card">
         <div className="eyebrow">This hub</div>
@@ -123,6 +124,36 @@ function MeetSite({ v, save }: { v: RemoteView; save: (patch: Ops['admin.remote.
         <button className="btn" disabled={org.trim() === (v.config.orgName ?? '')} onClick={() => save({ orgName: org.trim() })}>Save name</button>
       </div>
       <p className="faint site-note">Before the passcode, a page says only "Meeting with" this name, the date and the time (and the title, if its host allows it).</p>
+    </section>
+  );
+}
+
+/** Control room ▸ Outside the office ▸ Dexterity VPN: a separate app, whose PCs outside reach its coordinator on the hub's PC through the gateway. */
+function Vpn({ v, save }: { v: RemoteView; save: (patch: Ops['admin.remote.set']['req']) => void }) {
+  const toast = useToast();
+  const on = !!v.config.allowVpn;
+  const s = v.status.vpn;
+  const address = v.config.url ? `${v.config.url.replace(/^http/, 'ws').replace(/\/+$/, '')}/vpn/${v.hubId}` : null;
+  const problem = !on || !v.config.enabled || !v.status.connected || !s ? null
+    : !s.route ? 'The gateway is older than this feature. Update the gateway (above), then PCs outside can connect.'
+    : s.error ? `${s.error}. Start it there, then try again from the PC outside.`
+    : s.relayFull ? 'Today\'s share of relayed VPN traffic is used up. PCs that connect directly are not affected; the rest work again after midnight UTC.'
+    : null;
+  return (
+    <section className="card">
+      <div className="eyebrow">Dexterity VPN</div>
+      <div className="setting">
+        <div className="txt"><div>PCs outside the office may connect to Dexterity VPN</div><div className="faint">Passes them to the VPN on the hub's PC. An enrolment code and your approval in the VPN are still needed for every PC.</div></div>
+        <Toggle label="PCs outside the office may connect to Dexterity VPN" checked={on} onChange={(x) => save({ allowVpn: x })} />
+      </div>
+      {on && address && (
+        <>
+          <div className="field-label">Address for enrolment codes</div>
+          <div className="row-actions"><code className="mono selectable" style={{ wordBreak: 'break-all', flex: 1 }} translate="no">{address}</code><button className="btn" onClick={() => { void navigator.clipboard.writeText(address).then(() => toast('Copied')).catch(() => toast('Could not copy. Select the address and copy it.', true)); }}><Icon name="copy" size={14} />Copy</button></div>
+          {!!s?.devices && <p className="faint site-note">{s.devices === 1 ? '1 PC connected through the gateway now' : `${s.devices} PCs connected through the gateway now`}</p>}
+        </>
+      )}
+      {problem && <p className="warn-note"><Icon name="warning" size={14} /><span>{problem}</span></p>}
     </section>
   );
 }

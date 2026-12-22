@@ -15,7 +15,13 @@
 // Dexterity Meet: the meeting site's pages ask about a meeting (page.info, page.check) as "w"
 // requests too; the hub tells the gateway the site's address ("site"), so old /m/ links and the
 // gateway's own address lead there (docs/DEXTERITY-MEET.md).
+//
+// Dexterity VPN: a PC outside the office reaches the VPN's coordinator (`dexvpn coord`, a separate
+// program on this PC) through the gateway's /vpn/<hub id>. Its frames are passed on unchanged and
+// never logged. The coordinator is only ever looked for on this PC: nothing the gateway sends can
+// choose another address.
 import crypto, { X509Certificate } from 'node:crypto';
+import net from 'node:net';
 import https from 'node:https';
 import WebSocket from 'ws';
 import { CHUNK, F, concat, fromUtf8, hubAnswer, hubUrl, readU32, u32, utf8 } from '@dex/core/remote';
@@ -29,6 +35,18 @@ export interface RemoteStatus {
   devices: number;
   /** The gateway enforces this hub's fingerprint (HUB_FINGERPRINT), rather than trusting the first hub. */
   pinned: boolean;
+  /** PCs using Dexterity VPN through the gateway. */
+  vpn: VpnStatus;
+}
+
+export interface VpnStatus {
+  devices: number;
+  /** The gateway has the VPN's route (one deployed before it existed does not). */
+  route: boolean;
+  /** Today's share of relayed packets is used up: direct connections and signing in go on. */
+  relayFull: boolean;
+  /** Why the last connection to the coordinator on this PC failed; null once one works. */
+  error: string | null;
 }
 
 interface Options {
@@ -42,6 +60,8 @@ interface Options {
   onStatus: (s: RemoteStatus) => void;
   /** Browser guests on the gateway's meeting pages. */
   guests?: GuestSink;
+  /** Packets the gateway may relay for the VPN in a day (default VPN_RELAY_PER_DAY). */
+  vpnRelayPerDay?: number;
   /** The webinar pages' requests (registration, the survey): answered as { status, body }. */
   web?: (op: string, meetingId: string, ip: string, body: Record<string, unknown>) => { status: number; body: unknown };
   /** A calendar app fetching someone's private feed (/cal/<token>.ics on the gateway): answered as text. */
@@ -68,6 +88,16 @@ const ALLOWED: Array<[string, RegExp]> = [
 const PASS_HEADERS = ['authorization', 'content-type', 'content-length', 'range', 'if-none-match'];
 const MAX_STREAMS = 600;
 const HIGH_WATER = 8 * 1024 * 1024;
+/** The port `dexvpn coord` listens on. Plain ws:// is right here: it never leaves this PC. */
+export const VPN_PORT = 47800;
+/**
+ * Cloudflare's free plan gives the whole gateway 100,000 requests a day and counts 20 WebSocket
+ * messages as one, so about 2,000,000 messages; past that, everyone's access from outside stops
+ * until midnight UTC. Relayed VPN packets (about 1.2 KB each) may use this many of them, about 0.7 GB.
+ */
+const VPN_RELAY_PER_DAY = 600_000;
+/** Relayed VPN packets are dropped while this much waits to go out: Connect's own traffic comes first. */
+const VPN_YIELD = 1024 * 1024;
 
 export class RemoteGateway {
   private ws: WebSocket | null = null;
@@ -77,7 +107,10 @@ export class RemoteGateway {
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private readonly streams = new Map<number, Stream>();
   private readonly identity: HubIdentity;
-  status: RemoteStatus = { url: null, connected: false, since: null, error: null, devices: 0, pinned: false };
+  status: RemoteStatus = { url: null, connected: false, since: null, error: null, devices: 0, pinned: false, vpn: { devices: 0, route: false, relayFull: false, error: null } };
+  private readonly vpns = new Map<number, VpnStream>();
+  private vpnAt: number | null = null;
+  private relayed = { day: 0, n: 0 };
   readonly opts: Options;
   private siteUrl: string | null = null;
 
@@ -93,6 +126,21 @@ export class RemoteGateway {
   get site(): string | null { return this.siteUrl; }
   private tellSite(): void {
     if (this.ws?.readyState === WebSocket.OPEN && this.status.connected) this.ws.send(JSON.stringify({ t: 'site', url: this.siteUrl }));
+  }
+
+  /** The coordinator's port on this PC while Dexterity VPN may be used from outside, else null. The gateway is told on every connection. */
+  set vpnPort(port: number | null) {
+    if (port === this.vpnAt) return;
+    this.vpnAt = port;
+    if (!port) for (const [sid, v] of this.vpns) { this.closeStream(sid, 4403, 'Dexterity VPN was switched off for outside the office'); v.end(); }
+    this.setVpn({ error: null });
+    this.tellVpn();
+  }
+  private tellVpn(): void {
+    if (this.ws?.readyState === WebSocket.OPEN && this.status.connected) this.ws.send(JSON.stringify({ t: 'vpn', on: this.vpnAt !== null }));
+  }
+  setVpn(p: Partial<VpnStatus>): void {
+    this.setStatus({ vpn: { ...this.status.vpn, ...p, devices: this.vpns.size } });
   }
 
   constructor(opts: Options) {
@@ -124,8 +172,10 @@ export class RemoteGateway {
     // tell the gateway to close every device's socket, then leave cleanly
     for (const [sid, st] of this.streams) { this.closeStream(sid, 4403, 'Access from outside the office was turned off'); st.end(); }
     this.streams.clear();
+    for (const [sid, v] of this.vpns) { this.closeStream(sid, 4403, 'Access from outside the office was turned off'); v.end(); }
     this.opts.guests?.dropAll();
     this.ws = null;
+    this.setVpn({ route: false });
     if (ws) {
       ws.removeAllListeners();
       ws.on('error', () => {});
@@ -152,6 +202,8 @@ export class RemoteGateway {
       const buf = raw as Buffer;
       if (buf.length < 4) return;
       const sid = buf.readUInt32BE(0);
+      const vpn = this.vpns.get(sid);
+      if (vpn) { if (buf.length > 4) vpn.onFrame(buf[4] !== 0, buf.subarray(5)); return; }
       this.streams.get(sid)?.onFrame(new Uint8Array(buf.buffer, buf.byteOffset + 4, buf.length - 4));
     });
     const down = (reason: string) => {
@@ -161,7 +213,9 @@ export class RemoteGateway {
       this.ws = null;
       for (const s of this.streams.values()) s.end();
       this.streams.clear();
+      for (const v of this.vpns.values()) v.end();
       this.opts.guests?.dropAll();
+      this.setVpn({ route: false });
       const delay = Math.min(60_000, 2000 * 2 ** Math.min(this.attempts++, 5));
       this.setStatus({ connected: false, since: null, error: reason });
       this.opts.log('warn', 'gateway disconnected', { reason, retryInMs: delay });
@@ -187,6 +241,7 @@ export class RemoteGateway {
       this.attempts = 0;
       this.setStatus({ connected: true, since: Date.now(), error: null, pinned: !!m.pinned });
       this.tellSite();
+      this.tellVpn();
       this.opts.log('info', 'gateway connected', { url: this.url, pinned: !!m.pinned });
     } else if (m.t === 'open' && typeof m.s === 'number') {
       if (this.streams.size >= MAX_STREAMS) { ws.send(JSON.stringify({ t: 'close', s: m.s, code: 4429, reason: 'The hub is busy' })); return; }
@@ -195,6 +250,14 @@ export class RemoteGateway {
       this.setStatus({});
     } else if (m.t === 'closed' && typeof m.s === 'number') {
       this.streams.get(m.s)?.end();
+      this.vpns.get(m.s)?.end();
+    } else if (m.t === 'vpn') {
+      this.setVpn({ route: true });
+    } else if (m.t === 'v-open' && typeof m.s === 'number') {
+      if (!this.vpnAt) { this.closeStream(m.s, 4403, 'Dexterity VPN is not switched on for outside the office'); return; }
+      if (this.vpns.size >= MAX_STREAMS) { this.closeStream(m.s, 4429, 'The hub is busy'); return; }
+      this.vpns.set(m.s, new VpnStream(this, m.s, this.vpnAt, m.ip, m.country));
+      this.setVpn({});
     } else if (m.t === 'g-open' && typeof m.g === 'number') {
       const g = this.opts.guests;
       if (!g) { this.closeGuest(m.g, 4404, 'Guests cannot join meetings on this hub.'); return; }
@@ -241,7 +304,79 @@ export class RemoteGateway {
   dropped(sid: number): void {
     if (this.streams.delete(sid)) this.setStatus({});
   }
+  vpnDropped(sid: number): void {
+    if (this.vpns.delete(sid)) this.setVpn({});
+  }
+  /** Counts one relayed VPN packet; false when it must be dropped (WireGuard copes, as with any lost packet). */
+  mayRelay(): boolean {
+    const day = Math.floor(Date.now() / 86_400_000); // UTC, as Cloudflare counts
+    if (day !== this.relayed.day) { this.relayed = { day, n: 0 }; if (this.status.vpn.relayFull) this.setVpn({ relayFull: false }); }
+    if (++this.relayed.n > (this.opts.vpnRelayPerDay ?? VPN_RELAY_PER_DAY)) {
+      if (!this.status.vpn.relayFull) { this.setVpn({ relayFull: true }); this.opts.log('warn', 'vpn: today\'s share of relayed packets is used up'); }
+      return false;
+    }
+    return this.buffered < VPN_YIELD;
+  }
   get buffered(): number { return this.ws?.bufferedAmount ?? 0; }
+}
+
+/** One PC's connection to Dexterity VPN's coordinator on this PC: frames pass both ways as they are. */
+class VpnStream {
+  private readonly local: WebSocket;
+  private backlog: Array<{ binary: boolean; data: Buffer }> = [];
+  private ended = false;
+  private readonly gw: RemoteGateway;
+  private readonly sid: number;
+
+  constructor(gw: RemoteGateway, sid: number, port: number, ip: unknown, country: unknown) {
+    this.gw = gw;
+    this.sid = sid;
+    const local = new WebSocket(`ws://127.0.0.1:${port}`, {
+      headers: {
+        'x-forwarded-for': typeof ip === 'string' && net.isIP(ip) ? ip : 'unknown',
+        ...(typeof country === 'string' && /^[A-Z0-9]{2}$/.test(country) ? { 'x-dexvpn-country': country } : {}),
+      },
+      // a larger frame would make the gateway close the hub's whole connection
+      maxPayload: 1024 * 1024,
+      perMessageDeflate: false,
+      handshakeTimeout: 5000,
+    });
+    this.local = local;
+    local.on('open', () => {
+      for (const f of this.backlog.splice(0)) local.send(f.data, { binary: f.binary });
+      gw.setVpn({ error: null });
+    });
+    local.on('message', (raw, binary) => {
+      if (binary && !gw.mayRelay()) return;
+      gw.sendRaw(sid, concat(new Uint8Array([binary ? 1 : 0]), raw as Buffer));
+    });
+    local.on('close', () => this.fail(4000, 'The VPN closed the connection'));
+    local.on('error', (e: NodeJS.ErrnoException) => {
+      gw.setVpn({ error: e.code === 'ECONNREFUSED' ? 'The VPN\'s coordinator is not running on the hub\'s PC' : `The VPN's coordinator did not answer (${e.code ?? e.message})` });
+      this.fail(4404, 'Dexterity VPN is not running at the office');
+    });
+  }
+
+  onFrame(binary: boolean, data: Buffer): void {
+    if (this.ended || (binary && !this.gw.mayRelay())) return;
+    if (this.local.readyState === WebSocket.OPEN) this.local.send(data, { binary });
+    else if (this.backlog.length < 50) this.backlog.push({ binary, data });
+  }
+
+  private fail(code: number, reason: string): void {
+    if (this.ended) return;
+    this.gw.closeStream(this.sid, code, reason);
+    this.end();
+  }
+
+  end(): void {
+    if (this.ended) return;
+    this.ended = true;
+    this.local.removeAllListeners();
+    this.local.on('error', () => {});
+    this.local.terminate();
+    this.gw.vpnDropped(this.sid);
+  }
 }
 
 /** One device's encrypted channel, replayed into the hub's own local endpoint. */
