@@ -6,7 +6,7 @@
 import { useEffect, useState } from 'react';
 import type { AiStatus, OfficePolicy } from '@dex/core';
 import { Icon, Toggle } from '../ui.tsx';
-import { formatTime } from '../time.ts';
+import { formatDateTime } from '../time.ts';
 import './officeai.css';
 
 /** What the benchmark found for each model (docs/MEETINGS.md, "Measured"). */
@@ -23,12 +23,17 @@ export function OfficeAi({ p, save }: { p: OfficePolicy; save: (patch: Partial<O
   const [s, setS] = useState<AiStatus | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [folder, setFolder] = useState<string | null>(null);
+  // read again when another model is chosen: whether it is ready is that model's own
+  useEffect(() => { void window.dex.request('admin.ai.get', {}).then(setS).catch((e: Error) => setProblem(e.message)); }, [p.aiModel]);
   useEffect(() => {
-    void window.dex.request('admin.ai.get', {}).then(setS).catch((e: Error) => setProblem(e.message));
     return window.dex.onHubEvent((name, data) => { if (name === 'admin.ai') setS(data as AiStatus); });
   }, []);
   const on = p.aiMinutes !== false;
   const chosen = p.aiModel ?? s?.model;
+  // until the hub answers about the chosen model, what it said about the one before does not count
+  const ready = !!s?.ready && s.model === chosen;
+  const nameOf = (id: string | null | undefined) => s?.models.find((m) => m.id === id)?.name ?? 'another model';
+  const lastByOther = !!s?.last?.model && s.last.model !== chosen;
   const dl = s?.downloading ?? null;
   const edl = s?.embed?.downloading ?? null;
   const download = () => void window.dex.request('admin.ai.download', {}).then(setS).catch((e: Error) => setProblem(e.message));
@@ -71,13 +76,13 @@ export function OfficeAi({ p, save }: { p: OfficePolicy; save: (patch: Partial<O
           </div>
           <ol className="oai-steps" aria-label="What makes it ready">
             {step(s.engine, null, 'The engine beside the hub', s.engine ? 'llama.cpp (llama-server), installed with the hub' : 'Not found beside the hub: reinstall the hub with this version')}
-            {step(s.ready, dl, `${s.models.find((m) => m.id === chosen)?.name ?? 'The model'}`, s.ready ? (s.running ? `Ready · running${s.queued ? ` · ${s.queued} waiting` : ''}` : 'Ready · reads along while a meeting is written down, writes the minutes when it ends, stops after 10 minutes unused') : dl ? `Downloading ${gb(dl.total)} from Hugging Face, checked against its SHA-256` : 'Not downloaded yet')}
+            {step(ready, dl, `${s.models.find((m) => m.id === chosen)?.name ?? 'The model'}`, ready ? (s.running ? `Ready · running${s.queued ? ` · ${s.queued} waiting` : ''}` : 'Ready · reads along while a meeting is written down, writes the minutes when it ends, stops after 10 minutes unused') : dl ? `Downloading ${gb(dl.total)} from Hugging Face, checked against its SHA-256` : 'Not downloaded yet')}
             {step(!!s.embed?.ready, edl, 'Search by meaning', s.embed?.ready ? 'nomic-embed-text v1.5 · Office memory finds subjects said in other words' : edl ? 'Downloading 146 MB' : 'nomic-embed-text v1.5, 146 MB, Apache-2.0 · downloads with the model')}
-            {s.ready && step(s.last?.state === 'done', null, 'In use',
-              !s.last ? 'No meeting has been written by it yet. It writes when a meeting that was written down ends.'
+            {ready && step(s.last?.state === 'done' && !lastByOther, null, 'In use',
+              !s.last || (lastByOther && s.last.state !== 'done') ? 'No meeting has been written by it yet. It writes when a meeting that was written down ends.'
                 : s.last.state === 'running' ? `Writing the minutes of "${s.last.title}" now (${s.last.lines ?? 0} lines)`
                   : s.last.state === 'queued' ? `The minutes of "${s.last.title}" are waiting for it`
-                    : s.last.state === 'done' ? `Last wrote the minutes of "${s.last.title}" at ${formatTime(s.last.at)} (${s.last.lines ?? 0} lines)`
+                    : s.last.state === 'done' ? `${lastByOther ? `No meeting has been written by it yet. ${nameOf(s.last.model)} last wrote` : 'Last wrote'} the minutes of "${s.last.title}" on ${formatDateTime(s.last.at, { day: 'numeric', month: 'short' })} (${s.last.lines ?? 0} lines)`
                       : s.last.state === 'failed' ? `Could not write the minutes of "${s.last.title}": ${s.last.error ?? 'no reason given'}. The rules wrote them.`
                         : `"${s.last.title}" was written by rules: the model was off or not ready when it ended`)}
           </ol>
@@ -87,8 +92,8 @@ export function OfficeAi({ p, save }: { p: OfficePolicy; save: (patch: Partial<O
             {folder !== null && folder.trim() !== (s.dir ?? '') && <button className="btn" disabled={!!mv || !!dl || !!edl} onClick={() => move(folder)}>Move the models here</button>}
             {mv && <span className="faint small" role="status">Moving · {Math.round((mv.received / Math.max(1, mv.total)) * 100)}% of {gb(mv.total)}</span>}
           </div>
-          {s.engine && (!s.ready || !s.embed?.ready) && !dl && !edl && !mv && (
-            <div className="oai-act"><button className="btn primary" onClick={download}><Icon name="download" size={14} />{`Download (${gb((s.ready ? 0 : (s.models.find((m) => m.id === chosen)?.size ?? 0)) + (s.embed?.ready ? 0 : 146e6))})`}</button><span className="faint small">Once, to this hub. The office's PCs need nothing.</span></div>
+          {s.engine && (!ready || !s.embed?.ready) && !dl && !edl && !mv && (
+            <div className="oai-act"><button className="btn primary" onClick={download}><Icon name="download" size={14} />{`Download (${gb((ready ? 0 : (s.models.find((m) => m.id === chosen)?.size ?? 0)) + (s.embed?.ready ? 0 : 146e6))})`}</button><span className="faint small">Once, to this hub. The office's PCs need nothing.</span></div>
           )}
           {s.error && <p className="oai-problem" role="alert"><Icon name="warning" size={13} /> {s.error}</p>}
         </>

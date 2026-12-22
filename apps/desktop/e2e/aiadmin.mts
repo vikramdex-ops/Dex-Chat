@@ -2,8 +2,10 @@
 // the switches, the model, the engine, before the download and once the models are there.
 // DEX_LLAMA_SERVER names llama-server.exe (the engine beside the hub); DEX_AI_GGUF and
 // DEX_EMBED_GGUF the model files to put in place for the "ready" picture. Screenshots in out/aiadmin.
+import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { startOffice, launch, sleep, OUT } from './harness.mts';
 import { EMBED_MODELS, LLM_MODELS } from '../../../apps/hub/src/llm.ts';
 
@@ -49,7 +51,39 @@ try {
   await sleep(400);
   await openPanel();
   await both('02-office-ai-ready');
-  console.log('AIADMIN SHOTS DONE');
+  // another model is chosen, and it is not on the hub: not "Ready" on the word of the one before
+  const gemma = LLM_MODELS[0], qwen = LLM_MODELS.find((m) => m.id === 'qwen3-4b-2507')!;
+  const mark = path.join(dir, 'models', `${gemma.file}.ok`);
+  fs.rmSync(mark, { force: true });
+  for (const f of [qwen.file, `${qwen.file}.ok`]) fs.writeFileSync(path.join(dir, 'models', f), 'x');
+  const db = new DatabaseSync(path.join(dir, 'hub.db'));
+  const at = Date.now() - 86_400_000;
+  db.prepare(`INSERT INTO meet_ai_minutes (occ_id, state, model, queued_at, started_at, done_at, lines) VALUES ('o-old', 'done', ?, ?, ?, ?, 26)`).run(qwen.id, at, at, at);
+  db.close();
+  await owner.request('admin.policy.set', { aiModel: qwen.id });
+  await page.keyboard.press('Escape');
+  await sleep(400);
+  await openPanel();
+  const steps = page.locator('.oai-steps');
+  const step = (title: string) => steps.locator('.oai-step', { hasText: title });
+  await step(qwen.name).and(page.locator('.done')).waitFor({ timeout: 10000 });
+  assert.match(await step('In use').innerText(), /Last wrote the minutes of "A meeting" on .*\(26 lines\)/);
+  await page.locator('.oai-card', { hasText: gemma.name }).click();
+  await step(gemma.name).waitFor({ timeout: 10000 });
+  await sleep(1000);
+  assert.match(await step(gemma.name).innerText(), /Not downloaded yet/);
+  assert.equal(await step('In use').count(), 0, 'the other model\'s minutes do not count as this one\'s');
+  if (process.env.DEX_LLAMA_SERVER) assert.match(await page.locator('.oai .btn.primary').innerText(), /Download \(10\.\d GB\)/);
+  // once it is on the hub: ready, and still not the one that wrote the last minutes
+  for (const f of [gemma.file, gemma.helper!.file, `${gemma.helper!.file}.ok`]) if (!fs.existsSync(path.join(dir, 'models', f))) fs.writeFileSync(path.join(dir, 'models', f), 'x');
+  fs.writeFileSync(mark, gemma.sha256);
+  await page.keyboard.press('Escape');
+  await sleep(400);
+  await openPanel();
+  await step(gemma.name).and(page.locator('.done')).waitFor({ timeout: 10000 });
+  assert.match(await step('In use').innerText(), /No meeting has been written by it yet\. Qwen3 4B Instruct 2507 last wrote/);
+  await both('03-office-ai-other-model');
+  console.log('AIADMIN DONE');
 } finally {
   await app.close().catch(() => {});
 }
