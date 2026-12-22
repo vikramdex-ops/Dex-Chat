@@ -21,7 +21,7 @@ export interface LlmModel extends LlmFile {
   id: string; name: string; license: string; ctx: number; params: string;
   /** A small draft head that guesses the next words for the model to check (speculative decoding): faster, same answer. */
   helper?: LlmFile;
-  /** Processor threads (default: all but one, at most 8). */
+  /** Processor threads (default: all but one, at most 4 for minutes, 8 for searching). */
   threads?: number;
   /** More llama-server flags for this model; the helper's path follows `-md`. */
   flags?: string[];
@@ -32,13 +32,12 @@ export const LLM_MODELS: LlmModel[] = [
   // the benchmark's winner (11 Dec 2026): a mixture of experts, 26B weights with 4B used per word, at
   // 2.7 bits; its MTP head drafts words the model then checks. Four threads at low priority, flash
   // attention, no memory lock: the hub's other work keeps the rest of the processor.
-  { id: 'gemma4-26b-a4b', name: 'Gemma 4 26B-A4B', params: '26B (4B active)', license: 'Apache-2.0', ctx: 65536, threads: 4,
+  { id: 'gemma4-26b-a4b', name: 'Gemma 4 26B-A4B', params: '26B (4B active)', license: 'Apache-2.0', ctx: 65536,
     url: 'https://huggingface.co/unsloth/gemma-4-26B-A4B-it-GGUF/resolve/main/gemma-4-26B-A4B-it-UD-IQ2_M.gguf',
     file: 'gemma-4-26B-A4B-it-UD-IQ2_M.gguf', size: 10014755296, sha256: '3fe245f4436ab44c103291222e81c514e53ca382871b555df24fea11e36b3c3a',
     helper: { url: 'https://huggingface.co/unsloth/gemma-4-26B-A4B-it-qat-GGUF/resolve/main/MTP/mtp-gemma-4-26B-A4B-it-Q4_0.gguf',
       file: 'mtp-gemma-4-26B-A4B-it-Q4_0.gguf', size: 251939328, sha256: '7272d97595f0d4c74bd7b623492b7dbdaafd8b7c72f329a8270ba4eca68f768a' },
-    // no copies of old prompts kept and few checkpoints: 14.5 GB at 52k tokens, not 18.7
-    flags: ['-fa', 'on', '-lm', 'none', '--prio', '-1', '--poll', '0', '--spec-type', 'draft-mtp', '--cache-ram', '0', '--ctx-checkpoints', '8'] },
+    flags: ['-fa', 'on', '-lm', 'none', '--spec-type', 'draft-mtp'] },
   { id: 'qwen3-4b-2507', name: 'Qwen3 4B Instruct 2507', params: '4B', license: 'Apache-2.0', ctx: 16384,
     url: 'https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/main/Qwen3-4B-Instruct-2507-Q4_K_M.gguf',
     file: 'Qwen3-4B-Instruct-2507-Q4_K_M.gguf', size: 2497281120, sha256: '3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597' },
@@ -55,6 +54,22 @@ export const LLM_MODELS: LlmModel[] = [
 export const DEFAULT_LLM = 'gemma4-26b-a4b';
 /** The default before Gemma: a hub that has it, and where nobody chose a model, goes on with it (see `pick`). */
 const FORMER_DEFAULT_LLM = 'qwen3-4b-2507';
+
+/**
+ * For every minutes model. The hub's PC is also somebody's work PC, and the model runs during meetings
+ * too, reading along: four threads at low priority; no copies of old prompts kept and few checkpoints
+ * (the defaults keep up to 8 GB of them: Gemma took 18.7 GB at 52k tokens, 14.5 with these).
+ */
+const MINUTES_THREADS = 4;
+const MINUTES_FLAGS = ['--prio', '-1', '--poll', '0', '--cache-ram', '0', '--ctx-checkpoints', '8'];
+
+/** llama-server's options for a model: `file` finds one of its files, `cores` is what this PC has. */
+export function engineArgs(m: LlmModel, kind: 'chat' | 'embed', port: number, cores: number, file: (f: LlmFile) => string): string[] {
+  const threads = m.threads ?? Math.max(1, Math.min(kind === 'embed' ? 8 : MINUTES_THREADS, cores - 1));
+  return ['-m', file(m), '--host', '127.0.0.1', '--port', String(port), '-c', String(m.ctx), '-t', String(threads), '-np', '1', '--no-webui', '-ngl', '0',
+    ...(kind === 'embed' ? ['--embedding', '--pooling', 'mean', '-b', '2048', '-ub', '2048'] : ['--jinja', ...MINUTES_FLAGS]),
+    ...(m.flags ?? []), ...(m.helper ? ['-md', file(m.helper)] : [])];
+}
 
 /** Everything a model needs on disk: the model, then its helper. */
 export const modelFiles = (m: LlmModel): LlmFile[] => (m.helper ? [m, m.helper] : [m]);
@@ -330,10 +345,7 @@ export class Llm {
     if (this.proc && this.loadedFile === this.file(m)) return;
     this.stop();
     this.port = await freePort();
-    const threads = m.threads ?? Math.max(1, Math.min(8, (await import('node:os')).availableParallelism() - 1));
-    const args = ['-m', this.file(m), '--host', '127.0.0.1', '--port', String(this.port), '-c', String(m.ctx), '-t', String(threads), '-np', '1', '--no-webui', '-ngl', '0',
-      ...(this.kind === 'embed' ? ['--embedding', '--pooling', 'mean', '-b', '2048', '-ub', '2048'] : ['--jinja']),
-      ...(m.flags ?? []), ...(m.helper ? ['-md', this.file(m.helper)] : [])];
+    const args = engineArgs(m, this.kind, this.port, (await import('node:os')).availableParallelism(), (f) => this.file(f));
     const p = spawn(bin, args, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true, cwd: path.dirname(bin) });
     this.proc = p;
     this.loadedFile = this.file(m);
