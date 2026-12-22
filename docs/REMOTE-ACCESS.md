@@ -392,10 +392,10 @@ codes. On the hub's PC, `dexvpn admin invite … --gateway <that address>` makes
   on the same PC as the hub.
 - **Address and country.** The hub tells the coordinator the PC's address (`x-forwarded-for`) and
   country (`x-dexvpn-country`) as Cloudflare saw them. The same headers sent by a PC are ignored.
-- **What the gateway can read:** the VPN's own messages, including the one-time enrolment code when a PC
-  sends it, device names and addresses. Neither the gateway nor the hub logs them. Traffic inside the VPN
-  is WireGuard, encrypted from PC to PC. A stolen code alone gives no access: check each new PC with its
-  owner before approving it.
+- **What the gateway can read:** the VPN's own messages, such as device names and addresses. Neither the
+  gateway nor the hub logs them. It cannot read the one-time enrolment code: the PC sends only a proof
+  that it has the code, which works for no other PC (Dexterity VPN from 22 December 2026). Traffic inside
+  the VPN is WireGuard, encrypted from PC to PC. Still check each new PC with its owner before approving it.
 - **Relayed traffic is limited to 600,000 packets a day** (about 0.7 GB, both directions together). PCs
   connect to each other directly when they can; when they cannot, their packets come through here and
   count against Cloudflare's free allowance: 100,000 requests a day for the whole gateway, with 20
