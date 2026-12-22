@@ -36,7 +36,7 @@ import { Relay, RelayError } from './relay.ts';
 import { ipAllowed } from '@dex/core/dlp';
 import { pairCode, pairLink, setupCode } from '@dex/core/remote';
 import { Emoji, EmojiError } from './emoji.ts';
-import { RemoteGateway } from './remote.ts';
+import { RemoteGateway, VPN_PORT } from './remote.ts';
 import { Ice } from './ice.ts';
 import { CfSetup, CfSetupError, cloudflareEndpoints } from './cfdeploy.ts';
 import type { CfEndpoints, CfSetupOptions, CloudBundle } from './cfdeploy.ts';
@@ -140,6 +140,8 @@ export interface HubOptions {
   cloudflare?: { endpoints?: CfEndpoints; bundle?: () => CloudBundle | null; fetch?: typeof fetch; waits?: CfSetupOptions['waits'] };
   /** The iPhone web app's notifications (webpush.ts): tests send to a local push service. */
   webPush?: { allowLocal?: boolean; fetch?: typeof fetch };
+  /** Tests only: where Dexterity VPN's coordinator listens on this PC, and a smaller daily relay share. */
+  vpn?: { port?: number; relayPerDay?: number };
 }
 
 /** Test-only Zoho addresses from the environment (the e2e scripts' mock server); never set in an office. */
@@ -198,6 +200,7 @@ export class Hub {
   readonly store: Store;
   info: HubInfo;
   readonly gateway: RemoteGateway;
+  private readonly vpnPort: number;
   /** Marks the hub's own loopback connections for devices on the internet gateway. */
   private readonly gatewaySecret = crypto.randomBytes(24).toString('base64url');
   /** When devices outside the office last asked to join (at most 10 an hour). */
@@ -1001,7 +1004,9 @@ export class Hub {
       // the meeting site's questions (page.info, page.check), and the webinar pages, which may name a webinar by its name
       web: (op, ref, ip, body) => (op.startsWith('page.') ? this.meetPublic.request(op, ref, ip, body) : this.webinars.webRequest(op, this.meetPublic.resolveId(ref) ?? ref, ip, body)),
       calendar: (token, ip) => this.feeds.fetch(token, ip),
+      vpnRelayPerDay: opts.vpn?.relayPerDay,
     });
+    this.vpnPort = opts.vpn?.port ?? VPN_PORT;
     // "Set up with Cloudflare": the gateway and the meeting site deployed from the Control room (cfdeploy.ts)
     this.cloudflare = new CfSetup({
       hubId: id, hubName: () => this.info.name, fingerprint: this.fingerprint, version: HUB_VERSION,
@@ -1216,6 +1221,7 @@ export class Hub {
     const url = m('remote_url', '');
     return {
       enabled: m('remote_enabled', '0') === '1' && !!url, url: url || null, allowJoin: m('remote_join', '1') === '1', allowAdmin: m('remote_admin', '0') === '1',
+      allowVpn: m('remote_vpn', '0') === '1',
       siteUrl: m('meet_site_url', '') || null, orgName: m('meet_org_name', '') || MEET_ORG_DEFAULT,
     };
   }
@@ -1237,7 +1243,7 @@ export class Hub {
 
   private remoteView(): RemoteView {
     const s = this.gateway.status;
-    return { config: this.remoteConfig(), status: { connected: s.connected, since: s.since, error: s.error, devices: s.devices, pinned: s.pinned }, hubId: this.info.id, fingerprint: this.fingerprint, name: this.info.name };
+    return { config: this.remoteConfig(), status: { connected: s.connected, since: s.since, error: s.error, devices: s.devices, pinned: s.pinned, vpn: s.vpn }, hubId: this.info.id, fingerprint: this.fingerprint, name: this.info.name };
   }
 
   /** Connect to (or leave) the gateway, tell devices where it is, and drop outside connections if it was turned off. */
@@ -1245,6 +1251,7 @@ export class Hub {
     const c = this.remoteConfig();
     this.info = { ...this.info, remote: c.enabled && c.url ? { url: c.url } : null };
     this.gateway.site = c.siteUrl ?? null;
+    this.gateway.vpnPort = c.allowVpn ? this.vpnPort : null;
     this.gateway.configure(c.enabled ? c.url : null);
     for (const conn of this.conns) {
       if (!conn.remote) continue;
@@ -2907,6 +2914,7 @@ export class Hub {
             if (typeof d.enabled === 'boolean') this.setMeta('remote_enabled', d.enabled ? '1' : '0');
             if (typeof d.allowJoin === 'boolean') this.setMeta('remote_join', d.allowJoin ? '1' : '0');
             if (typeof d.allowAdmin === 'boolean') this.setMeta('remote_admin', d.allowAdmin ? '1' : '0');
+            if (typeof d.allowVpn === 'boolean') this.setMeta('remote_vpn', d.allowVpn ? '1' : '0');
             this.store.audit(me.id, 'remote.set', null, this.remoteConfig());
             this.applyRemote();
             if (conn.remote && !this.remoteConfig().allowAdmin) { /* the change still applies; this connection loses admin access */ }

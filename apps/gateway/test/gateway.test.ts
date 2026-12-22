@@ -525,3 +525,89 @@ test('the iPhone app: /app/ on the gateway leads to the meeting site (the code s
   await new Promise((r) => setTimeout(r, 300));
   hub.close();
 });
+
+test('Dexterity VPN: only while the hub says so; text and binary frames unchanged both ways; address and country from Cloudflare; limits', async (t) => {
+  if (skip) { t.skip(skip); return; }
+  const id = 'b7c6d5e4f3a29180';
+  const pc = (ip = '198.51.100.7', headers: Record<string, string> = {}) => {
+    const ws = new WebSocket(`ws://${base}/vpn/${id}`, { headers: { 'cf-connecting-ip': ip, ...headers } });
+    const got: Array<{ binary: boolean; data: Buffer }> = [];
+    ws.on('message', (d, binary) => got.push({ binary, data: d as Buffer }));
+    ws.on('error', () => { /* the close says why */ });
+    const closed = new Promise<{ code: number; reason: string }>((r) => ws.on('close', (code, reason) => r({ code, reason: reason.toString() })));
+    return { ws, got, closed, opened: new Promise<void>((r) => ws.on('open', () => r())) };
+  };
+  const wait = async (what: string, ok: () => boolean) => { for (let i = 0; i < 100; i++) { if (ok()) return; await new Promise((r) => setTimeout(r, 50)); } throw new Error(`waited for ${what}`); };
+  const tagged = (sid: number, type: number, body: Buffer) => { const h = Buffer.alloc(5); h.writeUInt32BE(sid, 0); h[4] = type; return Buffer.concat([h, body]); };
+
+  assert.equal((await get(`/vpn/${id}`)).status, 426, 'not a page');
+  assert.match((await pc().closed).reason, /hub is not connected/);
+
+  const hub = await fakeHub(id);
+  const frames: Buffer[] = [];
+  hub.ws.on('message', (d, binary) => { if (binary) frames.push(d as Buffer); });
+  // a hub that has not switched it on (or is older than this) is never asked
+  const before = await pc().closed;
+  assert.equal(before.code, 4404);
+  assert.match(before.reason, /not switched on/);
+
+  hub.send({ t: 'vpn', on: true });
+  assert.equal((await hub.next('vpn')).on, true, 'the hub learns that this gateway has the route');
+
+  // what the PC claims about itself is not passed on
+  const a = pc('198.51.100.7', { 'x-forwarded-for': '10.0.0.1', 'x-dexvpn-country': 'ZZ' });
+  await a.opened;
+  const open = await hub.next('v-open');
+  assert.equal(open.ip, '198.51.100.7');
+  assert.notEqual(open.country, 'ZZ');
+  assert.deepEqual(Object.keys(open).sort(), ['country', 'ip', 's', 't']);
+  const sid = open.s as number;
+
+  const packet = Buffer.from([0, 255, 1, 0, 128, 7]);
+  a.ws.send('{"t":"hello","name":"Asha – laptop"}');
+  a.ws.send(packet);
+  await wait('two frames at the hub', () => frames.length === 2);
+  assert.deepEqual(frames[0], tagged(sid, 0, Buffer.from('{"t":"hello","name":"Asha – laptop"}')));
+  assert.deepEqual(frames[1], tagged(sid, 1, packet));
+  hub.ws.send(tagged(sid, 0, Buffer.from('{"t":"welcome","name":"Žofia"}')));
+  hub.ws.send(tagged(sid, 1, packet));
+  hub.ws.send(tagged(sid, 1, Buffer.alloc(0)));
+  await wait('three frames at the PC', () => a.got.length === 3);
+  assert.deepEqual(a.got.map((g) => g.binary), [false, true, true]);
+  assert.equal(a.got[0].data.toString(), '{"t":"welcome","name":"Žofia"}');
+  assert.deepEqual(a.got[1].data, packet);
+
+  // the hub closes one PC; a PC that leaves is reported
+  hub.send({ t: 'close', s: sid, code: 4000, reason: 'The VPN closed the connection' });
+  assert.deepEqual(await a.closed, { code: 4000, reason: 'The VPN closed the connection' });
+  const b = pc();
+  await b.opened;
+  const second = await hub.next('v-open');
+  b.ws.close();
+  await hub.next('closed', (m) => m.s === second.s);
+
+  // too large a frame ends that connection only
+  const big = pc();
+  const other = pc();
+  await Promise.all([big.opened, other.opened]);
+  big.ws.send(Buffer.alloc(64 * 1024 + 1));
+  assert.equal((await big.closed).code, 1009);
+  assert.equal(other.ws.readyState, WebSocket.OPEN);
+
+  // switched off: whoever is connected is dropped, and nobody new gets in
+  hub.send({ t: 'vpn', on: false });
+  assert.equal((await other.closed).code, 4404);
+  assert.match((await pc().closed).reason, /not switched on/);
+
+  // connections a minute per address; another address is not affected
+  hub.send({ t: 'vpn', on: true });
+  await hub.next('vpn', (m) => m.on === true);
+  const many = Array.from({ length: 21 }, () => pc('198.51.100.99'));
+  await Promise.all(many.map((m) => m.opened));
+  assert.equal((await Promise.race(many.map((m) => m.closed))).code, 4429);
+  const fine = pc('198.51.100.100');
+  await fine.opened;
+  // the hub leaving drops the PCs that are connected
+  hub.close();
+  assert.equal((await fine.closed).code, 4404);
+});

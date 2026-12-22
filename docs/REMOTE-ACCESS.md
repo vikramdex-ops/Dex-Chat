@@ -61,6 +61,7 @@ and how to set it up.
 | Gateway `/w/<ID>/info`, `/register`, `/survey-info`, `/answers` | Anyone | Answered by the hub over its own connection (10 seconds at most, else a plain error). JSON of at most 16 KiB. A form with the hidden honeypot field filled is thanked and dropped. 60 requests a minute per address; 5 registrations an hour per address and 300 an hour in all (kept in the Durable Object's storage); 10 survey answers an hour per address. The hub checks everything again: the webinar's cap and whether registration is open, valid answers, one registration per email (a duplicate never learns the link), 10 registrations an hour per address. |
 | Gateway `/cal/<token>.ics` | Anyone with a person's calendar address | GET and HEAD only. Refused unless the hub is connected. 30 requests a minute per address at the gateway. The hub checks the token (43 random characters, kept only as a SHA-256 hash), turns a network away for an hour after 30 wrong addresses, and answers with that person's feed as `text/calendar` (at most 250,000 characters). A reset or an offboarding stops the old address at once. |
 | Gateway `/w/<ID>/ws` | Anyone with a personal link | A guest socket, as for meetings: the token is checked by the hub, and a link that does not work counts as a wrong passcode for the address (5 per 10 minutes at the gateway). An attendee's session can only watch that webinar: ask, vote, answer the poll, raise a hand, react, download its handouts. |
+| Gateway `/vpn/<id>` | Anyone on the internet, while **Dexterity VPN** is switched on (off by default) | See *Dexterity VPN* below. Refused at the gateway while it is off or the hub is not connected. 20 connections a minute per address, 200 PCs at once, frames of at most 64 KiB and 20,000 per 10 seconds from a PC. It reaches one program on the hub's PC, the VPN's coordinator, and nothing in Connect. |
 | Hub, through a channel | A device that completed the handshake | Unknown devices can only *ask* to join (they become pending). At most 10 such requests an hour from outside, and administrators can turn new joins from outside off altogether. The Control room is office-only unless an administrator allows it. Every action is audited, and outside connections show as `internet <address> (<country>)`. |
 | Office hub on the internet | Nobody | It accepts no inbound connections from the internet. |
 | Bot API, integrations, update mirror admin | Office network only | Not reachable through the gateway. |
@@ -71,10 +72,13 @@ What the gateway (and Cloudflare) *can* see:
 
 They never see message text, file contents, names, keys or call media.
 
-The one exception is a calendar feed someone chose to subscribe to through the gateway
+One exception is a calendar feed someone chose to subscribe to through the gateway
 (Preferences → Calendar → From anywhere): Outlook and phone calendars cannot open the encrypted
 channel, so the gateway passes that feed on as it is, and it can read the meeting titles, times and
 meeting links in it. On the office network the same feed comes straight from the hub.
+
+Dexterity VPN's connections, when they are switched on, are not inside this channel either: see
+*Dexterity VPN* below for what the gateway can read there.
 
 ## Guests with an invite, from anywhere
 
@@ -367,6 +371,39 @@ Outside the office → Calls across networks**:
   - Cloudflare's free allowance is generous for an office's calls.
 - **Own TURN server**: the addresses, username and password of a TURN server you run (for
   example coturn).
+
+## Dexterity VPN
+
+Dexterity VPN is a separate app. PCs outside the office reach its coordinator (`dexvpn coord`, on the
+hub's PC) through this gateway, so the office still opens no ports.
+
+```
+ PC outside ──wss──▶ Gateway /vpn/<hub id> ◀──wss── Connect hub ──ws, same PC──▶ dexvpn coord (port 47800)
+```
+
+**To switch it on:** update the gateway (**Outside the office → Set up with Cloudflare → Update the
+gateway**), then switch on **Dexterity VPN** on the same page. The card shows the address for enrolment
+codes. On the hub's PC, `dexvpn admin invite … --gateway <that address>` makes a code for a PC outside.
+
+- **Signing in** is the coordinator's work: a one-time code, a key made on the PC, and an
+  administrator's approval. The PC needs no Connect account, and gets no access to Connect.
+- **The frames pass unchanged**, text and binary, both ways. The hub looks for the coordinator only at
+  `127.0.0.1:47800`, unencrypted because it never leaves that PC. The coordinator must therefore run
+  on the same PC as the hub.
+- **Address and country.** The hub tells the coordinator the PC's address (`x-forwarded-for`) and
+  country (`x-dexvpn-country`) as Cloudflare saw them. The same headers sent by a PC are ignored.
+- **What the gateway can read:** the VPN's own messages, such as device names and addresses. Neither the
+  gateway nor the hub logs them. It cannot read the one-time enrolment code: the PC sends only a proof
+  that it has the code, which works for no other PC (Dexterity VPN from 22 December 2026). Traffic inside
+  the VPN is WireGuard, encrypted from PC to PC. Still check each new PC with its owner before approving it.
+- **Relayed traffic is limited to 600,000 packets a day** (about 0.7 GB, both directions together). PCs
+  connect to each other directly when they can; when they cannot, their packets come through here and
+  count against Cloudflare's free allowance: 100,000 requests a day for the whole gateway, with 20
+  WebSocket messages counted as one. Without a limit, a large file over the VPN could stop everyone's
+  access from outside until midnight UTC. Past it, relayed packets are dropped, signing in and direct
+  connections go on, and the card says so. The count starts again when the hub restarts. Packets are also
+  dropped while the hub's connection is busy, so Connect's own traffic goes first.
+- Switching it off disconnects those PCs from the coordinator at once.
 
 ## Turning it off
 

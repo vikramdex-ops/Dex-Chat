@@ -182,10 +182,12 @@ export interface RemoteConfig {
   allowJoin: boolean;
   /** Administrators may use the Control room from outside. */
   allowAdmin: boolean;
+  /** PCs may reach Dexterity VPN's coordinator (a separate program on the hub's PC) through the gateway. Absent on older hubs. */
+  allowVpn?: boolean;
 }
 export interface RemoteView {
   config: RemoteConfig;
-  status: { connected: boolean; since: number | null; error: string | null; devices: number; pinned: boolean };
+  status: { connected: boolean; since: number | null; error: string | null; devices: number; pinned: boolean; vpn?: { devices: number; route: boolean; relayFull: boolean; error: string | null } };
   hubId: string;
   fingerprint: string;
   name: string;
