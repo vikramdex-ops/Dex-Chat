@@ -31,7 +31,9 @@ const openPanel = async () => {
   await sleep(600);
 };
 try {
-  const priya = (await owner.request('directory.list')).users.find((u: any) => u.account.endsWith('priya'))!;
+  const users = (await owner.request('directory.list')).users;
+  // a packaged app signs in as the Windows account, not as Priya
+  const priya = users.find((u: any) => u.account.endsWith('priya')) ?? users.find((u: any) => u.role === 'member')!;
   await owner.request('admin.setRole', { userId: priya.id, role: 'admin' });
   await owner.request('admin.policy.set', { vocabulary: ['FST/P12513', 'Jamnagar', 'Caesar II', 'Meera'] });
   await page.reload(); await page.locator('.frame').waitFor();
@@ -90,7 +92,8 @@ try {
   const said = await step('Runs on').innerText();
   assert.ok(!/Runs on the hub/.test(said), `${hostname()}: ${said}`);
   await step(gemma.name).filter({ hasText: 'Not downloaded yet' }).waitFor({ timeout: 10000 });
-  if (process.env.DEX_LLAMA_SERVER) await step('The engine on').and(page.locator('.done')).waitFor({ timeout: 10000 });
+  // a packaged app brings its own engine
+  if (process.env.DEX_LLAMA_SERVER || process.env.DEX_E2E_EXE) await step('The engine on').and(page.locator('.done')).waitFor({ timeout: 10000 });
   assert.notEqual(await page.locator('#oai-folder').inputValue(), path.join(dir, 'models'));
   // a folder that has the files: taken as they are, checked (these stand-ins fail the check and are not "ready")
   const other = path.join(dir, 'on-this-pc');
