@@ -11,7 +11,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { AI_VERIFY_PROMPT } from '@dex/core';
 import type { AiDraft, AiLine, MeetOccurrence, Minutes } from '@dex/core';
 import { MeetAi } from '../src/meet-ai.ts';
-import { EMBED_MODELS, LLM_MODELS, Llm } from '../src/llm.ts';
+import { EMBED_MODELS, LLM_MODELS, Llm, engineArgs } from '../src/llm.ts';
 import type { ChatMessage } from '../src/llm.ts';
 
 const t0 = Date.parse('2026-12-11T10:00:00');
@@ -183,6 +183,15 @@ test('nobody chose a model: a hub with only the former default goes on with it; 
   put(gemma.helper!.file);
   assert.deepEqual(now(), [gemma.id, true]);
   fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('every minutes model leaves the hub PC its processor and memory: four threads, low priority, no old prompts kept', () => {
+  const val = (a: string[], k: string) => { assert.equal(a.filter((x) => x === k).length, 1, k); return a[a.indexOf(k) + 1]; };
+  for (const m of LLM_MODELS) {
+    const a = engineArgs(m, 'chat', 1, 12, (f) => f.file);
+    assert.deepEqual(['-t', '--prio', '--poll', '--cache-ram'].map((k) => val(a, k)), ['4', '-1', '0', '0'], m.id);
+    assert.equal(val(engineArgs(m, 'chat', 1, 2, (f) => f.file), '-t'), '1', 'a small PC keeps a core');
+  }
 });
 
 test('the models folder moves, the engine\'s files with it, and a second move to the same place does nothing', async () => {
