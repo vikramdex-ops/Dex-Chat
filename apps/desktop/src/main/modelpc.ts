@@ -1,7 +1,8 @@
-// This PC runs the office's language model for the hub, when an administrator chose it (Control room >
-// Policies > Rooms): the hub's questions come over the app's own connection and the engine
-// (core/llm.ts, llama-server) answers them here. It starts only with enough free memory (it waits up to half an hour for that), on four
-// threads at low priority, and stops after ten minutes unused. Nothing listens on the network.
+// This PC runs the office's language model for the hub, when an administrator chose it
+// (Control room > Policies > Rooms): the hub's questions come over the app's own connection and the
+// engine (core/llm.ts, llama-server) answers them here. It starts only with enough free memory (it
+// waits up to half an hour for that), on four threads at low priority, and stops after ten minutes
+// unused. Nothing listens on the network.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
